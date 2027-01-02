@@ -13,6 +13,8 @@ import {
   withSeenVersion,
   type ReportFacts,
 } from "../lib/tutorial/whatsNew";
+import { wallIsNews, withWallNewsSeen } from "../lib/tutorial/wallNews";
+import { wallOn } from "../lib/settingsShape";
 import { vendorReadiness } from "../lib/vendorReadiness";
 import { useAccount } from "./accountStore";
 import { useDoctor } from "./doctorStore";
@@ -38,9 +40,11 @@ type HelpRuntime = {
   whatsNew: WhatsNew | null;
   /** Get help is open. */
   getHelp: boolean;
+  /** What changed with the Wall, once, for who used Plyloft before it. */
+  wallNews: boolean;
 };
 
-export const useHelp = create<HelpRuntime>(() => ({ version: null, whatsNew: null, getHelp: false }));
+export const useHelp = create<HelpRuntime>(() => ({ version: null, whatsNew: null, getHelp: false, wallNews: false }));
 
 let versionAsked = false;
 let started = false;
@@ -104,6 +108,13 @@ function announceUpdate(): void {
   const s = useSettings.getState();
   if (!version || !s.loaded) return;
   announceDone = true;
+  const { tutorial, firstRunCompletedAt } = s.settings.onboarding ?? {};
+  if (wallOn(s.settings) && wallIsNews(tutorial, firstRunCompletedAt)) {
+    // One thing is said, not two.
+    writeAnnounced(version);
+    useHelp.setState({ wallNews: true });
+    return;
+  }
   const show = shouldAnnounceUpdate({
     version,
     firstRunCompletedAt: s.settings.onboarding?.firstRunCompletedAt,
@@ -120,6 +131,13 @@ function announceUpdate(): void {
     // toast replaces this one rather than bringing it back after itself.
     dropWhenCovered: true,
   });
+}
+
+/** Read, or put away: not said again. `all`: on to New in this version. */
+export function closeWallNews(all = false): void {
+  useHelp.setState({ wallNews: false });
+  void writeTutorial((cur) => withWallNewsSeen(cur)).catch(() => {});
+  if (all) openWhatsNew();
 }
 
 /** App start (beside the tour's subscriptions): the version is read at
@@ -215,5 +233,5 @@ export function resetHelpForTests(): void {
   versionAsked = false;
   started = false;
   announceDone = false;
-  useHelp.setState({ version: null, whatsNew: null, getHelp: false });
+  useHelp.setState({ version: null, whatsNew: null, getHelp: false, wallNews: false });
 }

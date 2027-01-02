@@ -67,6 +67,7 @@ function row(over: Partial<CopyView> = {}): CopyView {
     present: true,
     restorable: false,
     saved: 0,
+    unsaved: 0,
     ...over,
   };
 }
@@ -569,8 +570,51 @@ describe("Terminals › Copies", () => {
     r.tauri.fixture("copy_throw_away", () => ({ ...saved, state: "trashed" }));
     await fromMore("inbox-empty-state", "Throw away");
     const ask = await screen.findByRole("dialog", { name: "Throw this copy away?" });
-    expect(ask.textContent).toContain("2 saved changes will be deleted with the copy after 7 days in the Trash.");
+    expect(ask.textContent).toContain("It has 2 saved changes. You can bring it back for 7 days.");
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+    expect(r.tauri.callsOf("copy_throw_away")).toHaveLength(0);
+  });
+
+  it("asks with the number of files in no commit, as they are at the press", async () => {
+    const rows = [row({ changed: { count: 0, files: [] } })];
+    const r = await showCopies(rows);
+    r.tauri.fixture("copy_throw_away", () => ({ ...rows[0], state: "trashed" }));
+    // A chat wrote two files since the list was read.
+    rows[0] = row({ unsaved: 2 });
+    await fromMore("inbox-empty-state", "Throw away");
+    const ask = await screen.findByRole("dialog", { name: "Throw this copy away?" });
+    expect(ask.textContent).toContain("It has 2 changed files. You can bring it back for 7 days.");
+    expect(r.tauri.callsOf("copy_throw_away")).toHaveLength(0);
+    fireEvent.click(within(ask).getByRole("button", { name: "Throw away" }));
+    await waitFor(() => expect(r.tauri.callsOf("copy_throw_away")).toHaveLength(1));
+    await waitFor(() => expect(useToasts.getState().toasts[0]?.action?.label).toBe("Undo"));
+  });
+
+  it("keeps the keyboard on Copies when the row that had it goes, and on its ⋯ after Cancel", async () => {
+    const rows = [row({ unsaved: 2 })];
+    const r = await showCopies(rows);
+    const onCopies = () => expect(document.activeElement?.className).toBe("copies-view");
+    r.tauri.fixture("copy_throw_away", () => (rows[0] = { ...rows[0], state: "trashed", restorable: true }));
+    r.tauri.fixture("copy_restore", () => (rows[0] = row({ unsaved: 2 })));
+    await fromMore("inbox-empty-state", "Throw away");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-haspopup")).toBe("menu"));
+    await fromMore("inbox-empty-state", "Throw away");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Throw away" }));
+    const back = await screen.findByRole("button", { name: "Bring it back" });
+    await waitFor(onCopies);
+    back.focus();
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Bring it back" })).toBeNull());
+    await waitFor(onCopies);
+  });
+
+  it("asks when what is in it can't be read at the press", async () => {
+    const r = await showCopies([row({ changed: { count: 0, files: [] } })]);
+    r.tauri.fixture("copy_list", () => { throw new Error("no"); });
+    await fromMore("inbox-empty-state", "Throw away");
+    const ask = await screen.findByRole("dialog", { name: "Throw this copy away?" });
+    expect(ask.textContent).toContain("Plyloft can’t read what changed in it.");
     expect(r.tauri.callsOf("copy_throw_away")).toHaveLength(0);
   });
 

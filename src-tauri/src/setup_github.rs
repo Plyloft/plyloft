@@ -278,7 +278,7 @@ pub fn no_credential(stderr: &str) -> bool {
 
 /// The probe against this machine's git.
 fn probe_gcm() -> GcmProbe {
-    probe_gcm_with(gcm_probe_command(crate::platform::git_command()), GCM_PROBE_TIMEOUT)
+    probe_gcm_with(gcm_probe_command(crate::platform::git_without_folder()), GCM_PROBE_TIMEOUT)
 }
 
 // ── Pure ───────────────────────────────────────────────────────────────
@@ -455,11 +455,10 @@ fn read_helper(git_works: bool) -> HelperState {
     if !git_works {
         return HelperState::Unknown;
     }
-    let mut command = crate::platform::git_command();
+    let mut command = crate::platform::git_command(std::env::temp_dir());
     // Challenger P3-2: outside any repository, so the app's own cwd never
     // adds a local config (or an includeIf keyed on it).
     command
-        .current_dir(std::env::temp_dir())
         .args(["config", "--get-regexp", r"^credential\..*helper$"]);
     match crate::worktrees::run_bounded_output(&mut command, Duration::from_secs(5)) {
         Ok(out) if out.status.success() => helper_state(&String::from_utf8_lossy(&out.stdout), cfg!(windows)),

@@ -15,6 +15,7 @@ import { useEscapeFirst } from "./useEscapeFirst";
 import { MenuList, useDismiss, type MenuItem } from "./MoreMenu";
 import { Icon } from "./Icon";
 import { isMac, machineWords } from "../../lib/platform";
+import { noCorrection } from "../../lib/noCorrection";
 
 // The page controls at the sheet's measures (SHEET.md "Toggle", "Fields"):
 // rest · hover · keyboard focus · pressed · disabled, and for fields error
@@ -303,6 +304,7 @@ export function TextField({
   return (
     <span ref={field} className={cls}>
       <input
+        {...noCorrection}
         className="ux-input"
         value={value}
         disabled={effectiveDisabled(disabled, row?.disabled)}
@@ -341,9 +343,12 @@ export function Segmented<T extends string>({
   onChange,
   options,
   label,
+  disabled = false,
 }: {
   value: T;
   onChange: (next: T) => void;
+  /** None can be chosen now. */
+  disabled?: boolean;
   /** OB-14: a choice that can't be made here is shown disabled, its reason
    *  as the title — never hidden. */
   options: { value: T; label: string; disabled?: boolean; title?: string }[];
@@ -358,7 +363,7 @@ export function Segmented<T extends string>({
           aria-pressed={o.value === value}
           data-value={o.value}
           className={o.value === value ? "ux-segment ux-segment--active" : "ux-segment"}
-          disabled={o.disabled}
+          disabled={disabled || o.disabled}
           title={o.title}
           onClick={() => onChange(o.value)}
         >

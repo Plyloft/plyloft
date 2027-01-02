@@ -68,7 +68,8 @@ export function ResumeConversationSheet({
   cwd: string;
   env: ShellEnvInfo | null | undefined;
   onClose: () => void;
-  recovery?: { title?: string; onChosen: (tileId: string) => void };
+  /** `onChosen`: opened here, in that tile. `onPicked`: the caller opens it. */
+  recovery?: { title?: string } & ({ onChosen: (tileId: string) => void; onPicked?: undefined } | { onPicked: (c: TerminalConversation) => void; onChosen?: undefined });
 }) {
   const [rows, setRows] = useState<TerminalConversation[] | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -166,6 +167,7 @@ export function ResumeConversationSheet({
 
   async function open(c: TerminalConversation | null, anyway = false, inProject = false) {
     if (!c || busy) return;
+    if (recovery?.onPicked) return recovery.onPicked(c);
     setBusy(true);
     setMessage(null);
     setAnywayFor(null);
@@ -194,7 +196,7 @@ export function ResumeConversationSheet({
         if (c.kind === "codex") setInProjectFor(c);
       } else setMessage(out.message);
       if (out.canOpenAnyway) setAnywayFor(c);
-    } else if (recovery && out.kind === "opened") recovery.onChosen(out.tileId);
+    } else if (recovery?.onChosen && out.kind === "opened") recovery.onChosen(out.tileId);
     else onClose();
   }
 

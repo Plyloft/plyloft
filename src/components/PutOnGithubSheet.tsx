@@ -3,8 +3,11 @@
 // press; the focus is on Cancel; the account, the name, private and what
 // is sent are said. The card, Settings › Cards › Shipping and Add a project
 // open it (`openPutOnGithub`). The work is `put_on_github.rs`.
+import { wallOn } from "../lib/settingsShape";
+import { useSettings } from "../store/settingsStore";
 import { useEffect, useRef, useState } from "react";
 import { CBtn, Properties, Sheet, TextField } from "./ux";
+import { WallButton } from "./wall";
 import { machineWords } from "../lib/platform";
 import {
   doneToast,
@@ -87,11 +90,14 @@ export function CardShipNote({
   project,
   words,
   noRemote,
+  brief = false,
 }: {
   workspaceId: string;
   project: string;
   words: string | null | undefined;
   noRemote: boolean;
+  /** The press alone, quiet: where Ship it puts the card is said above it. */
+  brief?: boolean;
 }) {
   const justPut = usePutOnGithub((s) => s.justPut[workspaceId] ?? null);
   const status = useGithubStatus((s) => s.status);
@@ -103,6 +109,8 @@ export function CardShipNote({
   const note = putOnGithubNote({ noRemote, githubConnected, justPut });
   const text = note?.text ?? words;
   if (!text) return null;
+  const press = note?.action === PUT_ON_GITHUB ? () => openPutOnGithub({ workspaceId, project }) : connectGithubFirst;
+  if (brief && note?.action) return <WallButton look="quiet" data-ply-put-on-github="" onClick={press}>{note.action}</WallButton>;
   return (
     <>
       <p className="ux-card-muted" data-ply-no-remote="now">
@@ -112,9 +120,7 @@ export function CardShipNote({
         <div className="ux-card-section-actions">
           <CBtn
             data-ply-put-on-github=""
-            onClick={
-              note.action === PUT_ON_GITHUB ? () => openPutOnGithub({ workspaceId, project }) : connectGithubFirst
-            }
+            onClick={press}
           >
             {note.action}
           </CBtn>
@@ -126,7 +132,8 @@ export function CardShipNote({
 
 /** "Connect GitHub first": Setup's GitHub step. */
 export function connectGithubFirst() {
-  useSetup.getState().openSetup("rerun", "github");
+  // With the Wall, this step and nothing else of Setup.
+  useSetup.getState().openSetup("rerun", "github", { alone: wallOn(useSettings.getState().settings) });
 }
 
 /** The one host, in the app: draws the sheet while one is asked. */

@@ -210,9 +210,8 @@ fn local_team_clone() -> Option<std::path::PathBuf> {
 
 /// The GitHub slug a team clone's `origin` names.
 fn clone_origin_slug(clone: &std::path::Path) -> Option<String> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(clone)
         .args(["remote", "get-url", "origin"])
-        .current_dir(clone)
         .output()
         .ok()?;
     crate::team::origin_slug(String::from_utf8_lossy(&out.stdout).trim())

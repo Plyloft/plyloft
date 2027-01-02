@@ -754,6 +754,8 @@ const INTAKE_HEAD_BYTES: u64 = 1024 * 1024;
 /// Terminals tile's conversation — a user message in its head carries the
 /// intake marker. Round 3: only a user message, so a tile whose turn reads
 /// `intake.rs` (a tool's output holding the marker's words) stays a tile's.
+/// Card 3.2a: on a Mac only the file a tile itself has open is read so; the
+/// others are told by their marks (`codex_started`).
 pub(crate) fn rollout_is_intake(path: &Path) -> bool {
     use std::io::Read;
     let Ok(file) = fs::File::open(path) else { return false };
@@ -1152,6 +1154,9 @@ impl IntakeStore {
         );
         // P3-4: found once, read alone on every later poll.
         if rollout.is_some() && known != rollout {
+            if let Some(path) = rollout.as_deref() {
+                crate::codex_started::wrote(&session.pty_id, path);
+            }
             *session.rollout_path.lock() = rollout;
         }
         let Some(proposal) = answer? else {
@@ -1242,8 +1247,7 @@ pub(crate) fn gather_git_context(cwd: &Path) -> Option<GitContext> {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::platform::git_command();
-    cmd.arg("-C").arg(cwd);
+    let mut cmd = crate::platform::git_command(cwd);
     for a in args {
         cmd.arg(a);
     }
@@ -1472,6 +1476,12 @@ pub fn start_intake(
         crate::doctor::vendor_ready(&env, "codex"),
     )?;
 
+    // Claude plans on the account of the card's Builder, else where new
+    // sessions start; read once, before anything of an earlier planning is
+    // cleared.
+    let provider = if vendor == "codex" { crate::coordination::Provider::Codex } else { crate::coordination::Provider::Claude };
+    let account = crate::card_accounts::for_session(&app, workspace_id, Some(card_id), provider, crate::settings::AgentRole::Builder)?;
+
     let catalog: Vec<SwarmTemplate> = swarm_templates
         .list_all()
         .unwrap_or_else(|e| {
@@ -1499,13 +1509,6 @@ pub fn start_intake(
     // for this vendor — the same resolution as the Builder's.
     let model = crate::settings::model_for_card(&app, workspace_id, card_models.as_ref(), vendor, crate::settings::AgentRole::Builder);
 
-    // 1.179.0: a Claude intake starts on the account new sessions start on
-    // now, read once here.
-    let account = if vendor == "codex" {
-        None
-    } else {
-        crate::ai_accounts::for_new_session(&app, crate::coordination::Provider::Claude)
-    };
     let (binary, args, mcp_provider, coord_provider) = if vendor == "codex" {
         // OB-14 (§13.3, MEASUREMENTS §6 candidate (c)): the Codex TUI in a
         // PTY, read-only in the workspace (AGENTS.md loads, the tree stays

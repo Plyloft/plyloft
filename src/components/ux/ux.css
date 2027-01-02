@@ -245,12 +245,72 @@
   flex-wrap: wrap;
   gap: var(--page-space-xs);
 }
+/* Card 6.4: a word after the name of a row ("· This Mac"). */
+.ux-row-note {
+  color: var(--muted);
+}
 .ux-row-hint {
   margin: var(--page-space-xs) 0 0;
   font-size: var(--type-small);
   line-height: var(--type-small-lh);
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+/* The explanation in one line (`RowBriefContext`), and the whole of it: read
+   out from here, seen in a box over the rows below. The row keeps its height,
+   and a press goes through the box. */
+.ux-row-hint:has(> .ux-row-spoken) {
+  position: relative;
+}
+.ux-row-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+/* What the row's field says, in the explanation's place: one line, always. */
+.ux-row-says {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--fg);
+}
+.ux-row-says-sign {
+  display: inline-flex;
+  flex: none;
+  color: var(--warn);
+}
+.ux-row-says-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-row-whole {
+  position: absolute;
+  top: calc(100% + var(--space-2xs));
+  left: var(--page-space-sm);
+  z-index: var(--z-float);
+  box-sizing: border-box;
+  max-width: min(440px, calc(100% - 2 * var(--page-space-sm)));
+  padding: var(--page-space-sm) var(--page-space-md);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-menu);
+  background: var(--panel-bg);
+  color: var(--fg);
+  font-size: var(--type-small);
+  line-height: var(--type-small-lh);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.ux-row-whole--up {
+  top: auto;
+  bottom: calc(100% + var(--space-2xs));
+}
+/* A menu of the row opens in the same place. */
+.ux-row:has([aria-expanded="true"]) > .ux-row-whole {
+  visibility: hidden;
 }
 .ux-row-side {
   flex: 0 0 auto;
@@ -810,6 +870,7 @@
 }
 .ux-select {
   padding-right: var(--page-space-xl);
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 .ux-input::placeholder {
@@ -1107,6 +1168,23 @@
   left: auto;
   right: 0;
 }
+.ux-menu--wide {
+  width: max-content;
+  min-width: 280px;
+  max-width: min(420px, calc(100vw - 32px));
+}
+.ux-menu--wide .ux-menu-item {
+  width: 100%;
+}
+.ux-menu--wide .ux-menu-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-menu--wide .ux-menu-value {
+  color: var(--muted);
+  white-space: nowrap;
+}
 .ux-menu.ux-menu--up {
   top: auto;
   bottom: calc(100% + var(--page-space-xs));
@@ -1127,6 +1205,14 @@
 .ux-menu-item:hover:not(:disabled),
 .ux-menu-item:focus-visible {
   background: var(--hover);
+}
+/* On the Wall one row at a time is grey, whole: the one under the pointer. */
+.wall .ux-menu-group {
+  display: flex;
+  flex-direction: column;
+}
+.wall .ux-menu:has(.ux-menu-item:hover) .ux-menu-item:focus-visible:not(:hover) {
+  background: transparent;
 }
 .ux-menu-item:active:not(:disabled) {
   background: var(--tab-active-bg);
@@ -1169,6 +1255,11 @@
   margin-left: var(--page-space-xs);
   font-size: var(--type-small);
   color: var(--muted);
+}
+.ux-menu-value {
+  flex: none;
+  margin-left: var(--space-md);
+  font-variant-numeric: tabular-nums;
 }
 .ux-menu-shortcut {
   margin-left: var(--space-md);
@@ -2408,6 +2499,27 @@
 .ux-sheet-head {
   padding: var(--page-space-xl) var(--page-space-xl) var(--page-space-lg);
 }
+.ux-sheet-head:has(> .ux-sheet-cross) {
+  position: relative;
+  padding-right: calc(var(--page-space-xl) * 2);
+}
+.ux-sheet-cross {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.ux-sheet-cross:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
 .ux-sheet-title {
   margin: 0;
   font-size: var(--type-subheading);
@@ -2539,6 +2651,11 @@
   gap: var(--page-space-md);
   padding: 0 var(--page-space-xl) var(--page-space-lg);
 }
+/* With the Wall on: what scrolls cuts the ring of a field at its top: it starts a little higher. */
+.wall-sheet .ux-sheet-body {
+  margin-top: calc(-1 * var(--page-space-xs));
+  padding-top: var(--page-space-xs);
+}
 .ux-sheet-change {
   padding: var(--page-space-md) var(--page-space-lg);
   background: var(--raised);
@@ -2585,6 +2702,26 @@
   border-top: 1px solid var(--border);
   border-bottom-left-radius: var(--radius-surface);
   border-bottom-right-radius: var(--radius-surface);
+}
+/* Always whole, over the buttons: only the body above it scrolls. */
+.ux-sheet-agree {
+  flex: none;
+  display: grid;
+  gap: var(--page-space-sm);
+  padding: var(--page-space-md) var(--page-space-xl) 0;
+  background: var(--panel-bg);
+  border-top: 1px solid var(--border);
+}
+.ux-sheet-agree > p {
+  margin: 0;
+}
+/* A piece that had nothing to say. */
+.ux-sheet-agree:empty {
+  display: none;
+}
+.ux-sheet-agree:not(:empty) + .ux-sheet-foot {
+  padding-top: var(--page-space-md);
+  border-top: 0;
 }
 .ux-sheet-note {
   font-family: var(--page-font-mono);
@@ -3643,6 +3780,42 @@
 .ux-row--muted .ux-inbox-title {
   color: var(--muted);
 }
+.ux-inbox-project {
+  font-size: var(--type-small);
+  line-height: var(--type-small-lh);
+  color: var(--muted);
+}
+/* With the Wall on: its marks, and the first row nearer the title. Its greys
+   are in wall.css. */
+.ux-inbox--wall .ux-inbox-label:has(> .wall-mark) {
+  position: relative;
+  display: block;
+  line-height: var(--type-ui-lh);
+  text-indent: calc(var(--wall-mark) + var(--wall-gap));
+}
+/* Beside the first word, however long the title is. */
+.ux-inbox--wall .ux-inbox-label > .wall-mark {
+  position: absolute;
+  top: calc((var(--type-ui-lh) - var(--wall-mark)) / 2);
+  left: 0;
+}
+.ux-inbox--wall .ux-inbox-project {
+  display: inline-block;
+  margin-left: var(--wall-gap);
+  text-indent: 0;
+}
+.ux-inbox--wall .ux-page-column {
+  padding-top: var(--page-space-sm);
+}
+.ux-inbox--wall .ux-page-column > .ux-section:first-child,
+.ux-inbox--wall .ux-page-column > .ux-row-cell:first-child > .ux-section {
+  margin-top: 0;
+}
+/* One right edge for every group: where one has a ⋯, the others keep its
+   place. */
+.ux-inbox--wall .ux-page-column:has(.ux-table[data-has-more="true"]) .ux-table:not(.ux-table--stacked) > .ux-row--cells .ux-row-cell--more {
+  min-width: calc(var(--ctl-page) + var(--page-space-sm));
+}
 .ux-inbox-when {
   flex: none;
   font-size: var(--type-small);
@@ -3690,7 +3863,8 @@
 .ux-inbox-question-foot > .cbtn:not(.cbtn--quiet) {
   min-width: max(0px, calc(var(--ux-action-w, 0px) - var(--page-space-sm)));
 }
-.ux-table[data-has-more="true"]:not(.ux-table--stacked) .ux-inbox-question-foot {
+.ux-table[data-has-more="true"]:not(.ux-table--stacked) .ux-inbox-question-foot,
+.ux-inbox--wall .ux-page-column:has(.ux-table[data-has-more="true"]) .ux-table:not(.ux-table--stacked) .ux-inbox-question-foot {
   padding-right: calc(var(--ctl-page) + var(--page-space-sm));
 }
 .ux-table--stacked .ux-inbox-question-foot {
@@ -5359,6 +5533,12 @@ h3.ux-card-field-label {
   align-items: flex-start;
   gap: var(--space-xs);
   padding: var(--space-2xs);
+}
+.ux-card-model-account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--type-caption);
 }
 .ux-card-model-title {
   margin: 0;
@@ -7314,8 +7494,22 @@ h3.ux-card-field-label {
 .ux-reading-panel--whole {
   position: absolute;
   inset: 0;
-  z-index: var(--z-pane-overlay-top);
   border-left: 0;
+}
+/* A chat's files stand no higher than the chat did, which is hidden there. */
+.ux-reading-panel--whole:not(.wall-files-side) {
+  z-index: var(--z-pane-overlay-top);
+}
+/* Over the half of the Wall its chat isn't in. */
+.ux-reading-panel[data-half] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: calc((100% - 1px) / 2);
+  border-left: 0;
+}
+.ux-reading-panel[data-half="left"] {
+  right: auto;
+  left: 0;
 }
 .ux-reading-head {
   flex: none;
@@ -7367,6 +7561,21 @@ h3.ux-card-field-label {
 .ux-reading-body:focus-visible {
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
+/* The review's own lines, without its box: the panel has the file's name. */
+.ux-reading-body .card-review-file {
+  border: 0;
+  border-radius: 0;
+}
+.ux-reading-body .card-review-file-head,
+.ux-reading-body .card-review-hunk-head {
+  display: none;
+}
+.ux-reading-body .card-review-hunk:first-of-type {
+  border-top: 0;
+}
+.ux-reading-body .card-review-hunk-scroll {
+  max-height: none;
+}
 .ux-reading-md {
   padding: var(--space-lg) var(--space-xl);
 }
@@ -7407,3 +7616,24 @@ h3.ux-card-field-label {
   padding: var(--space-lg) var(--space-xl);
   color: var(--muted);
 }
+
+/* ── The simple card page (card 3.7), as a card opens from the Wall ──
+   The card page's own parts in one column, whatever the width; its pieces
+   are the Wall's (wallPage/cardSimple.css). What a row opens keeps the app's
+   controls, in the Wall's greys (its tokens are in App.css). */
+.ux-card-page.ux-card-page--simple {
+  background: var(--wall-page);
+  color: var(--wall-ink);
+}
+.ux-card-page--simple .ux-page { margin-right: var(--card-beside, 0); background: none; }
+.ux-card-page--simple .ux-page-column.ux-page-column { max-width: 728px; padding-top: var(--page-space-2xl); }
+.ux-card-page--simple .ux-card-head.ux-card-head { display: block; max-width: none; margin-bottom: var(--page-space-xl); }
+.ux-card-page--simple .ux-card-head h1 { font-size: var(--wall-text); line-height: var(--wall-text-line); font-weight: var(--wall-strong); letter-spacing: 0; }
+.ux-card-page--simple .ux-card-body.ux-card-body { display: flex; flex-direction: column; align-items: stretch; }
+.ux-card-page--simple .ux-card-body > * { min-width: 0; }
+.ux-card-page--simple .ux-card-body > .ux-card-now + * { margin-top: var(--page-space-3xl); }
+.ux-card-page--simple .ux-card-body > .ux-card-slot:not(.ux-card-slot--closed) { margin: 0; padding: var(--page-space-lg) var(--page-space-md); }
+/* The row that opened it closes it. */
+.ux-card-page--simple .ux-card-slot:is([data-ply-card-section="outcome"], [data-ply-card-section="ship"]) > .ux-card-slot-body > .ux-card-slot-head > .cbtn { display: none; }
+/* The rest of the card, behind its last row. */
+.ux-card-page--simple .ux-card-body > [data-card-row="else"]:not([data-open]) ~ :not(.ux-card-slot) { display: none; }

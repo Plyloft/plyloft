@@ -8,6 +8,7 @@
 // Connect is on Mac and Windows only, so elsewhere no task is ever compared.
 #![cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
 
+use crate::copy_git::GitArgs as _;
 use super::*;
 use crate::coordination::CoordinationRegistry;
 use ply_collab::{Provider, SessionRecord, WriteIntent};
@@ -52,6 +53,10 @@ impl Tree {
             own.get(path) == Some(stamp) || before.is_some_and(|files| files.get(path) == Some(stamp))
         };
         self.files.iter().filter(|(path, stamp)| !known(path, stamp)).count()
+    }
+    /// What differs from the commit and doesn't come from the checks (`own`).
+    pub(super) fn open_but(&self, own: &Files) -> Files {
+        self.files.iter().filter(|(path, stamp)| own.get(*path) != Some(stamp)).map(|(p, s)| (p.clone(), *s)).collect()
     }
     /// Whether git can say all that differs in there.
     pub(super) fn is_sure(&self) -> bool {
@@ -189,11 +194,10 @@ fn last_part(path: &Path) -> String {
 /// git compares a file, as with any `git status` there.
 fn git(at: &Path, args: &[&str], until: Instant) -> Option<Vec<u8>> {
     let left = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
-    let mut command = crate::platform::git_command();
+    let mut command = crate::platform::git_command(at);
     command
         .args(["-c", "core.fsmonitor=false"])
-        .args(args)
-        .current_dir(at)
+        .git_args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     let out = crate::worktrees::run_bounded_output_capped(&mut command, left, MAX_OUTPUT).ok()?;

@@ -429,7 +429,7 @@ describe("F2: the Projects folder row", () => {
     expect(last(tauri().callsOf("project_new_preview"))?.args).toEqual({ name: "My app", parent: "/Users/me/dev/work" });
     expect(folderWrites()).toEqual([]);
     await user.click(await footerButton("Create project"));
-    await user.click(within(screen.getByRole("dialog", { name: "Create “My app”?" })).getByRole("button", { name: "Create project" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Create “My app”?" })).getByRole("button", { name: "Create project" }));
     await waitFor(() => expect(useSettings.getState().settings.projects?.folder).toBe("~/dev/work"));
     // Made for the attempt, and the project made in it; then saved.
     expect(tauri().callsOf("projects_folder_create")[0].args).toEqual({ folder: "~/dev/work" });
@@ -524,7 +524,7 @@ describe("F2: the Projects folder row", () => {
     await user.click(within(rowOf("Projects folder")).getByRole("button", { name: "Change…" }));
     await waitFor(() => expect(rowOf("Projects folder").textContent).toContain("~/dev/work"));
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Get “lark”?" });
     expect(sheet.textContent).toContain("Plyloft will download it into ~/dev/work/lark.");
     expect(folderWrites()).toEqual([]);
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
@@ -544,7 +544,7 @@ describe("F2: the Projects folder row", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ destParent: null });
     emit({
@@ -721,7 +721,7 @@ describe("Setup step 8a, a folder on this Mac", () => {
       "Plyloft will start Git here and save everything in the folder as the first version. Nothing is uploaded.",
     );
     await user.click(await footerButton("Start Git and add"));
-    const sheet = screen.getByRole("dialog", { name: "Make “lark” a Git project?" });
+    const sheet = await screen.findByRole("dialog", { name: "Make “lark” a Git project?" });
     expect(sheet.textContent).toContain(
       "1 240 files, 18 MB. Plyloft adds a .gitignore that leaves out node_modules, build output and .env files.",
     );
@@ -767,7 +767,7 @@ describe("Setup step 8a, a folder on this Mac", () => {
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("“lark” has no saved version yet."));
     await user.click(await footerButton("Save and add"));
-    const sheet = screen.getByRole("dialog", { name: "Save “lark”'s first version?" });
+    const sheet = await screen.findByRole("dialog", { name: "Save “lark”'s first version?" });
     expect(sheet.textContent).toContain("That's a lot to save in one go. Check the list of what's left out before continuing.");
     expect(sheet.textContent).toContain(warn);
     expect(sheet.textContent).not.toContain("git init -b main");
@@ -994,7 +994,7 @@ describe("Setup step 8a, a folder on this Mac", () => {
     await waitFor(() => expect(content().textContent).toContain("“lark” has no saved version yet."));
     await user.selectOptions(within(content()).getByRole("combobox", { name: "GitHub account" }), "work");
     await user.click(await footerButton("Save and add"));
-    const sheet = screen.getByRole("dialog", { name: "Save “lark”'s first version?" });
+    const sheet = await screen.findByRole("dialog", { name: "Save “lark”'s first version?" });
     const go = within(sheet).getByRole("button", { name: "Save and add" });
     await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
     await user.click(go);
@@ -1069,7 +1069,7 @@ describe("Setup step 8b, from GitHub", () => {
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Get “lark”?" });
     expect(sheet.textContent).toContain("Plyloft will download it into ~/Projects/lark.");
     expect(sheet.textContent).toContain("It's 2.4 GB, so this may take a while.");
     expect(sheet.textContent).toContain("gh repo clone me/lark ~/Projects/lark -- --progress");
@@ -1091,7 +1091,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() =>
       expect((within(content()).getByRole("radio", { name: /A new, empty project/ }) as HTMLInputElement).disabled).toBe(true),
     );
@@ -1111,7 +1111,7 @@ describe("Setup step 8b, from GitHub", () => {
     );
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lark” in Projects."));
     picked("/Volumes/Work");
     await user.click(within(content()).getByRole("button", { name: "Put it somewhere else" }));
@@ -1140,7 +1140,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await user.click(await within(content()).findByRole("button", { name: "Cancel" }));
     expect(tauri().callsOf("setup_stop")[0].args).toEqual({ runId: "run-c" });
     emit({
@@ -1167,7 +1167,7 @@ describe("Setup step 8b, from GitHub", () => {
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lark” in Projects."));
     await user.click(within(content()).getByRole("button", { name: "Add that folder instead" }));
     await waitFor(() => expect(content().textContent).toContain("“lark” is a Git project on branch main."));
@@ -1187,7 +1187,7 @@ describe("Setup step 8b, from GitHub", () => {
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(content().textContent).toContain("lark is already in Plyloft, at ~/work/lark."));
     await user.click(await footerButton("Open it"));
     await waitFor(() => expect(last(tauri().callsOf("workspace_set_active"))?.args).toEqual({ id: "w5" }));
@@ -1199,7 +1199,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Get “lark”?" });
     expect(sheet.textContent).toContain("It's empty on GitHub.");
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
@@ -1210,7 +1210,7 @@ describe("Setup step 8b, from GitHub", () => {
     );
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
     await user.click(await footerButton("Make the first commit"));
-    const push = screen.getByRole("dialog", { name: "Make “lark”'s first commit?" });
+    const push = await screen.findByRole("dialog", { name: "Make “lark”'s first commit?" });
     expect(push.textContent).toContain("git push -u origin main");
     await user.click(within(push).getByRole("button", { name: "Make the first commit" }));
     await waitFor(() => expect(tauri().callsOf("project_first_commit_push")[0]?.args).toEqual({ path: "/Users/me/Projects/lark", account: null }));
@@ -1222,7 +1222,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({ empty: true }) });
     await user.click(await within(content()).findByRole("button", { name: "Keep it empty" }));
@@ -1240,7 +1240,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({ runId: "run-c", phase: "done", outcome: "failed", exitCode: 1, clone: failed });
     await waitFor(() => expect(content().textContent).toContain("GitHub didn't let this account download lark."));
@@ -1253,7 +1253,7 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({
       runId: "run-c",
@@ -1272,10 +1272,10 @@ describe("Setup step 8b, from GitHub", () => {
     tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     await user.click(within(stepList()).getByRole("button", { name: /Ready/ }));
-    const ask = screen.getByRole("dialog", { name: "Stop the download?" });
+    const ask = await screen.findByRole("dialog", { name: "Stop the download?" });
     expect(ask.textContent).toContain("Stopping removes what was downloaded so far; nothing is added to Plyloft.");
     await user.click(within(ask).getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(tauri().callsOf("setup_stop")).toHaveLength(1));
@@ -1294,7 +1294,7 @@ describe("Setup step 8c, a new, empty project", () => {
     expect(copy.checked).toBe(false);
     expect(content().textContent).toContain("Creates the private repository me/my-app and sends the first version.");
     await user.click(await footerButton("Create project"));
-    const sheet = screen.getByRole("dialog", { name: "Create “My app”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Create “My app”?" });
     expect(sheet.textContent).toContain("Plyloft will make the folder, start Git in it and save a first version with a README.");
     expect(sheet.textContent).toContain("mkdir ~/Projects/my-app");
     expect(sheet.textContent).toContain('git commit -m "Start My app"');
@@ -1323,7 +1323,7 @@ describe("Setup step 8c, a new, empty project", () => {
     await waitFor(() => expect(content().textContent).toContain("It goes in ~/Projects/my-app."));
     await user.click(within(content()).getByRole("checkbox", { name: /Also keep a private copy on GitHub/ }));
     await user.click(await footerButton("Create project"));
-    const sheet = screen.getByRole("dialog", { name: "Create “My app”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Create “My app”?" });
     expect(sheet.textContent).toContain("Then it creates the private repository me/my-app on GitHub and sends that version.");
     expect(sheet.textContent).toContain("gh repo create me/my-app --private --source . --push");
     await user.click(within(sheet).getByRole("button", { name: "Create project" }));
@@ -1479,6 +1479,34 @@ describe("Add a project, outside Setup", () => {
     }
   });
 
+  it("one from GitHub, with the Wall on: the keyboard is in its box", async () => {
+    const host = document.createElement("div");
+    host.className = "center-mode-host center-mode-wall";
+    const box = host.appendChild(document.createElement("textarea"));
+    box.className = "wall-box-text";
+    document.body.appendChild(host);
+    try {
+      const { user } = await openStep({
+        sheet: true,
+        settings: { behavior: { ...DEFAULT_SETTINGS.behavior, wall: true } },
+        workspaces: [ws("w1", "atlas", "/a")],
+        github: status([acct("me", true)]),
+        repos: [repo({})],
+      });
+      tauri().allowUnhandled();
+      tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
+      act(() => useAddProject.getState().openAddProject("github"));
+      await user.click(await screen.findByRole("button", { name: "Get" }));
+      await user.click(await screen.findByRole("button", { name: "Get it" }));
+      await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
+      emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({}) });
+      await waitFor(() => expect(useUi.getState().centerMode["new-1"]).toBe("wall"));
+      await waitFor(() => expect(document.activeElement).toBe(box));
+    } finally {
+      host.remove();
+    }
+  });
+
   // C16 round 1: a note that says something failed isn't only a toast — the
   // sheet keeps it, with Open its Board.
   it("a copy on GitHub that failed stays in the sheet until Open its Board", async () => {
@@ -1543,6 +1571,22 @@ describe("Add a project, outside Setup", () => {
     expect(told?.body).toBe(
       "Cards start from the last saved version. The changes in 2 files or folders stay in the folder, and cards won't have them.",
     );
+  });
+
+  it("lands on the new project's Wall while the Wall is on, with nothing asked", async () => {
+    const { user } = await openStep({
+      sheet: true,
+      workspaces: [ws("w1", "atlas", "/a")],
+      github: status([acct("me", true)]),
+      inspect: { "/Users/me/code/lark": insp({ uncommittedChanges: true, uncommittedFiles: 2 }) },
+      settings: { behavior: { ...DEFAULT_SETTINGS.behavior, wall: true } },
+    });
+    tauri().allowUnhandled();
+    tauri().fixture("folder_open_look", { kind: "open", path: "/Users/me/code/lark", name: "lark", git: true });
+    picked("/Users/me/code/lark");
+    await user.click(await sheetButton("Open a folder…"));
+    await waitFor(() => expect(useUi.getState().centerMode["new-1"]).toBe("wall"));
+    expect(useAddProject.getState().open).toBe(false);
   });
 
   // 1.171.0 walk fix: a folder with no origin, on a branch beside main, is

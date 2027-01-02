@@ -10,6 +10,7 @@ import { KanbanBoard } from "../components/KanbanBoard";
 import { InboxPanel } from "../components/InboxPanel";
 import type { KanbanCard } from "../ipc";
 import { pollSessionBlocks, useBuilder } from "../store/builderStore";
+import { finishAndCheck } from "../store/finishAndCheck";
 import { useInbox } from "../store/inboxStore";
 import { useUi } from "../store/uiStore";
 import type { SessionBlocks } from "../lib/sessionBlock";
@@ -42,7 +43,7 @@ function building(id = "c1"): KanbanCard {
   } as Partial<KanbanCard>);
 }
 
-function blocked(kind: "usageLimit" | "bypass", resetsAt: string | null = null, key = "c1") {
+function blocked(kind: "usageLimit" | "bypass" | "account", resetsAt: string | null = null, key = "c1") {
   const next: SessionBlocks = { [key]: { workspaceId: BOARD_WS, vendor: "claude", kind, resetsAt } };
   act(() => useBuilder.getState().setSessionBlocks(next));
 }
@@ -139,6 +140,26 @@ describe("a Builder stopped by Claude's usage limit or its bypass warning", () =
     await waitFor(() => expect(now().getByText(BYPASS_SENTENCE)).toBeTruthy());
     expect(now().getByText("Asks to work without asking")).toBeTruthy();
     expect(view.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
+  it("holds the card at Claude's question about the account, however Finish and check is asked for", async () => {
+    const view = openCard(building());
+    const now = () => within(screen.getByRole("region", { name: "Now" }));
+    blocked("account");
+    await waitFor(() => expect(now().getByText("Claude asks before it continues on another account. Choose “Copy to …” to go on here.")).toBeTruthy());
+    expect(now().getByText("Asks about the account")).toBeTruthy();
+    expect(now().queryByRole("button", { name: "Finish and check" })).toBeNull();
+    expect(now().getByRole("button", { name: "Open the Builder" })).toBeTruthy();
+    // ⌘K, the menus and a round Plyloft starts all come here.
+    for (const opts of [undefined, { unwatched: true }]) {
+      expect(await useBuilder.getState().done(BOARD_WS, "c1", opts)).toBeNull();
+    }
+    await act(async () => void (await finishAndCheck(BOARD_WS, "c1", { withoutReview: true })));
+    for (const name of ["builder_done", "builder_self_check_message", "pty_write"]) expect(view.tauri.callsOf(name)).toHaveLength(0);
+    // Answered: it goes on.
+    act(() => useBuilder.getState().setSessionBlocks({}));
+    await act(async () => void (await useBuilder.getState().done(BOARD_WS, "c1").catch(() => null)));
+    expect(view.tauri.callsOf("builder_done")).toHaveLength(1);
   });
 
   it("is a Needs you row in the Inbox, with the reset time", async () => {

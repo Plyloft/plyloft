@@ -1,3 +1,4 @@
+import { nextTurnOver, type TurnOver } from "../lib/turnOver";
 import { create } from "zustand";
 import {
   ptyKill,
@@ -21,6 +22,7 @@ import {
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
 import { exitStatus, isRestartableKind } from "../lib/tileExit";
+import { ORCHESTRATOR_MARK } from "../lib/orchestrator";
 
 /** 1.174.0 E2: the session in the tile has ended. */
 function isEnded(status: TileStatus): boolean {
@@ -87,6 +89,13 @@ export interface Tile {
    *  them (`auto`). Absent: the default label. In memory; the record keeps
    *  the title (`terminal_sessions.rs`). */
   labelSource?: "auto" | "user";
+  /** What its team called this conversation when it ended, shown in the place
+   *  of `label` unless the member named it. Never passed on: not to the CLI,
+   *  not to Connect. The record keeps it. */
+  teamName?: string;
+  /** Card 6.2: a name Plyloft made from another chat's. The CLI's own title
+   *  doesn't replace it; `labelSource` says whose words it holds. In memory. */
+  keepsLabel?: boolean;
   /** P2: the member's name, still to be passed to the CLI as `/rename` once
    *  its input line is empty. */
   pendingCliRename?: string;
@@ -119,15 +128,18 @@ export interface Tile {
   connectResumePty?: string;
   /** Monotonic within this PTY. The launch arguments remain immutable. */
   codexChange?: CodexChange;
-  /** QoL 1.168 (D7, Windows walk): when the member last submitted a line
-   *  into the tile from its terminal (their own keys; Plyloft's own writes,
-   *  such as `/rename`, don't count). A turn finishes only after one: the
+  /** QoL 1.168 (D7, Windows walk): when the member last sent something to
+   *  this chat: a line in its terminal, a message from the Wall, an answer to
+   *  its question. `markSubmitted` alone sets it; Plyloft's own writes, such
+   *  as `/rename`, don't count. A turn finishes only after one: the
    *  CLI's own startup, a redraw or a resize repaint is no turn. In memory. */
   submittedAt?: number;
   /** Terminals block P3: what the session waits on the member for, read
    *  from its drawn screen at each settled scan; null when nothing. */
   question?: TileQuestion | null;
   questionResetsAt?: string | null;
+  /** 1.193.0: when that was first seen: "3pm" is the first one after it. */
+  questionSeenAt?: number;
   /** 1.187.0: its Claude's own question waits in the Inbox since then
    *  (`store/inboxQuestions.ts`): it asks, whatever its screen draws. In
    *  memory. */
@@ -140,6 +152,9 @@ export interface Tile {
    *  (`lib/startFailure.ts`): the line under the header offers Repair. Gone
    *  with a restart (the new tile has none). Runtime only, never persisted. */
   startFailed?: StartFailure;
+  /** The project's orchestrator (`store/orchestrator.ts`): a restart opens the
+   *  same thing, on the account that was agreed to. In memory. */
+  orchestrator?: true;
   cwd: string;
   /** What the tile is running. For shell/claude this is the cmd; for agent-run, the agent name. */
   command?: string;
@@ -148,6 +163,12 @@ export interface Tile {
   /** When its terminal was there, in this run only: a tile can wait its turn
    *  to open well after `startedAt`. */
   openedAt?: number;
+  /** When its conversation was opened first, where `startedAt` is a later
+   *  start of it: a chat resumed on the Wall keeps its place. In memory. */
+  beganAt?: number;
+  /** The end of the turn that began with what was sent at `sent`
+   *  (`lib/turnOver.ts`). In memory. */
+  turnOver?: TurnOver;
   status: TileStatus;
   /** When user closes a tile, we wait for the matching exit event before fully removing. */
   pendingClose: boolean;
@@ -235,6 +256,8 @@ export interface CliTileOpts {
   args?: string[];
   label?: string;
   labelSource?: "auto" | "user";
+  /** Card 6.2 (`Tile.keepsLabel`). */
+  keepsLabel?: boolean;
   /** QoL 1.168 (block 4): the conversation it resumes, known at once (Continue
    *  works before the first look at its title). */
   cliSessionId?: string;
@@ -246,6 +269,8 @@ export interface CliTileOpts {
   /** 1.191.0: its plain name ("claude 2") when nothing here has it: a chat of
    *  a team keeps the same one when it is opened again. */
   plain?: string;
+  /** `Tile.beganAt`. */
+  beganAt?: number;
 }
 
 const isCliKind = (kind: TileKind) => kind === "claude" || kind === "codex";
@@ -379,8 +404,9 @@ interface TileStore {
    * within STAMP_COALESCE_MS of the last is dropped without a `set`.
    */
   markOutput: (ptyId: string) => void;
-  /** QoL 1.168 (D7): the member submitted a line into the tile. */
-  markSubmitted: (ptyId: string, codexResume?: boolean) => void;
+  /** QoL 1.168 (D7): the member sent something to this chat, by whatever way. `at`: when, for
+   *  one known to have arrived only later. Never before it is known. */
+  markSubmitted: (ptyId: string, codexResume?: boolean, at?: number) => void;
   /** The tile's terminal was just resized (window, tile or layout change):
    *  the TUI's redraw that follows does not restart the silence clock. */
   noteResize: (ptyId: string) => void;
@@ -409,8 +435,11 @@ interface TileStore {
    *  the conversation's title comes back at the next look. */
   dropUserLabel: (tileId: string) => void;
   setCliSession: (tileId: string, cliSessionId: string) => void;
+  markOrchestrator: (tileId: string) => void;
   /** 1.179.0 (C2): the Claude account a look at the tile's title found. */
   setTileAccount: (tileId: string, account: string | null) => void;
+  /** `Tile.teamName`. */
+  setTeamName: (tileId: string, name: string | undefined) => void;
   /** P2: the pending `/rename`, taken once (it is typed now). */
   takePendingCliRename: (ptyId: string) => string | null;
   /**
@@ -567,12 +596,14 @@ export const useTiles = create<TileStore>((set, get) => ({
       ...(opts?.account ? { account: opts.account } : {}),
       label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "claude", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
+      ...(named && opts?.keepsLabel ? { keepsLabel: true } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).
       ...(named && opts?.labelSource === "user" ? { userName: named } : {}),
       ...(opts?.args?.length ? { args: opts.args } : {}),
       ...(opts?.cliSessionId ? { cliSessionId: opts.cliSessionId } : {}),
       ...(opts?.pty ? { wantedPty: opts.pty } : {}),
+      ...(opts?.beganAt !== undefined ? { beganAt: opts.beganAt } : {}),
       cwd,
       startedAt: Date.now(),
       status: "running",
@@ -606,12 +637,14 @@ export const useTiles = create<TileStore>((set, get) => ({
       ptyId: null,
       label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "codex", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
+      ...(named && opts?.keepsLabel ? { keepsLabel: true } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).
       ...(named && opts?.labelSource === "user" ? { userName: named } : {}),
       ...(opts?.args?.length ? { args: opts.args } : {}),
       ...(opts?.cliSessionId ? { cliSessionId: opts.cliSessionId } : {}),
       ...(opts?.pty ? { wantedPty: opts.pty } : {}),
+      ...(opts?.beganAt !== undefined ? { beganAt: opts.beganAt } : {}),
       cwd,
       startedAt: Date.now(),
       status: "running",
@@ -799,12 +832,13 @@ export const useTiles = create<TileStore>((set, get) => ({
         const others = ws.tiles.filter((t) => t.id !== tileId);
         const label =
           going === "fresh" && !userNamed ? uniqueLabel(others, nextLabel(others, prev.kind, prev.kind)) : prev.label;
-        const args =
+        const plain =
           going === "continue" && cli
             ? resumeArgs(cli, conversation!, prev.cwd)
             : going === "fresh"
               ? undefined
               : restartArgs(prev);
+        const args = prev.orchestrator ? [ORCHESTRATOR_MARK, ...(plain ?? []).filter((a) => a !== ORCHESTRATOR_MARK)] : plain;
         const keepsConversation = going !== "fresh";
         const fresh: Tile = {
           id: newTileId(),
@@ -822,7 +856,7 @@ export const useTiles = create<TileStore>((set, get) => ({
           // start drops the conversation's own title (D2).
           ...(prev.labelSource && (keepsConversation || userNamed) ? { labelSource: prev.labelSource } : {}),
           ...(userNamed
-            ? { userName: prev.userName, ...(isCliKind(prev.kind) ? { pendingCliRename: prev.userName } : {}) }
+            ? { userName: prev.userName, ...(isCliKind(prev.kind) && !prev.orchestrator ? { pendingCliRename: prev.userName } : {}) }
             : {}),
           ...(conversation && keepsConversation ? { cliSessionId: conversation } : {}),
           // 1.179.0 (C2): a conversation goes on where it is kept; a fresh
@@ -830,13 +864,15 @@ export const useTiles = create<TileStore>((set, get) => ({
           // 1.180.0 (E5): Continue on {name} names the account it goes to.
           ...(prev.kind === "claude" && going === "continue" && opts?.account !== undefined
             ? { account: opts.account }
-            : prev.kind === "claude" && keepsConversation && prev.account !== undefined
+            : prev.kind === "claude" && (keepsConversation || prev.orchestrator) && prev.account !== undefined
               ? { account: prev.account }
               : {}),
           startedAt: Date.now(),
+          beganAt: prev.beganAt ?? prev.startedAt,
           status: "running",
           pendingClose: false,
           expanded: prev.expanded,
+          ...(prev.orchestrator ? { orchestrator: true as const } : {}),
           // TI-2: a restarted Try session is still that copy's.
           ...(prev.tryOf ? { tryOf: prev.tryOf } : {}),
         };
@@ -930,14 +966,15 @@ export const useTiles = create<TileStore>((set, get) => ({
       return s;
     }),
 
-  markSubmitted: (ptyId, codexResume = false) =>
+  markSubmitted: (ptyId, codexResume = false, at = Date.now()) =>
     set((s) => {
-      const now = Date.now();
       for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
         const idx = ws.tiles.findIndex((t) => t.ptyId === ptyId);
         if (idx < 0) continue;
+        // What they sent after it, from the terminal, stands.
+        if ((ws.tiles[idx].submittedAt ?? 0) >= at && !codexResume) return s;
         const updated = [...ws.tiles];
-        updated[idx] = { ...ws.tiles[idx], submittedAt: now };
+        updated[idx] = { ...ws.tiles[idx], submittedAt: at };
         if (codexResume && updated[idx].kind === "codex") updated[idx] = changedCodex(updated[idx], ws.tiles, true);
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
@@ -981,9 +1018,10 @@ export const useTiles = create<TileStore>((set, get) => ({
           leftReadyAt: tile.startedAt,
         };
         const readiness = nextReadiness(kind, prev, observed, now);
-        if (readiness === tile.readiness) return s;
+        const turnOver = nextTurnOver(kind, tile.turnOver, tile.submittedAt, readiness);
+        if (readiness === tile.readiness && turnOver === tile.turnOver) return s;
         const updated = [...ws.tiles];
-        updated[idx] = { ...tile, readiness };
+        updated[idx] = { ...tile, readiness, turnOver };
         next[wsId] = { ...ws, tiles: updated };
         return { byWorkspace: next };
       }
@@ -1047,7 +1085,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         const idx = ws.tiles.findIndex((t) => t.id === tileId);
         if (idx < 0) continue;
         const tile = ws.tiles[idx];
-        if (tile.labelSource === "user" && source !== "user") return s;
+        if ((tile.labelSource === "user" || tile.keepsLabel) && source !== "user") return s;
         const taken = new Set(ws.tiles.filter((t) => t.id !== tileId).map((t) => t.label));
         let label = title.trim();
         if (!label) return s;
@@ -1090,6 +1128,13 @@ export const useTiles = create<TileStore>((set, get) => ({
       return s;
     }),
 
+  markOrchestrator: (tileId) =>
+    set((s) => ({
+      byWorkspace: Object.fromEntries(Object.entries(s.byWorkspace).map(([ws, w]) => [
+        ws, w.tiles.some((t) => t.id === tileId && !t.orchestrator) ? { ...w, tiles: w.tiles.map((t) => (t.id === tileId ? { ...t, orchestrator: true as const } : t)) } : w,
+      ])),
+    })),
+
   setCliSession: (tileId, cliSessionId) =>
     set((s) => {
       for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
@@ -1100,6 +1145,13 @@ export const useTiles = create<TileStore>((set, get) => ({
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;
+    }),
+
+  setTeamName: (tileId, name) =>
+    set((s) => {
+      const at = Object.entries(s.byWorkspace).find(([, w]) => w.tiles.some((t) => t.id === tileId && t.teamName !== name));
+      if (!at) return s;
+      return { byWorkspace: { ...s.byWorkspace, [at[0]]: { ...at[1], tiles: at[1].tiles.map((t) => (t.id === tileId ? { ...t, teamName: name } : t)) } } };
     }),
 
   setTileAccount: (tileId, account) =>
@@ -1169,7 +1221,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         const at = question === "usageLimit" ? (resetsAt ?? null) : null;
         if ((tile.question ?? null) === question && (tile.questionResetsAt ?? null) === at) return s;
         const updated = [...ws.tiles];
-        updated[idx] = { ...tile, question, questionResetsAt: at };
+        updated[idx] = { ...tile, question, questionResetsAt: at, questionSeenAt: question === "usageLimit" ? Date.now() : undefined };
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;

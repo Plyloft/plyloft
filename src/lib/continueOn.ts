@@ -103,7 +103,7 @@ export function aloneSentence(secondary: string): string {
 export function firstTimeSheet(to: string, main: string, secondary: string, alone = false): SheetWords {
   return {
     title: continueThisTitle(to),
-    body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription.`,
+    body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription. Claude may ask you to confirm: choose “Copy to …”.`,
     hint:
       `For this, ${main} and ${secondary} share the conversations of the projects you use ${secondary} in: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
       ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.` +
@@ -249,7 +249,7 @@ export function nowOnToast(name: string): { title: string; body: string } {
 export function accountSelectedToast(name: string): { title: string; body: string } {
   return {
     title: `${name} selected`,
-    body: `Opening the conversation on your Claude account ${name}. Complete any setup Claude asks for in its terminal before continuing.`,
+    body: `Opening the conversation on your Claude account ${name}. If Claude asks something in its terminal, answer it before continuing.`,
   };
 }
 

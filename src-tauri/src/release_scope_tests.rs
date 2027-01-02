@@ -90,8 +90,8 @@ impl Repo {
     }
 
     fn git_env(&self, args: &[&str], env: &[(&str, &str)]) -> String {
-        let mut cmd = crate::platform::git_command();
-        cmd.args(args).current_dir(&self.path);
+        let mut cmd = crate::platform::git_command(&self.path);
+        cmd.args(args);
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -200,7 +200,7 @@ fn world() -> World {
     github.git(&["tag", "site-v3.0.1"]);
     github.git(&["push", "-q", "origin", "main", "--tags"]);
     let here = mk("here");
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_without_folder()
         .args(["clone", "-q", origin.to_str().unwrap(), here.path.to_str().unwrap()])
         .output()
         .unwrap();
@@ -725,7 +725,7 @@ fn a_shallow_copy_is_said_to_be_partial() {
     let shallow = w._tmp.path().join("shallow");
     let origin = w._tmp.path().join("origin.git");
     let url = format!("file://{}", origin.display());
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_without_folder()
         .args(["clone", "-q", "--depth", "1", &url, shallow.to_str().unwrap()])
         .output()
         .unwrap();
@@ -734,7 +734,7 @@ fn a_shallow_copy_is_said_to_be_partial() {
     let place = place_for(&shallow, &areas, &area, true, "");
     let s = read(&place, &[], Vec::new(), None, false);
     assert!(s.partial);
-    let still = crate::platform::git_command().args(["rev-parse", "--is-shallow-repository"]).current_dir(&shallow).output().unwrap();
+    let still = crate::platform::git_command(&shallow).args(["rev-parse", "--is-shallow-repository"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&still.stdout).trim(), "true", "never deepened");
 }
 

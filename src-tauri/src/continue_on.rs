@@ -131,6 +131,10 @@ pub struct ContinueRequest {
     /// The account pressed.
     #[serde(default)]
     pub to: Option<String>,
+    /// At the link, for a conversation nothing opens right away (a chat of a
+    /// paused team): Terminals' record then says where it is now.
+    #[serde(default)]
+    pub record: bool,
 }
 
 /// What a check (and a close) tells the window.
@@ -227,6 +231,11 @@ pub(crate) trait World {
     /// 1.180.1 (D1): `secondary` reaches only conversation `id` in the
     /// primary's folder, by names of its own (`SharePair::link_alone`).
     fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError>;
+    /// Terminals' record says that conversation `id`, closed, is on `to` now
+    /// (`terminal_sessions::moved`). A card's Builder isn't in it.
+    fn record_move(&self, _id: &str, _to: Option<&str>) -> Result<(), String> {
+        Err("continue on: not a conversation of Terminals".into())
+    }
 }
 
 /// What a press is about, read once per step.
@@ -240,9 +249,9 @@ struct Press {
     pid: Option<u32>,
     keys: Vec<String>,
     cwd: PathBuf,
-    /// The source's folder gets links. False on the way back to the primary
-    /// from a secondary that no longer reaches the conversation (a link that
-    /// stopped half way): it lives in the primary's folder, nothing to link.
+    /// The source's folder gets links. False from a secondary that doesn't
+    /// reach the conversation to an account that does (a link that stopped
+    /// half way): nothing of it is there to link.
     link_from: bool,
 }
 
@@ -276,14 +285,14 @@ fn source(world: &dyn World, from: Option<String>, to: &Option<String>, conversa
     Err(UNKNOWN_ACCOUNT.into())
 }
 
-/// Whether the source's folder takes part. Not when the target is the
-/// primary, the source no longer reaches the conversation and the primary
-/// does: then it simply resumes in the primary's folder (review round 3).
+/// Whether the source's folder takes part. Not when it doesn't reach the
+/// conversation and the target already does: then it simply resumes in the
+/// target's folder. `Err`: neither has it.
 fn source_reaches(world: &dyn World, from: &Option<String>, to: &Option<String>, conversation: &str) -> Result<bool, String> {
     if world.transcript_on(from.as_deref(), conversation) {
         return Ok(true);
     }
-    if from.is_some() && to.is_none() && world.transcript_on(None, conversation) {
+    if world.transcript_on(to.as_deref(), conversation) {
         return Ok(false);
     }
     Err(NO_CONVERSATION_YET.into())
@@ -402,7 +411,7 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
     }
     let from = source(world, account_of(req.from.as_deref()), &to, Some(&conversation))?;
     // The same reading as the check's: a source that no longer reaches the
-    // conversation, going back to the primary that does, gets no links.
+    // conversation, going to an account that does, gets no links.
     let link_from = source_reaches(world, &from, &to, &conversation).unwrap_or(true);
     let press = Press {
         link_from,
@@ -434,6 +443,24 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         }
     }
 }
+
+/// [`link`], then Terminals' record where the request asks for it.
+pub(crate) fn link_and_record(world: &dyn World, req: &ContinueRequest) -> Result<(), String> {
+    link(world, req)?;
+    if !req.record {
+        return Ok(());
+    }
+    let to = account_of(req.to.as_deref());
+    world.record_move(req.conversation_id.as_deref().unwrap_or_default(), to.as_deref()).map_err(|e| {
+        log::warn!("continue on: the record wasn't updated: {e}");
+        if e == crate::terminal_sessions::NEWER_FILE { RECORD_IS_NEWER } else { NOT_RECORDED }.into()
+    })
+}
+
+const NOT_RECORDED: &str = "Plyloft couldn’t save where this conversation is now. Try again.";
+/// Trying again can't succeed: what can.
+const RECORD_IS_NEWER: &str =
+    "A newer Plyloft saved this project’s chats, so this one can’t change account here. Update Plyloft, or choose the account it was on.";
 
 /// Why [`link_press`] stopped: the words and the account they name.
 struct LinkFailure {
@@ -739,6 +766,11 @@ impl<R: Runtime> World for Real<R> {
     fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
         let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
         pair.link_alone(keys, id)
+    }
+
+    fn record_move(&self, id: &str, to: Option<&str>) -> Result<(), String> {
+        let config = self.app.path().app_config_dir().map_err(|e| e.to_string())?;
+        crate::terminal_sessions::moved(&config, id, to)
     }
 }
 
@@ -1097,7 +1129,7 @@ pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Resu
 #[tauri::command]
 pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
     trace_start("link", &request);
-    let result = blocking(app, request, link).await?;
+    let result = blocking(app, request, link_and_record).await?;
     trace_end("link", &result, false);
     result
 }

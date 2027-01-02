@@ -1,0 +1,12 @@
+/* The files of a chat, beside it (card 3.6). */
+.wall-files {
+  display: flex;
+  flex-direction: column;
+}
+.wall-files > :last-child {
+  flex: 1 0 auto;
+}
+/* Behind the file, as it was left: Code is drawn over its place. */
+.wall-files--behind {
+  visibility: hidden;
+}

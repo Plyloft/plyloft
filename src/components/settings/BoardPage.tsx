@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CBtn, Group, Row, Section, StatusLine, TextField, useReveal } from "../ux";
+import { useSettings } from "../../store/settingsStore";
+import { wallOn } from "../../lib/settingsShape";
 import { useSettingsFlow } from "../../store/settingsFlowStore";
 import { SettingsPage } from "./rows";
 import { useWorkspaces } from "../../store/workspaceStore";
@@ -92,7 +94,9 @@ export function BoardPage({
   // Said here, with the one press that moves it after all.
   // §10 row 4: solo mode shows only Local. A board already on GitHub Issues
   // makes the Mac team (`team::effective_work_mode`), so it never reads solo.
-  const solo = useSolo();
+  // Card 6.4: the Wall has no such mode to turn on, so nothing here waits for it.
+  const onWall = useSettings((s) => wallOn(s.settings));
+  const solo = useSolo() && !onWall;
   // R14: a repository's Local board is moved only while it is Local here.
   const movable = (answer: AdoptionStatus | null, board: string | undefined) => {
     const row = solo ? null : keptLocalRow(answer, licensed);

@@ -76,6 +76,8 @@ export function reviewAgainLabel(review: BuilderReview): string {
  *  same sentence `review_passes.rs::coverage_line` writes. */
 export function reviewCoverage(
   review: Pick<BuilderReview, "passCount" | "fileCount" | "model" | "synthesisPass">,
+  /** The name of the account it ran on, where there are several. */
+  account: string | null = null,
 ): string | null {
   const passes = review.passCount;
   const files = review.fileCount;
@@ -83,7 +85,7 @@ export function reviewCoverage(
   const words = modelSentenceWords(review.model);
   const model = words ? ` by ${words}` : "";
   const synthesis = review.synthesisPass ? " and a synthesis pass" : "";
-  return `${files} file${files === 1 ? "" : "s"}, reviewed in ${passes} pass${passes === 1 ? "" : "es"}${synthesis}${model}`;
+  return `${files} file${files === 1 ? "" : "s"}, reviewed in ${passes} pass${passes === 1 ? "" : "es"}${synthesis}${model}${account ? ` on ${account}` : ""}`;
 }
 
 // ── ADR 0006: the sweep ──────────────────────────────────────────────────

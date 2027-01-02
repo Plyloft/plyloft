@@ -40,6 +40,7 @@
 //! the repository's files with those names ([`pathspecs`]), cached per
 //! repository and commit.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -462,7 +463,7 @@ type Seen = BTreeMap<String, (String, Option<AreaDiscovery>)>;
 static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(BTreeMap::new());
 
 fn git_line(cwd: &str, args: &[&str]) -> Option<String> {
-    let out = crate::platform::git_command().args(args).current_dir(cwd).output().ok()?;
+    let out = crate::platform::git_command(cwd).git_args(args).output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -480,10 +481,9 @@ pub fn discover(cwd: &str) -> Option<AreaDiscovery> {
             return found.clone();
         }
     }
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(&top)
         .args(["-c", "core.quotepath=off", "ls-files", "-z", "--"])
         .args(pathspecs())
-        .current_dir(&top)
         .output()
         .ok()
         .filter(|o| o.status.success())?;

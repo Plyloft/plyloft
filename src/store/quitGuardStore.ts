@@ -90,8 +90,8 @@ export function sessionQuitState(
  *  and it was opened with no prompt of its own. A quit loses no turn there,
  *  and offers the chat again next time, so it isn't counted. The time runs
  *  from its terminal, which can come late (`openedAt`). */
-function onlyOpening(t: Parameters<typeof sessionQuitState>[0] & { args?: string[]; submittedAt?: number; openedAt?: number }, now: number): boolean {
-  if ((t.kind !== "claude" && t.kind !== "codex") || now - (t.openedAt ?? t.startedAt) >= STARTING_MS) return false;
+export function onlyOpening(t: Parameters<typeof sessionQuitState>[0] & { args?: string[]; submittedAt?: number; openedAt?: number }, now: number, within = STARTING_MS): boolean {
+  if ((t.kind !== "claude" && t.kind !== "codex") || now - (t.openedAt ?? t.startedAt) >= within) return false;
   if (t.submittedAt != null || t.readiness?.running || t.readiness?.background) return false;
   if ((t.readiness?.leftReadyAt ?? t.startedAt) > t.startedAt) return false;
   const args = t.args ?? [];
@@ -173,7 +173,24 @@ function builderPlace(key: string, workspaceId: string | undefined): WaitingPlac
  *  `unsure` (1.176.2, review F1): the screens of the Builder sessions no
  *  terminal shows could not be read just now — each counts as at work. */
 export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): RunningCounts {
-  const placed = Object.entries(useTiles.getState().byWorkspace).flatMap(([ws, w]) => w.tiles.map((t) => ({ ws, t })));
+  return sessionsNow(now, opts, null);
+}
+
+/** One project's sessions at work, and those that wait for the person, read
+ *  as a quit reads them. `builders`: the keys of its live Builders. */
+export function workingIn(workspaceId: string, builders: readonly string[], opts: { unsure?: boolean } = {}): { sessions: number; waiting: number } {
+  const kept = { lastTilesWhy, lastOffScreenWhy, lastWaitingPlace };
+  const { sessions, waiting = 0 } = sessionsNow(Date.now(), opts, { workspaceId, builders });
+  // A quit's or an update's own reading stands.
+  ({ lastTilesWhy, lastOffScreenWhy, lastWaitingPlace } = kept);
+  return { sessions, waiting };
+}
+
+function sessionsNow(now: number, opts: { unsure?: boolean }, only: { workspaceId: string; builders: readonly string[] } | null): RunningCounts {
+  const its = (key: string) => !only || only.builders.includes(key);
+  const placed = Object.entries(useTiles.getState().byWorkspace)
+    .filter(([ws]) => !only || ws === only.workspaceId)
+    .flatMap(([ws, w]) => w.tiles.map((t) => ({ ws, t })));
   const tiles = placed.map((p) => p.t);
   const states = tiles.map((t) => sessionQuitState(t, now));
   const workingTiles = tiles.filter((t, i) => states[i] === "working" && !onlyOpening(t, now));
@@ -240,6 +257,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     why.push(`Builder ${key} ${vendor} ${judged.state}: ${judged.why}`);
   };
   for (const [key, b] of Object.entries(builders.byCard)) {
+    if (!its(key)) continue;
     counted.add(key);
     // With its card's terminal gone the runtime is frozen at its last scan.
     if (!isBuilderObserved(key)) {
@@ -269,14 +287,17 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   // A live Builder with no runtime in this window (built from the Board,
   // its card never opened).
   for (const [key, screen] of builderScreens()) {
-    if (counted.has(key)) continue;
+    if (counted.has(key) || !its(key)) continue;
     counted.add(key);
     offScreen(key, screen, screen.vendor);
   }
   for (const key of blocked) {
-    if (counted.has(key)) continue;
+    if (counted.has(key) || !its(key)) continue;
+    counted.add(key);
     builderWaits(key);
   }
+  // Live, and this window knows nothing of it.
+  for (const key of only?.builders ?? []) if (!counted.has(key)) builderSessions += 1;
   lastOffScreenWhy = why.join("; ");
   const tilePlace: WaitingPlace | null = waitingTile
     ? {

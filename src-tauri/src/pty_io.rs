@@ -204,7 +204,7 @@ impl PtyInput {
     }
 
     /// These bytes were taken for the program, whoever wrote them. True for an
-    /// Enter that only answered Codex's permission ([`Answers`]).
+    /// Enter that only answered Codex's question ([`Answers`]).
     pub(crate) fn answered(&self, data: &[u8], seen: Option<KeySeen>, shown: u64, kind: InputKind) -> bool {
         self.0.answers.lock().wrote(data, seen, shown, kind == InputKind::Own)
     }

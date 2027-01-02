@@ -1,5 +1,5 @@
 import { FolderVersionLine } from "./FolderVersionLine";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { noteFileSaved } from "../store/allSkillsStore";
 import { noteEditorSave } from "../store/folderChanges";
 import { EditorState, Compartment, Facet } from "@codemirror/state";
@@ -35,6 +35,7 @@ import {
   indentUnit,
 } from "@codemirror/language";
 import { PLY_SYNTAX, editorTheme } from "./editorTheme";
+import { settleFocus } from "../lib/hiddenFocus";
 import { zoomKeyAction } from "../lib/textSize";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
@@ -45,6 +46,8 @@ import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 import { invoke } from "@tauri-apps/api/core";
 import type { Extension, StateEffect } from "@codemirror/state";
+import { inChatFolder } from "../lib/chatFiles";
+import { useCodeBeside } from "../store/chatFiles";
 import { useEditor, isFileDirty, type OpenFile } from "../store/editorStore";
 import { COPY_INTO_PROJECT, OUTSIDE_LINE, READ_ONLY_TAB } from "../lib/readOnlyFile";
 import { isMarkdownPath } from "../lib/markdownPath";
@@ -262,6 +265,9 @@ export function EditorPanel({ workspaceId }: Props) {
   const activeFile = wsState?.openFiles.find(
     (f) => f.path === wsState?.activePath,
   );
+  // Beside a chat of the Wall: the tabs of its folder, not another copy's
+  // files of the same names.
+  const folder = useCodeBeside(workspaceId)?.folder ?? null;
   const hasFiles = !!wsState && wsState.openFiles.length > 0;
   // GH #142: the open copy is one Ply may not write — the mirror of the
   // integration branch, the team library, this Mac's own folder, the app's own
@@ -280,6 +286,12 @@ export function EditorPanel({ workspaceId }: Props) {
     isMarkdownPath(activeFile.path) &&
     previewByPath?.[activeFile.path]
   );
+
+  // The text under a preview takes no keys, and has the cursor back after it.
+  const underPreview = useRef<readonly HTMLElement[]>([]);
+  useLayoutEffect(() => {
+    if (showingPreview || underPreview.current.length) underPreview.current = settleFocus(underPreview.current);
+  }, [showingPreview]);
 
   // Per-path soft-wrap override. Mirrors previewByPath: session-only — survives
   // tab/workspace switches, resets on app restart. Markdown wraps by default;
@@ -564,6 +576,14 @@ export function EditorPanel({ workspaceId }: Props) {
           zoomText("editor", zoom);
           return true;
         },
+      }),
+      // Whoever gives the text the keyboard back (the page shown again, a closed
+      // preview, sheet or ⌘K) gives it the cursor too. The browser puts it at the
+      // start of the file, and CodeMirror takes that for the person's choice when
+      // the page is busy for 200 ms after. Once `focus()` is over, and before the
+      // browser says the selection changed.
+      EditorView.domEventObservers({
+        focus: (_event, view) => queueMicrotask(() => view.hasFocus && view.focus()),
       }),
       // A change is recorded against the file whose state it happened in.
       EditorView.updateListener.of((update) => {
@@ -971,6 +991,8 @@ export function EditorPanel({ workspaceId }: Props) {
         from?: number;
         to?: number;
         /** The In files search, for ⌘G to step through with its options. */
+        /** False: the keyboard stays where it is (a word of a chat). */
+        focus?: boolean;
         find?: { search: string; caseSensitive: boolean; regexp: boolean; wholeWord: boolean };
         /** QoL 1.168 (D6): a terminal link's column, 1-based. */
         col?: number;
@@ -1013,7 +1035,8 @@ export function EditorPanel({ workspaceId }: Props) {
               : []),
         ],
       });
-      view.focus();
+      if (detail.focus !== false) view.focus();
+      e.preventDefault();
     }
     window.addEventListener("atelier:goto-line", onGoto);
     return () => window.removeEventListener("atelier:goto-line", onGoto);
@@ -1144,7 +1167,7 @@ export function EditorPanel({ workspaceId }: Props) {
     <div className="editor-panel">
       {hasFiles && (
         <div className="editor-tabs">
-          {wsState!.openFiles.map((f) => {
+          {wsState!.openFiles.filter((f) => !folder || inChatFolder(f.path, folder)).map((f) => {
             const dirty = isFileDirty(f);
             const name = basename(f.path);
             const isActive = f.path === wsState!.activePath;

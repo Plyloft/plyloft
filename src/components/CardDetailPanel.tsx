@@ -1,3 +1,4 @@
+import { TeamLine } from "./wallPage/TeamBriefs";
 import {
   useCallback,
   useEffect,
@@ -5,7 +6,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import { usePlanner } from "./usePlanner";
 import {
   useKanban,
@@ -15,6 +15,16 @@ import { useSwarms } from "../store/swarmStore";
 import { LinkedBrainstormBanner } from "./LinkedBrainstormBanner";
 import { useCardArea } from "../store/cardAreaStore";
 import { WhenItMerges } from "./WhenItMerges";
+import "./wallPage/cardSimple.css";
+import { DeliveryPathLine } from "./DeliveryPathLine";
+import { SimpleNow } from "./cardSimple/SimpleNow";
+import { openRowAround, SimpleActions, SimpleRow } from "./cardSimple/SimpleRow";
+import { SimpleChanges, SimpleChangesPanel, useCardChanges } from "./cardSimple/SimpleChanges";
+import { saidNow, useCardTile, useSimpleCard } from "../hooks/useCardTile";
+import { useTrustStep } from "../hooks/useCardTrust";
+import { useCardFirstFocus } from "../hooks/useCardFirstFocus";
+import { useSteady } from "../hooks/useSteady";
+import { cardFilesSummary, CHECKS_ROW, checksRowWords, DETAILS_ROW, OPEN_BUILDER_ROW, pathOnTop, PULL_REQUEST_ROW, pullRequestRowWords, stepNow } from "../lib/cardSimple";
 import {
   AREAS_SETTINGS_SECTION,
   AREA_LABEL,
@@ -26,7 +36,11 @@ import {
   nowAreaAsk,
   startingInAreaLabel,
 } from "../lib/cardArea";
-import { effectiveCenterMode, openCenterMode, openProjectSetUp, useUi } from "../store/uiStore";
+import { closeCard, effectiveCenterMode, openCenterMode, openProjectSetUp, useUi } from "../store/uiStore";
+import { focusActivePane } from "../store/tileActions";
+import { useTutorialRuntime } from "../store/tutorialStore";
+import { noteChosen } from "../lib/heldEnter";
+import { projectsShown } from "../store/projectsPage";
 import { GITHUB_ACCOUNTS_PAGE, GITHUB_ACCOUNTS_ROW, GITHUB_SIGN_IN_ACTION, OPEN_ON_GITHUB_ACTION } from "../lib/plainError";
 import { cardDeliveryPath, shipTargetOf } from "../lib/deliveryStage";
 import {
@@ -130,6 +144,8 @@ import { CardRunStep } from "./CardRunStep";
 import { PrReviewPanel } from "./PrReviewPanel";
 import { keepShownPermissions, settleWorktreeSetup } from "./BuilderRunStep";
 import { bothPermissionsLabel, builderPermissionsLabel, cardPermissionsChoice } from "../lib/builderPermissions";
+import { chosenAccountWords, movesTo, namedOn, reviewMetLimit, reviewWaitsForAccount } from "../lib/cardAccounts";
+import { CardAccountAsk, reviewWayOn, useCardAccounts } from "./CardAccountAsk";
 import { briefSetupLine, briefSetupMore, factsBeforeBuild } from "../lib/briefSetup";
 import { CardPickers } from "./CardPickers";
 import { BriefMoreDetail, BriefPlan, BriefSetupLine } from "./CardBrief";
@@ -139,10 +155,9 @@ import { closeSessionBody } from "../store/heldMessages";
 import { useSettings } from "../store/settingsStore";
 import { PlanChallengePanel } from "./PlanChallengePanel";
 import { CardMore, CardPageDropLabel, useCardFileIngest, useCardPageDrop } from "./CardMore";
-import { cardBriefText, cardLocalBaseCommits, openWebLink } from "../ipc";
+import { cardBriefText, openWebLink } from "../ipc";
 import { useCopyChanges } from "../hooks/useCopyChanges";
 import { kanbanCardDeviceRelease, sayArchiveNameKept, sayMovedBack, sayStartStopped } from "../lib/leaveCard";
-import { teammateWork } from "../lib/teammateWork";
 import { HiddenParts, withOutsideNote } from "./IssueTextNotes";
 import { EditConflictNotice } from "./EditConflictNotice";
 import { BRIEF_ASKED_LINE, editConflictOf } from "../lib/editConflict";
@@ -172,13 +187,13 @@ import { useTargetSync } from "../store/targetSyncStore";
 import { KeptCopyLine } from "./KeptCopyLine";
 import { prStatusWord, reviewOnly } from "../lib/prReview";
 import { FirstCardGuide } from "./FirstCardGuide";
-import { CardStateHeader, type SecondaryAction } from "./CardStateHeader";
+import type { SecondaryAction } from "./CardStateHeader";
 import { fixRoundSecondary } from "./fixRoundNow";
 import { CardNowNote } from "./CardNowNote";
 import { CheckStartAnyway } from "./CheckStartAnyway";
 import { CardUnsent } from "./UnsentMessages";
 import type { TourAnchor } from "../lib/tutorial/manifest";
-import { focusBrief, focusFollowUpBrief, takeBriefFocus } from "./followUpFocus";
+import { focusFollowUpBrief } from "./followUpFocus";
 import {
   FOLLOW_UP_ASK_EMPTY,
   FOLLOW_UP_LABEL,
@@ -211,6 +226,7 @@ import {
   Details,
   ErrorBlock,
   Icon,
+  InlineTitle,
   MoreMenu,
   Page,
   Properties,
@@ -241,7 +257,6 @@ import {
   PUT_BACK_OPEN_PR,
   putBackOffered,
   putBackSheet,
-  prOpenShipFailure,
   type ShipFailure,
   type ShipPress,
   type CardPrimaryActionId,
@@ -263,12 +278,11 @@ import {
   cardSetupRunning,
   releaseOffered,
   setupPresentation,
-  ATTENTION_COLUMNS,
-  type AttentionColumn,
+  columnCrumb,
 } from "../lib/boardSemantics";
 import { askBuilderToCommit, askBuilderToFixChecks, askBuilderToFixHook, showProjectFiles } from "../store/askBuilderCard";
 import { decodeTargetDirtyError } from "../lib/shipPreflight";
-import { ASK_BUILDER_FIX_CHECKS_LABEL, askBuilderFixChecksTitle, builderMayCommit, commitStop } from "../lib/checksFix";
+import { ASK_BUILDER_FIX_CHECKS_LABEL, askBuilderFixChecksTitle, commitStop } from "../lib/checksFix";
 import { blockedByShown, dependentsOf, isHeld, startRefusal, unshippedBlockers } from "../lib/cardDependencies";
 import { BlockedByValue, BlocksValue } from "./CardDependencies";
 import { useCardAreaChoosable, useCardAreaProperty } from "./CardAreaLine";
@@ -278,7 +292,7 @@ import { useModelCatalog } from "../store/modelCatalogStore";
 import { useTeamModels } from "../store/teamModelsStore";
 import { withTeam } from "../lib/workspaceModels";
 import { SILENCE_MS, deriveTileAttention } from "../lib/attention";
-import { startMayBeLocal, startedLocalLine } from "../lib/worktreeBase";
+import { StartedLocalLine } from "./StartedLocalLine";
 import type { UxError } from "../lib/uxError";
 import {
   builderFact,
@@ -299,7 +313,6 @@ import {
   intakeConcludeError,
   FINISH_PLANNING_LABEL,
   rawError,
-  skillPrLocalRefusal,
   challengerFact,
   runStartedWords,
   checksFailedWords,
@@ -337,7 +350,8 @@ import {
   type OutcomeFacts,
 } from "../lib/cardPresentation";
 import { copyBriefPlaceholder } from "../lib/copyWords";
-import { useCardFacts } from "../store/cardFactsStore";
+import { shipKeyOf, useCardFacts } from "../store/cardFactsStore";
+import { keepShipElsewhere, keepShipFailure, keptShipNow, shipFailureSaid, useKeptShip } from "../hooks/useKeptShip";
 import { useErrorBlocks } from "../store/errorBlockStore";
 import { shipFailureOf, shipRefusedFor } from "../lib/shipRefusal";
 import { TryItPanel, TryStartSheetHost, pressTryIt, useTryLane } from "./TryItPanel";
@@ -380,12 +394,10 @@ import {
   shipChoiceMode,
   shipChoiceRemembers,
   shipChoicesOffered,
-  shipPressErrorName,
-  shipPressLabel,
-  prOpenFailure,
   type ShipMode,
 } from "../lib/shipVia";
 import { pushErrorToast } from "../lib/errorToast";
+import { noCorrection } from "../lib/noCorrection";
 
 type Props = {
   workspaceId: string;
@@ -520,10 +532,16 @@ function CardDetailEditor({
 
   // Reset drafts when the selected card changes (or its persisted fields
   // change beneath us, e.g. through a swarm completion that updates the card).
+  // A field being written in keeps its text: one refused or changed elsewhere
+  // doesn't take the others with it.
+  const had = useRef(card);
   useEffect(() => {
-    setTitle(card.title);
-    setKnowledge(card.knowledge ?? "");
-    setDispatchPrompt(card.dispatchPrompt ?? "");
+    const was = had.current;
+    had.current = card;
+    const follow = (before: string, now: string) => (cur: string) => (was.id === card.id && cur !== before ? cur : now);
+    setTitle(follow(was.title, card.title));
+    setKnowledge(follow(was.knowledge ?? "", card.knowledge ?? ""));
+    setDispatchPrompt(follow(was.dispatchPrompt ?? "", card.dispatchPrompt ?? ""));
   }, [
     card.id,
     card.title,
@@ -610,12 +628,14 @@ function CardDetailEditor({
   const dirty =
     (!githubOwnedReadOnly && (titleDirty || notesDirty || knowledgeDirty)) ||
     dispatchDirty;
+  const saveShown = useSteady(dirty);
 
   function commit() {
     const patch: CardPatch = {};
     const trimmed = title.trim();
     if (!githubOwnedReadOnly) {
       if (trimmed && trimmed !== card.title) patch.title = trimmed;
+      if (trimmed) setTitle(trimmed);
       if (notesDirty) {
         patch.notes = notes || null;
         notesDraftRef.current = null;
@@ -686,30 +706,28 @@ function CardDetailEditor({
   const [discussionOpen, setDiscussionOpen] = useState(false);
   // UX-6.8: the last press on this card that failed, drawn as an ErrorBlock.
   const [cardError, setCardError] = useState<UxError | null>(null);
-  useEffect(() => setCardError(null), [card.id]);
+  // A ship that failed is still said when its card is opened again.
+  useEffect(() => {
+    const kept = keptShipNow(card);
+    shipFailureRef.current = kept && { ...kept, cardId: card.id };
+    cardFailureRef.current = kept && { ...kept, retry: () => void shipAsRef.current?.(kept.retry.mode, kept.retry.followUp) };
+    setCardError(kept?.error ?? null);
+  }, [card.id]);
   /** GH #306: the card's error when it is a Ship that didn't go through,
    *  and which press it was — the Now callout says so beside it. */
-  // UX P-A (Windows walk 2): with the review status it failed on — a
-  // conflict the card records after it (a later press from the Shipping
-  // section, which does not clear the card's error) is newer, and wins.
+  // UX P-A (Windows walk 2): with what the card was as it failed — a
+  // conflict, a build or a review recorded after it is newer, and wins.
   const shipFailureRef = useRef<{
     error: UxError;
     press: ShipFailure;
     cardId: string;
-    reviewStatus: KanbanCard["reviewStatus"] | null;
+    key: string;
   } | null>(null);
-  const shipCardIdRef = useRef(card.id);
-  shipCardIdRef.current = card.id;
-  const shipReviewStatusRef = useRef(card.reviewStatus ?? null);
-  shipReviewStatusRef.current = card.reviewStatus ?? null;
+  const shipCardRef = useRef(card);
+  shipCardRef.current = card;
   // QoL 1.168 (C4): the failed press behind `cardError` — its cause (a dirty
   // project folder's files) and how to repeat it (Try again).
   const cardFailureRef = useRef<{ error: UxError; cause: unknown; retry: (() => void) | null } | null>(null);
-  const hasBuilderRef = useRef(builderMayCommit(card));
-  hasBuilderRef.current = builderMayCommit(card);
-  // R8: a Builder session to ask to fix what the project's hook refused.
-  const canFixRef = useRef(card.builder != null && !card.archived);
-  canFixRef.current = card.builder != null && !card.archived;
   const shipAsRef = useRef<((mode: ShipMode, followUp?: boolean) => Promise<void>) | null>(null);
   // Challenger block 5 (item 4): the card page's own Ship under way — Try
   // again repeats it as it was (Ship with follow-up keeps its follow-up).
@@ -722,76 +740,37 @@ function CardDetailEditor({
   // A pull request review card's branch is the pull request's head.
   githubPageRef.current = { repo: card.worktreeBase?.originSlug, branch: card.prReview?.headRef ?? card.branchName };
   const failShip = useCallback((press: ShipPress, cause: unknown, followUpPressed?: boolean) => {
-    // R11 (Challenger): only a press that opens a pull request has its
-    // refusal read as GitHub's without the text naming GitHub.
-    // 1.171.0 B3 (CP-27): the press by id; its words are `shipPressLabel`'s.
-    // Challenger 2: titles say "The pull request" for its presses.
-    const error = actionFailedError(shipPressLabel(press), cause, {
-      name: shipPressErrorName(press),
-      retry: true,
-      builder: hasBuilderRef.current,
-      fix: canFixRef.current,
-      github: shipPressIsGitHub(press, shipsToGitHubRef.current),
-      githubPage: githubPageRef.current,
-    });
+    const said = shipFailureSaid(shipCardRef.current, press, cause, shipsToGitHubRef.current);
     const mode = shipPressMode(press);
     // 1.171.0 B3: a ship with follow-up pressed in The result says so itself.
     const followUp = followUpPressed ?? (shipPressRef.current?.mode === mode && shipPressRef.current.followUp);
-    cardFailureRef.current = {
-      error,
-      cause,
-      retry: () => void shipAsRef.current?.(mode, followUp),
-    };
-    shipFailureRef.current = {
-      error,
-      // H6b (Windows walk): a skill card's pull request that would carry
-      // local commits is not tried again; Now offers Ship it instead.
-      // 1.171.0 B3 (Challenger 3): pushed, but its pull request didn't open —
-      // Now's primary is the error's Open the pull request.
-      // 1.175.0 (D1): a teammate's work stopped it — nothing to try again.
-      press: teammateWork(rawError(cause))
-        ? "teammate"
-        : shipPressIsGitHub(press, shipsToGitHubRef.current) && skillPrLocalRefusal(rawError(cause))
-          ? "skill-pr-local"
-          : shipPressIsGitHub(press, shipsToGitHubRef.current) && prOpenFailure(rawError(cause)) !== null
-            ? prOpenShipFailure(press)
-            : press,
-      cardId: shipCardIdRef.current,
-      reviewStatus: shipReviewStatusRef.current,
-    };
-    setCardError(error);
+    cardFailureRef.current = { error: said.error, cause, retry: () => void shipAsRef.current?.(mode, followUp) };
+    const failed = { ...said, cardId: shipCardRef.current.id, key: shipKeyOf(shipCardRef.current) };
+    shipFailureRef.current = failed;
+    keepShipFailure(shipCardRef.current.workspaceId, failed.cardId, said, cause, { mode, followUp });
+    setCardError(said.error);
   }, []);
   const ownShipFailure =
     cardError !== null &&
     shipFailureRef.current?.error === cardError &&
     shipFailureRef.current.cardId === card.id &&
-    shipFailureRef.current.reviewStatus === (card.reviewStatus ?? null)
+    shipFailureRef.current.key === shipKeyOf(card)
       ? shipFailureRef.current.press
       : null;
   // …and its block under Now goes with it: the newer state is what is said.
+  // Another card's is not this one's: opening this card sets its own.
+  const shipIsOld = cardError !== null && shipFailureRef.current?.error === cardError && shipFailureRef.current.cardId === card.id && ownShipFailure === null;
   useEffect(() => {
-    const failed = shipFailureRef.current;
-    if (failed && cardError === failed.error && failed.reviewStatus !== (card.reviewStatus ?? null)) {
-      setCardError(null);
-    }
-  }, [card.reviewStatus, cardError]);
-  // P-A (UX P1 point 2): the Board, the List and the Inbox say it too
-  // (`cardFactsStore`); the page forgets it on another card, and so do they.
-  useEffect(() => {
-    useCardFacts.getState().setShipFailure(card, ownShipFailure);
-  }, [card, ownShipFailure]);
+    if (shipIsOld) setCardError(null);
+  }, [shipIsOld]);
+  // P-A (UX P1 point 2): every other surface says it too (`cardFactsStore`).
+  useKeptShip(card, ownShipFailure);
   // UX P-A Windows walk 1: a Ship a typed refusal stopped (the local branch
   // can't be updated, a release not published) failed too, wherever it was
   // pressed. Its block is the store's (`lib/shipRefusal.ts`), and Now draws
   // it below without the Shipping section being open.
   const shipRefused = useErrorBlocks((s) => shipRefusedFor(s.byWorkspace, card.workspaceId, card.id));
   const shipFailure = shipFailureOf(ownShipFailure, shipRefused);
-  useEffect(() => {
-    const shown = { workspaceId: card.workspaceId, id: card.id };
-    // (Challenger) A ship under way is the page's to watch too: once the
-    // page has left the card nobody would clear it.
-    return () => useCardFacts.getState().leave(shown);
-  }, [card.workspaceId, card.id]);
 
   // v1.31.0: card deletion (intake-active guard, running-run/running-
   // swarm detection, opt-out confirm modal, removeCard cascade) is now
@@ -1080,11 +1059,14 @@ function CardDetailEditor({
   // UX-6.8: a press inside the result (Ship, Send it back) that failed is
   // drawn on the card, in the error shape.
   const onOutcomeFailure = useCallback(
-    (action: string, cause: unknown, cardId: string, followUp?: boolean) => {
+    (action: string, cause: unknown, cardId: string, followUp?: boolean, toGitHub?: boolean) => {
       // SP-1 review 4: this editor is not keyed by card — a press that
       // fails after the person moved to another card is not this card's
       // error; the result says it in a toast instead.
-      if (cardId !== card.id) return false;
+      if (cardId !== card.id) {
+        if (isShipPress(action)) keepShipElsewhere(card.workspaceId, cardId, action, cause, followUp === true, toGitHub === true);
+        return false;
+      }
       if (isShipPress(action)) failShip(action, cause, followUp);
       else setCardError(actionFailedError(action, cause));
       return true;
@@ -1210,7 +1192,13 @@ function CardDetailEditor({
   // Round 2 (F4): kept beside `cardStep`, so Hide survives switching cards.
   const resultSetAside = useUi((s) => s.resultSetAside[card.id] ?? null);
   const setResultSetAsideFor = useUi((s) => s.setResultSetAside);
-  const reviewByItself = verdictKey != null && resultSetAside !== verdictKey && !card.prReview;
+  // Card 3.7: with the Wall on, the rows are closed until asked.
+  const simple = useSimpleCard();
+  const cameFrom = useUi((s) => s.cardFrom[card.workspaceId]?.mode ?? "board");
+  const [elseOpen, setElseOpen] = useState(false);
+  // The tour points at places inside Details.
+  const guided = useTutorialRuntime((s) => s.panelOpen);
+  const reviewByItself = !simple && verdictKey != null && resultSetAside !== verdictKey && !card.prReview;
   const openSection: CardPageSection | null =
     // 1.172.0 D2 (CP-21): a shipped card's Shipping is its result's receipt.
     (chosenSection ? landedSection(chosenSection, card) : null) ?? (reviewByItself ? "outcome" : null);
@@ -1265,9 +1253,13 @@ function CardDetailEditor({
   useEffect(() => {
     setPickersOpen(false);
     setMoreOpen(false);
+    setElseOpen(false);
     setBriefShown(false);
     setShowAllRounds(false);
   }, [card.id]);
+  useEffect(() => {
+    if (guided) setElseOpen(true);
+  }, [guided, card.id]);
   // 1.171.0 D2 (owner D11): said aloud when Open session moves the cursor
   // into the terminal; cleared when the page shows another card.
   const [sessionFocusNote, setSessionFocusNote] = useState<{
@@ -1345,6 +1337,7 @@ function CardDetailEditor({
         host?.scrollIntoView?.({ block: "start" });
         // 1.172.0 C2 (Challenger 2): else the section's own heading.
         if (focusSelector) {
+          noteChosen(focusSelector);
           (host?.querySelector<HTMLElement>(focusSelector) ?? host?.querySelector<HTMLElement>(REVIEW_FOCUS))?.focus();
         }
       });
@@ -1355,6 +1348,7 @@ function CardDetailEditor({
    *  focused. */
   function showActivity() {
     openOnly(null);
+    setElseOpen(true);
     requestAnimationFrame(() => {
       const activity = document.querySelector<HTMLElement>(
         `[data-ply-card-host][data-ply-card-id="${CSS.escape(card.id)}"] [data-ply-card-activity]`,
@@ -1401,7 +1395,7 @@ function CardDetailEditor({
       if (setupIsOpen()) return;
       if (e.key !== "Escape") return;
       const ui = useUi.getState();
-      if (useWorkspaces.getState().activeId !== card.workspaceId) return;
+      if (projectsShown() || useWorkspaces.getState().activeId !== card.workspaceId) return;
       if (ui.selectedCardId[card.workspaceId] !== card.id) return;
       if (effectiveCenterMode(ui.centerMode, card.workspaceId) !== "board") {
         return;
@@ -1432,8 +1426,22 @@ function CardDetailEditor({
       ) {
         return;
       }
+      const row = host && openRowAround(target);
+      if (row) {
+        e.preventDefault();
+        e.stopPropagation();
+        row.click();
+        row.focus();
+        return;
+      }
       e.preventDefault();
-      ui.selectCard(card.workspaceId, null, false);
+      closeCard(card.workspaceId);
+      // Its Board, and its Wall, put the keyboard on the card.
+      const to = effectiveCenterMode(useUi.getState().centerMode, card.workspaceId);
+      if (to !== "board" && to !== "wall" && !projectsShown() && useWorkspaces.getState().activeId === card.workspaceId) focusActivePane(card.workspaceId);
+      // Another project has no mark of where the keyboard goes.
+      const active = useWorkspaces.getState().activeId;
+      if (active && active !== card.workspaceId && !projectsShown()) focusActivePane(active);
     }
     document.addEventListener("keydown", onEsc, true);
     return () => document.removeEventListener("keydown", onEsc, true);
@@ -1550,6 +1558,26 @@ function CardDetailEditor({
   const shipsToGitHub = shipItGoesToGitHub(workspace?.shipVia, outcomePresentation.prOffered);
   shipsToGitHubRef.current = shipsToGitHub;
 
+  // Their accounts, where an AI has several: what must be answered before
+  // the start, or solved before a review that stopped for its own runs again.
+  const reviewForAccount = statePresentation.actionId === "review-again" && (reviewWaitsForAccount(card.builder?.review) || reviewMetLimit(card.builder?.review));
+  const reviewerAccount = { role: "challenger" as const, vendor: reviewForAccount ? ("claude" as const) : challengerModel.vendor };
+  const accounts = useCardAccounts(
+    card,
+    reviewForAccount
+      ? [reviewerAccount]
+      : statePresentation.actionId === "start-build"
+        ? [{ role: "builder", vendor: preferredVendor }, reviewerAccount]
+        : [{ role: "builder", vendor: statePresentation.actionId === "start-work" ? "claude" : planner }],
+    // Planning and an agent run on the Builder's account, as its model.
+    reviewForAccount ||
+      (!card.archived &&
+        (["start-build", "plan", "plan-again"].includes(statePresentation.actionId ?? "") || (statePresentation.actionId === "start-work" && Boolean(card.agentConfigId)))),
+  );
+  const freshMoves = movesTo(accounts.rows, card, preferredVendor, "builder");
+  const plannerName = namedOn(accounts.rows, card, planner, "builder");
+  const startAsk = reviewForAccount ? null : accounts.question;
+  const reviewWay = reviewForAccount ? reviewWayOn(card, accounts) : null;
   // C7 (UX-7.2): a card waiting for a blocker that has not shipped does not
   // start — its Plan or Start stays, off, with the reason.
   const workspaceCards = live.workspaceCards;
@@ -1586,6 +1614,8 @@ function CardDetailEditor({
   const followUpHelper =
     presentationState === "changes-requested" ? shipWithFollowUpHelper(card.builder) : null;
   const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? checksWaitingWords(live.checksForMemory).helper : checksRunningWords(checkSteps.length);
+  const trustStep = useTrustStep(card, simple && presentation.rule === "review-truth");
+  const said = simple ? saidNow(card, live, presentation, trustStep.said) : null;
   const baseHelper = askingTrust || presentation.rule === "builder-waiting" || presentation.rule === "finishing"
     ? statePresentation.helper
     : bothNow
@@ -1604,7 +1634,7 @@ function CardDetailEditor({
                 filesChanged: outcomePresentation.filesChanged,
                 now: Date.now(),
                 me: identityEmail,
-                copyChanges,
+                copyChanges, said,
               }) ?? statePresentation.helper
             : statePresentation.helper;
   // 1.171.0 (B1): where the change is, on a card that shipped or is
@@ -1794,7 +1824,7 @@ function CardDetailEditor({
    *  Start build's (`startFreshOffer`), named when it changed. */
   function startFreshNow() {
     if (!card.builder) return;
-    const fresh = startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass);
+    const fresh = startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass, freshMoves);
     useBuilder.getState().setBypassPref(card.id, fresh.bypass);
     // 1.172.0 (A2): in the choice the card's Permissions shows.
     void keepShownPermissions(card, fresh.vendor)
@@ -1926,8 +1956,10 @@ function CardDetailEditor({
           }
           return;
         case "inspect-checks":
+          reveal("outcome", REVIEW_CHECKS_FOCUS);
+          return;
         case "inspect-outcome":
-          reveal("outcome");
+          reveal("outcome", REVIEW_FOCUS);
           return;
         case "retry-work":
           // Launch G1 (Challenger P3-3): a card still In progress with its
@@ -1943,6 +1975,7 @@ function CardDetailEditor({
           return;
         case "review-again":
           // QoL 1.168 (C5): the failed review, run again on the last build.
+          if (reviewWay && !(await reviewWay.act())) return;
           reveal("outcome");
           try {
             await useBuilder.getState().reviewAgain(card.workspaceId, card.id);
@@ -2085,23 +2118,7 @@ function CardDetailEditor({
     }
   }
 
-  useEffect(() => {
-    // N19: a card Follow up just opened starts on its brief. 1.174.0 C4:
-    // so does a card made from a copy while its brief is empty.
-    const onBrief = takeBriefFocus(card.id) || copyBriefEmpty(card, card.notes ?? "");
-    const frame = requestAnimationFrame(() => {
-      const brief = onBrief
-        ? document.querySelector<HTMLTextAreaElement>(
-            `[data-ply-card-host][data-ply-card-id="${CSS.escape(card.id)}"] textarea.ux-card-brief`,
-          )
-        : null;
-      // 1.174.0 (C1, Challenger 2): a built card's brief is folded — Show
-      // it (committed now, so it is focusable at once), then the cursor.
-      if (brief?.closest("[hidden]")) flushSync(() => setBriefShown(true));
-      if (!focusBrief(brief)) stateHeadlineRef.current?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [card.id]);
+  useCardFirstFocus(card, shown, stateHeadlineRef, () => (setBriefShown(true), setElseOpen(true)));
 
   useEffect(() => {
     function onPrimaryShortcut(event: KeyboardEvent) {
@@ -2408,6 +2425,8 @@ function CardDetailEditor({
   const primaryLabel =
     statePresentation.actionId === "finish-and-check" && finishBusy
         ? FINISH_BUSY_LABEL
+        : reviewWay
+          ? reviewWay.label
         : // 1.172.0 (C1): Build with both is Start build ▾'s, so the
           // primary says the two builds are starting.
           statePresentation.actionId === "start-build" && bothBusy
@@ -2434,7 +2453,7 @@ function CardDetailEditor({
                 : statePresentation.actionId === "pr-auto-merge-off" && (prPress === "auto" || shippingBusy === "auto")
                   ? "Turning off…"
                   : statePresentation.actionId === "start-fresh" && card.builder
-                    ? startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass).label
+                    ? startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass, freshMoves).label
                     : statePresentation.actionLabel;
 
   shipAsRef.current = (mode, followUp) => shipAs(mode, followUp);
@@ -2645,7 +2664,7 @@ function CardDetailEditor({
       onAction: onAcceptPushback,
     };
   } else if (presentationState === "session-closed" && card.builder) {
-    const fresh = startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass);
+    const fresh = startFreshOffer(card.builder.vendor, preferredVendor, card.builder.bypass, freshMoves);
     // U16: a Resume that found nothing leaves Start fresh to lead and Resume
     // beside it; otherwise Resume leads.
     secondary =
@@ -2664,7 +2683,7 @@ function CardDetailEditor({
           };
   } else if (intakeStopped) {
     secondary = {
-      label: "Stop planning",
+      label: "Stop planning", stops: true,
       title: "End the stopped conversation. The card's brief stays as it is.",
       disabled: false,
       onAction: () => void onCancelIntake(),
@@ -2718,7 +2737,8 @@ function CardDetailEditor({
     };
   }
   // 1.175.0 F5: Don't check by itself / Stop (fixRoundNow.ts; for F8/F10 to re-place).
-  secondary = fixRoundSecondary(card, presentation.rule) ?? secondary;
+  const roundPress = fixRoundSecondary(card, presentation.rule);
+  secondary = roundPress ?? secondary;
   // 1.172.0 (C1; CP-11, CF B4): before the build, Now has Start build and
   // one menu, Plan it first ▾ — Build with both is Start build ▾'s other way
   // (`startVariants`), never a second button beside it.
@@ -2826,7 +2846,7 @@ function CardDetailEditor({
     if (nowAsk) {
       nowAsk.focus();
       useCardArea.setState((s) => ({ asked: { ...s.asked, [card.id]: undefined } }));
-    } else setPickersOpen(true);
+    } else (setPickersOpen(true), setElseOpen(true));
   }, [areaAsked]);
   // Put away, the ask is answered: the card shown again doesn't reopen it.
   const clearAreaAsk = () => {
@@ -2912,6 +2932,9 @@ function CardDetailEditor({
   // a plan, with two AIs. Challenge the plan is offered only after the build
   // (Q2), from the ⋯.
   const planFirstItems: MenuItem[] = [];
+  // The Builder's account is asked about beside Start build: planning on the
+  // same one waits for the same answer.
+  const planAsk = startAsk?.role === "builder" && startAsk.vendor === planner ? startAsk.trouble.words : null;
   if (
     statePresentation.actionId === "start-build" &&
     !secondary &&
@@ -2922,18 +2945,18 @@ function CardDetailEditor({
     if (intakeStatus === "ready" && card.dispatchPrompt) {
       planFirstItems.push({
         label: `Plan again with ${vendorName(planner)}`,
-        disabled: held || briefSaving || areaBusy,
-        hint: askEmpty ? askEmptyReason : `${vendorName(planner)} asks you questions again, then writes a new plan.`,
+        disabled: held || briefSaving || areaBusy || planAsk !== null,
+        hint: askEmpty ? askEmptyReason : planAsk ?? `${plannerName} asks you questions again, then writes a new plan.`,
         // C3: Plan it first asks on Now's select too.
         onSelect: () => afterNowArea(onConfirmIntake),
       });
     } else if (!card.builder && !card.linkedSwarmId) {
       planFirstItems.push({
         label: planFirstLabel(planner),
-        disabled: held || briefSaving || areaBusy,
+        disabled: held || briefSaving || areaBusy || planAsk !== null,
         hint: askEmpty
           ? askEmptyReason
-          : `${vendorName(planner)} asks you questions, then writes the plan the Builder follows. No code yet.`,
+          : planAsk ?? `${plannerName} asks you questions, then writes the plan the Builder follows. No code yet.`,
         // C3: Plan it first asks on Now's select too.
         onSelect: () => afterNowArea(onConfirmIntake),
       });
@@ -3219,6 +3242,7 @@ function CardDetailEditor({
   // the same from Now and from the Review's Ship it ▾ (1.172.0 C2).
   const primaryDisabled =
     (held && statePresentation.actionId !== "open-plan") ||
+    startAsk !== null ||
     (statePresentation.actionId === "start-work" && !canStartRun) ||
     (statePresentation.actionId === "pr-fix" && fixBusy != null) ||
     (statePresentation.actionId === "ship-conflict-ask" && fixBusy != null) ||
@@ -3324,6 +3348,7 @@ function CardDetailEditor({
   const toLookAtRef = useRef<HTMLElement | null>(null);
   const showToLookAt = () => {
     setMoreOpen(true);
+    setElseOpen(true);
     requestAnimationFrame(() => toLookAtRef.current?.focus());
   };
 
@@ -3699,6 +3724,7 @@ function CardDetailEditor({
         return;
       case "plan":
         openOnly(null);
+        setElseOpen(true);
         setPlanOpen(intakeId ?? null);
         requestAnimationFrame(() =>
           document
@@ -3731,7 +3757,7 @@ function CardDetailEditor({
             ? { round, ids: findingIds ?? [], reviewId: card.builder?.review?.reviewId ?? null }
             : null,
         );
-        reveal("outcome");
+        reveal("outcome", REVIEW_FOCUS);
         return;
       case "checks":
         // Challenger 2: the cursor goes where the eye does.
@@ -3768,6 +3794,10 @@ function CardDetailEditor({
           builder: preferredVendor,
           challenger: challengerModel.vendor,
           permissions: cardPermissionsChoice(card, preferredVendor, permissionsDefault, tourStartMode),
+          accounts: {
+            builder: chosenAccountWords(accounts.rows, card, preferredVendor, "builder"),
+            reviewer: chosenAccountWords(accounts.rows, card, challengerModel.vendor, "challenger"),
+          },
           area: areaState?.area ? { name: areaState.area.name, areas: areaState.areas.length } : null,
         })
       : null;
@@ -3781,6 +3811,7 @@ function CardDetailEditor({
   const fileCount = card.attachments?.length ?? 0;
   function openFiles() {
     setMoreOpen(true);
+    setElseOpen(true);
     requestAnimationFrame(() => {
       const files = document.querySelector<HTMLElement>(
         `[data-ply-card-host][data-ply-card-id="${CSS.escape(card.id)}"] [data-ply-card-details-files]`,
@@ -3827,8 +3858,9 @@ function CardDetailEditor({
         )}
       </div>
       {/* 1.175.0 (D3): the brief changed on GitHub while it was changed here. */}
-      {briefAsked && <EditConflictNotice card={card} conflict={briefAsked} />}
+      {briefAsked && !simple && <EditConflictNotice card={card} conflict={briefAsked} />}
       <textarea
+        {...noCorrection}
         className="ux-card-brief"
         aria-label="What you want"
         data-ply-tour="card-brief"
@@ -3871,11 +3903,9 @@ function CardDetailEditor({
           {sentLine}
         </p>
       )}
-      {dirty && (
+      {saveShown && (
         <div className="ux-card-section-actions">
-          <CBtn tone="quiet" onClick={commit}>
-            Save
-          </CBtn>
+          <CBtn tone="quiet" onClick={commit}>Save</CBtn>
         </div>
       )}
       {/* 1.172.0 (C1; CP-12, CF B4): before the build, who builds it, how
@@ -3883,7 +3913,7 @@ function CardDetailEditor({
       {setupLine && (
         <BriefSetupLine
           line={setupLine}
-          more={briefSetupMore(preferredVendor, challengerModel.vendor)}
+          more={briefSetupMore(preferredVendor, challengerModel.vendor, simple ? DETAILS_ROW : undefined)}
           open={pickersShown}
           controls={`card-pickers-${card.id}`}
           // F10: right under it now — a disclosure, focus stays on it. One
@@ -3976,6 +4006,33 @@ function CardDetailEditor({
     />
   );
 
+  // Card 3.7: what the simple page says and shows.
+  const tile = useCardTile(said, card, presentation);
+  const changes = useCardChanges(card, simple && !card.prReview, reviewTip?.branchTip ?? null);
+  const notRight = simple && changes.files.length > 0 && ((redoInNow && !roundPress) || readyToShipNow)
+    ? { title: notRightWords(changesRoute(card)).title, disabled: outcomePresentation.shipBusy, onPress: () => { reveal("outcome"); outcomeRedoRef.current?.(); } }
+    : null;
+  const step = simple && !draftHold && !reviewWay && !sessionWords && !fixRoundWords ? stepNow(card, { state: presentationState, rule: presentation.rule, actionId: statePresentation.actionId }, live, reviewSkippedThisRound(card)) : null;
+  const requestOpen = openSection === "ship" || (receipt && reviewOpen);
+  // Shipped, its result is the pull request's: the row stands above it.
+  const requestRow = simple && !card.prReview && !briefFirst && (<>
+    <SimpleRow name="request" label={PULL_REQUEST_ROW} value={pullRequestRowWords(card)} open={requestOpen}
+      onToggle={() => (!requestOpen ? openKeeping(receipt ? "outcome" : "ship") : receipt ? hideSection("outcome") : openOnly(null))} />
+    {requestOpen && deliveryNow && !pathOnTop(deliveryNow) && <DeliveryPathLine path={deliveryNow} />}
+  </>);
+  // Said beside the press that does it; under Pull request where another leads.
+  const merging = /^pr-merge/.test(statePresentation.actionId);
+  const whenItMerges = !card.prReview && prOpen(card) && (
+    <WhenItMerges workspaceId={card.workspaceId} cardId={card.id} version={`${card.builder?.snapshots.length ?? 0}:${card.pr?.headSha ?? ""}:${card.pr?.checks ?? ""}`} />
+  );
+  const factsLine = !card.prReview && (
+    <>
+      {lineFacts.length > 0 && <Properties line items={lineFacts} trailing={factsLineShown ? changeButton : undefined} trailingLabel="Choices" />}
+      {factsLineShown && pickersPanel}
+      {!simple && <StartedLocalLine card={card} />}
+    </>
+  );
+
   const sessionTitle = isUndecided(card)
     ? "Claude and Codex"
     : card.builder
@@ -3986,7 +4043,7 @@ function CardDetailEditor({
 
   return (
     <div
-      className="ux-card-page"
+      className={simple ? "ux-card-page wall ux-card-page--simple" : "ux-card-page"}
       {...pageDrop.zoneProps}
       data-ply-card-host=""
       data-ply-card-id={card.id}
@@ -4006,9 +4063,9 @@ function CardDetailEditor({
           D2, CP-29) — they say where the card sits. Everything but the one
           action is in the ⋯. */}
       <ModeHeader
-        mode="board"
+        mode={simple ? cameFrom : "board"}
         workspaceId={card.workspaceId}
-        trail={[columnCrumb(presentation.column)]}
+        trail={[simple ? card.title : columnCrumb(presentation.column)]}
         onModeCrumb={() => selectCard(card.workspaceId, null, false)}
         title={null}
       />
@@ -4017,7 +4074,9 @@ function CardDetailEditor({
             left edge as the properties they head. */}
         <header className="ux-card-head">
           <h1 className="ux-screen-title ux-screen-title--display">
-            <CardTitle
+            <InlineTitle
+              label="Title"
+              hint="Rename this card"
               value={title}
               readOnly={githubOwnedReadOnly}
               onChange={setTitle}
@@ -4025,8 +4084,9 @@ function CardDetailEditor({
               onRevert={() => setTitle(card.title)}
             />
           </h1>
+          {simple && tile && <p className="wall-card-who">{[tile.ai, tile.account].filter(Boolean).join(" · ")}</p>}
           {/* Card chat (part 2): the Chat tab, one of the card's sections. */}
-          <CBtn
+          {!simple && <><CBtn
             tone="quiet"
             className="ux-card-chat-toggle"
             aria-expanded={openSection === "chat"}
@@ -4040,10 +4100,10 @@ function CardDetailEditor({
           >
             {ASK_ABOUT_CARD_LABEL}
           </CBtn>
-          <MoreMenu label="More for this card" items={moreItems} tour="card-more" />
+          <MoreMenu label="More for this card" items={moreItems} tour="card-more" /></>}
         </header>
         {/* 1.175.0 (D3): the title changed on GitHub while it was changed here. */}
-        {titleAsked && <EditConflictNotice card={card} conflict={titleAsked} />}
+        {[titleAsked, simple ? briefAsked : null].map((c) => c && <EditConflictNotice key={c.part} card={card} conflict={c} />)}
         <div className="ux-card-stack">
         <div
           className="ux-card-body"
@@ -4072,7 +4132,14 @@ function CardDetailEditor({
 
           {/* Challenger on a pull request: its Now is the review's. */}
           {card.prReview && <PrReviewPanel card={card} onOpenSession={() => reveal("run")} />}
-          {!card.prReview && <CardStateHeader
+          {!card.prReview && <SimpleNow
+            tile={tile}
+            first={trustStep.press}
+            beside={notRight && redoInNow ? secondary?.label : null}
+            swap={fixInNow && !roundPress && presentation.rule !== "finishing"} asked={said?.asks} stops={areaPress != null}
+            noteAsks={startAsk !== null} failed={said?.failed}
+            busy={presentation.rule === "finishing" && statePresentation.actionId === "finish-and-check" && finishBusy}
+            local={<StartedLocalLine card={card} />} under={merging && whenItMerges}
             ref={stateHeadlineRef}
             error={nowError}
             more={troubles.more.length > 0 ? { count: troubles.more.length, onShow: showToLookAt } : null}
@@ -4123,8 +4190,11 @@ function CardDetailEditor({
                 </>
               ) : null) ??
               draftHold ??
+              trustStep.helper ??
+              reviewWay?.words ??
               sessionWords ??
               fixRoundWords ??
+              step ??
               // A3: a copy says so first. Owner 2026-11-10: the README card's
               // only; the tour's card says it under What you want.
               (readmeGuided && statePresentation.actionId === "start-build" && !card.fromCopy
@@ -4153,7 +4223,7 @@ function CardDetailEditor({
             planFirst={!areaPress && planFirstShown ? { items: planFirstItems, tour: "card-plan-two-ais" } : undefined}
             // 1.175.0 F8: the one note under Now's primary (`nowNote`, by rank).
             press={presentationState === "checking" && presentation.rule === "base" ? <CheckStartAnyway card={card} /> : undefined}
-            note={<CardNowNote card={card} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
+            note={startAsk ? <CardAccountAsk card={card} question={startAsk} /> : accounts.said.length > 0 && !reviewWay ? accounts.said.join(" ") : <CardNowNote card={card} brief={simple && shipItGoes === "here"} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
               onlyHere={outcomePresentation.onlyHere} />}
             onAction={areaPress ? (e) => stopAreaPress(e) : pressPrimary}
           />}
@@ -4245,11 +4315,15 @@ function CardDetailEditor({
           {/* 1.172.0 D2: the facts in words, See the checks, then Change… last. */}
           {/* 1.175.0 F10: before the first build, the facts the sentence
               under What you want says aren't said again (`factsBeforeBuild`). */}
-          {!card.prReview && lineFacts.length > 0 && <Properties line items={lineFacts} trailing={factsLineShown ? changeButton : undefined} trailingLabel="Choices" />}
-          {!card.prReview && factsLineShown && pickersPanel}
-          {!card.prReview && <StartedLocalLine card={card} />}
+          {!simple && factsLine}
           {/* 1.171.0 D3: the folder's changes not saved in Git aren't in the copy. */}
           {!card.prReview && <UnsavedWorkLine card={card} />}
+          {simple && <SimpleChanges changes={changes} notRight={notRight} />}
+          {receipt && requestRow}
+          {simple && !card.prReview && !briefFirst && !receipt && (
+            <SimpleRow name="checks" label={CHECKS_ROW} value={checksRowWords(card, presentation, said)}
+              open={reviewOpen} onToggle={() => (reviewOpen ? hideSection("outcome") : openKeeping("outcome"))} />
+          )}
 
           {/* 1.174.0 (C1, P8): once built, the Review comes right under Now
               and its facts — Now · Review · When it merges (in the Review)
@@ -4341,6 +4415,7 @@ function CardDetailEditor({
 
           {/* The shipped result, its receipts, and a stopped ship's block
               (GH #151, #222) — `Show` on their toast opens this. */}
+          {!receipt && requestRow}
           {!receipt && (
             <CardSection
               name="ship"
@@ -4355,15 +4430,20 @@ function CardDetailEditor({
           {/* 1.174.0 (C1, BCI-16; G3a walk): a card whose pull request is
               open keeps When it merges right after its Review and Shipping
               (card-page.html §1), as the Review drew it before Ship. */}
-          {!card.prReview && prOpen(card) && (
-            <WhenItMerges
-              workspaceId={card.workspaceId}
-              cardId={card.id}
-              version={`${card.builder?.snapshots.length ?? 0}:${card.pr?.headSha ?? ""}:${card.pr?.checks ?? ""}`}
-            />
+          {(!simple || (requestOpen && !merging)) && whenItMerges}
+
+
+          {simple && (
+            <SimpleRow name="else" label={DETAILS_ROW} open={elseOpen} tour="card-more" onToggle={() => setElseOpen(!elseOpen)} />
           )}
-
-
+          {simple && elseOpen && (
+            <SimpleActions items={moreItems} first={[
+              ...(card.builder || card.linkedRunId || card.linkedSwarmId ? [{ label: OPEN_BUILDER_ROW, onPress: () => reveal("run") }] : []),
+              { label: ASK_ABOUT_CARD_LABEL, tour: "card-tab-chat", onPress: () => reveal("chat", ".ux-chat-input") },
+            ]} />
+          )}
+          {elseOpen && step && <p className="wall-card-line">{machineWords(stateHelper)}</p>}
+          {simple && elseOpen && factsLine}
           {/* UX-6.4: the conversation stays mounted while the intake is
               active and is shown only when opened. The terminal is outside
               every disclosure so it stays measurable. */}
@@ -4417,7 +4497,7 @@ function CardDetailEditor({
                 overlapsInReview={reviewOpen}
                 resumeInNow={presentationState === "session-closed" || presentation.rule === "check-stopped"}
                 // 1.174.0 C4 (G3a walk): its Start build holds as Now's.
-                startHold={{ reason: held ? (heldReason ?? askEmptyReason) : null, before: saveBriefFirst }}
+                startHold={{ reason: held ? (heldReason ?? askEmptyReason) : (startAsk?.trouble.words ?? null), before: saveBriefFirst }}
               />
             )}
           </CardSection>
@@ -4528,7 +4608,7 @@ function CardDetailEditor({
               to go looking (GH #302). Files is the part people use; the
               brief's Files chip opens it. */}
           <Details
-            summary={detailsSummary(troubles.more.length)}
+            summary={simple ? cardFilesSummary(troubles.more.length) : detailsSummary(troubles.more.length)}
             open={moreOpen}
             onToggle={setMoreOpen}
             data-ply-self-check-disclosure=""
@@ -4583,6 +4663,9 @@ function CardDetailEditor({
         </div>
         </div>
       </Page>
+      {/* 5.8: with a team at work in the project, how it is. */}
+      {simple && <TeamLine ws={card.workspaceId} tiles={[]} />}
+      <SimpleChangesPanel changes={changes} />
 
       {discussionOpen && (
         <DiscussionModal
@@ -4665,112 +4748,4 @@ function CardSection({
       </div>
     </section>
   );
-}
-
-/** UX-6.2: the card's title, edited in place (Enter or blur saves, Esc
- *  puts it back). A read-only card shows the words only. */
-function CardTitle({
-  value,
-  readOnly,
-  onChange,
-  onCommit,
-  onRevert,
-}: {
-  value: string;
-  readOnly: boolean;
-  onChange: (next: string) => void;
-  onCommit: () => void;
-  onRevert: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  if (readOnly || !editing) {
-    return readOnly ? (
-      <span>{value}</span>
-    ) : (
-      <button
-        type="button"
-        className="ux-card-title"
-        title="Rename this card"
-        onClick={() => setEditing(true)}
-      >
-        {value}
-      </button>
-    );
-  }
-  return (
-    <input
-      className="ux-card-title-input"
-      aria-label="Title"
-      autoFocus
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={() => {
-        onCommit();
-        setEditing(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          (e.target as HTMLInputElement).blur();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          onRevert();
-          setEditing(false);
-        }
-      }}
-    />
-  );
-}
-
-/** 1.169.1 (R2): a card started from a target on this Mac that holds
- *  commits GitHub's doesn't says so on the card, under its facts — not only
- *  in Technical details. Read when the card opens, each time it changes and
- *  each time the window comes back; gone once GitHub has them (as last
- *  fetched), or the card has landed. */
-export function StartedLocalLine({ card }: { card: KanbanCard }) {
-  const asks = startMayBeLocal(card.worktreeBase) && Boolean(card.worktreePath) && !card.archived && !cardShippedOrPrOpen(card);
-  const [line, setLine] = useState<{ cardId: string; text: string | null } | null>(null);
-  // Read again whenever the window comes back (a push made elsewhere, in a
-  // terminal or on GitHub, may have published the target meanwhile).
-  const [looked, setLooked] = useState(0);
-  useEffect(() => {
-    if (!asks) return;
-    const again = () => {
-      if (document.visibilityState !== "hidden") setLooked((n) => n + 1);
-    };
-    window.addEventListener("focus", again);
-    document.addEventListener("visibilitychange", again);
-    return () => {
-      window.removeEventListener("focus", again);
-      document.removeEventListener("visibilitychange", again);
-    };
-  }, [asks]);
-  useEffect(() => {
-    if (!asks) return;
-    let cancelled = false;
-    cardLocalBaseCommits(card.workspaceId, card.id)
-      .then((local) => {
-        if (!cancelled) setLine({ cardId: card.id, text: startedLocalLine(card.worktreeBase, local) });
-      })
-      .catch(() => {
-        if (!cancelled) setLine(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [asks, card.workspaceId, card.id, card.worktreeBase, card.updatedAt, looked]);
-  const text = asks && line?.cardId === card.id ? line.text : null;
-  return text ? (
-    <p className="ux-card-muted" data-ply-card-local-start="">
-      {machineWords(text)}
-    </p>
-  ) : null;
-}
-
-/** 1.172.0 D2 (CP-29): the card page's last crumb — the Board column the
- *  card sits in, or Archived. */
-function columnCrumb(column: AttentionColumn | null): string {
-  if (column === null) return "Archived";
-  return ATTENTION_COLUMNS.find((c) => c.id === column)?.label ?? "Board";
 }

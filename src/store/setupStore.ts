@@ -9,6 +9,8 @@ import type { SetupStepId } from "../lib/settingsShape";
  * launch from `launchCase`; Settings › Account › Setup, ⌘K "Open setup" and
  * the sidebar's "Setup isn't finished · Finish" open it as a rerun (OB-15).
  */
+type AiAction = { tool: "claude" | "codex"; action: "install" | "update" | "sign-in" };
+
 interface SetupState {
   open: boolean;
   setupCase: SetupCase;
@@ -21,7 +23,11 @@ interface SetupState {
   /** 1.176.0 R6: Diagnostics' Update and Install of Claude Code or Codex
    *  start that action in the AI step, with its consent sheet — taken once
    *  by the step. */
-  aiAction: { tool: "claude" | "codex"; action: "install" | "update" } | null;
+  aiAction: AiAction | null;
+  /** One step alone, asked where it is needed (the Wall: an AI, Git, GitHub):
+   *  done, Setup closes onto the page it was opened from, and where a whole
+   *  Setup had stopped stays as it was. */
+  alone: boolean;
   /** N14 walk F16c: the GitHub account the opener needs signed in (Settings ›
    *  Team's "Sign in to GitHub" for the team's account). The GitHub step asks
    *  to sign in as it while it isn't. Cleared on close. */
@@ -32,7 +38,8 @@ interface SetupState {
     options?: {
       teamPath?: "join";
       githubAccount?: string | null;
-      aiAction?: { tool: "claude" | "codex"; action: "install" | "update" };
+      aiAction?: AiAction;
+      alone?: boolean;
     },
   ) => void;
   closeSetup: () => void;
@@ -48,6 +55,7 @@ export const useSetup = create<SetupState>((set, get) => ({
   step: null,
   teamPath: null,
   aiAction: null,
+  alone: false,
   githubAccount: null,
   openSetup: (setupCase, step, options) => {
     if (!get().open && typeof document !== "undefined") {
@@ -60,13 +68,14 @@ export const useSetup = create<SetupState>((set, get) => ({
       step: step ?? null,
       teamPath: options?.teamPath ?? null,
       aiAction: options?.aiAction ?? null,
+      alone: options?.alone ?? false,
       githubAccount: options?.githubAccount?.trim() || null,
     });
   },
   closeSetup: () => {
     // An unused `teamPath` (the Team step never drawn) must not outlive this
     // opening and pick Join on a later one.
-    set({ open: false, teamPath: null, aiAction: null, githubAccount: null });
+    set({ open: false, teamPath: null, aiAction: null, alone: false, githubAccount: null });
     const back = returnFocus;
     returnFocus = null;
     // After the shell is no longer inert (the next frame).
@@ -77,6 +86,18 @@ export const useSetup = create<SetupState>((set, get) => ({
     }
   },
 }));
+
+/** One step of Setup, with its own questions; resolves once it is closed. */
+export function setupAlone(step: SetupStepId): Promise<void> {
+  useSetup.getState().openSetup("rerun", step, { alone: true });
+  return new Promise((done) => {
+    const off = useSetup.subscribe((s) => {
+      if (s.open) return;
+      off();
+      done();
+    });
+  });
+}
 
 /** For key listeners under Setup (on window or document, which see keys
  *  typed inside Setup too): answer nothing while Setup is up. 1.178.0 (A3):

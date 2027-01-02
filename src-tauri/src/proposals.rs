@@ -25,6 +25,7 @@
 //! an unparsable answer, a diff that does not apply — is dropped in silence,
 //! with one log line and no retry. A card with no proposal is the normal case.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -693,10 +694,9 @@ pub fn applies_cleanly_with(git: &str, repo: &Path, diff: &str) -> Result<(), St
     // The trailing newline git wants at the end of a patch.
     let text = if diff.ends_with('\n') { diff.to_string() } else { format!("{diff}\n") };
     std::fs::write(&patch, text.as_bytes()).map_err(|e| format!("write the patch: {e}"))?;
-    let output = crate::platform::new_command(git)
+    let output = crate::platform::git_command_by(git, repo)
         .args(["apply", "--check", "--whitespace=nowarn"])
         .arg(&patch)
-        .current_dir(repo)
         .output()
         .map_err(|e| format!("spawn git apply: {e}"))?;
     if output.status.success() {
@@ -732,7 +732,7 @@ pub fn patched_bytes_with(
     let patch = root.join("proposal.patch");
     let text = if diff.ends_with('\n') { diff.to_string() } else { format!("{diff}\n") };
     std::fs::write(&patch, text.as_bytes()).map_err(|e| format!("write the patch: {e}"))?;
-    let mut command = crate::platform::new_command(git);
+    let mut command = crate::platform::git_command_by(git, root);
     // The bytes are published as they come out: Git for Windows' default
     // `core.autocrlf` must not turn the file's LF into CRLF on the way.
     #[cfg(windows)]
@@ -740,7 +740,6 @@ pub fn patched_bytes_with(
     let output = command
         .args(["apply", "--whitespace=nowarn"])
         .arg(&patch)
-        .current_dir(root)
         .output()
         .map_err(|e| format!("spawn git apply: {e}"))?;
     if !output.status.success() {
@@ -783,16 +782,14 @@ pub fn target_blob_with(git: &str, repo: &Path, path: &str) -> Option<String> {
     if !file.is_file() {
         return None;
     }
-    let unchanged = crate::platform::new_command(git)
-        .args(["diff", "--quiet", "--"])
+    let unchanged = crate::platform::git_command_by(git, repo)
+        .git_args(["diff", "--quiet", "--"])
         .arg(path)
-        .current_dir(repo)
         .output()
         .is_ok_and(|out| out.status.success());
     if unchanged {
-        if let Ok(out) = crate::platform::new_command(git)
+        if let Ok(out) = crate::platform::git_command_by(git, repo)
             .args(["rev-parse", "--verify", "--quiet", &format!(":./{path}")])
-            .current_dir(repo)
             .output()
         {
             let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -801,10 +798,9 @@ pub fn target_blob_with(git: &str, repo: &Path, path: &str) -> Option<String> {
             }
         }
     }
-    let output = crate::platform::new_command(git)
+    let output = crate::platform::git_command_by(git, repo)
         .args(["hash-object", "-t", "blob", "--"])
         .arg(&file)
-        .current_dir(repo)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -1608,6 +1604,8 @@ fn run_pass(
         decisions: decision_lines(builder).into_iter().chain(dismissed).collect(),
     });
 
+    let account = crate::card_accounts::for_review(app, &card, provider)?;
+
     // The CLI's own cwd is a throwaway detached worktree at the checkout's
     // HEAD, exactly as a review's is: the harness is advisory, so a write
     // escape must land somewhere Ply owns and removes.
@@ -1665,6 +1663,7 @@ fn run_pass(
         &model,
         PASS_TIMEOUT_SECS,
         &format!("Suggested skill change: {}", card.title),
+        account.as_deref(),
     );
     // A provider failure is dropped in silence (the card): no retry loop, no
     // toast, nothing on the card. `run_pass`'s own wording explains it in the
@@ -2421,10 +2420,9 @@ fn skill_files_under(
 /// thing between the checkout's working tree and the branch.
 fn require_clean_skill(git: &str, cwd: &Path, root: &str, name: &str) -> Result<(), String> {
     let rel = format!("{root}{name}");
-    let output = crate::platform::new_command(git)
-        .args(["status", "--porcelain", "--"])
+    let output = crate::platform::git_command_by(git, cwd)
+        .git_args(["status", "--porcelain", "--"])
         .arg(&rel)
-        .current_dir(cwd)
         .output()
         .map_err(|e| format!("spawn git status: {e}"))?;
     if !output.status.success() {

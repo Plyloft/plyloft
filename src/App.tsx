@@ -1,13 +1,16 @@
+import { lastAiKind } from "./store/lastAi";
 import { startCardGithubWaiting } from "./lib/cardGithubWaiting";
 // App root: warms workspaces, wires global IPC/shortcuts, and renders the workspace shell.
 import { useCompare } from "./store/compareStore";
 import { COMPARE_PASS_EVENT, type ComparePassDetail } from "./components/CompareBar";
 import { comparePassNow } from "./store/compareActions";
+import { askByKey, askTarget } from "./store/wallAsk";
 import { PutOnGithubHost } from "./components/PutOnGithubSheet";
+import { WallWatch } from "./components/wallPage/WallWatch";
+import { KeepVersionsHost } from "./components/wallPage/WallVersions";
 import { sharedFirstToasts, sharingToasts, type SharedFirst, type SharingNote } from "./lib/sharedSetup";
 import { useEffect, useRef, useState, startTransition } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { error as logError } from "@tauri-apps/plugin-log";
 import { ToastStack } from "./components/ToastStack";
 import { ConfirmSheetHost } from "./components/ConfirmSheetHost";
@@ -23,6 +26,7 @@ import { UpdatePrompt } from "./components/UpdatePrompt";
 import { runHelpAction } from "./components/tutorial/HelpMenu";
 import { LegacyInstallPrompt } from "./components/LegacyInstallPrompt";
 import { CommandPalette } from "./components/CommandPalette";
+import { SheetGuard, ToastGuard } from "./components/SheetGuard";
 import { NewWorkspaceShell } from "./components/NewWorkspaceShell";
 import { SetupOverlay } from "./components/SetupOverlay";
 import { useSignedInToast } from "./components/setup/SignInStep";
@@ -42,7 +46,7 @@ import {
 } from "./store/settingsStore";
 import { useIdentity } from "./store/identityStore";
 import { setupIsOpen, useSetup } from "./store/setupStore";
-import { closedOnboarding, knownStepId, launchCase, setupAutoOpens, stampsWithoutOpening } from "./lib/setupSteps";
+import { closedOnboarding, knownStepId, launchCase, setupOpensByItself, stampsWithoutOpening } from "./lib/setupSteps";
 import {
   effectiveCenterMode,
   openCenterMode,
@@ -58,10 +62,13 @@ import { isQuitChord, isWindows } from "./lib/platform";
 import { ShortcutsSheet } from "./components/ShortcutsSheet";
 import { HistoryItemSheet } from "./components/HistoryItemSheet";
 import { AddProjectSheetHost } from "./components/AddProjectSheet";
+import { OrchestratorChats } from "./components/wallPage/Orchestrator";
+import { ArchiveSheets } from "./components/ArchiveSheets";
 import { leavePage } from "./lib/leaveGuard";
 import { visibleModalOpen } from "./lib/visibleModal";
+import { keyboardInCodeBeside, useCodePlaces } from "./store/chatFiles";
 import { closeEditorTab, saveActiveFile, saveAllInWorkspace } from "./lib/editorSave";
-import { closeTabAction, saveKeyAction } from "./lib/editorKeys";
+import { saveKeyAction } from "./lib/editorKeys";
 import { useColorScheme } from "./hooks/useColorScheme";
 import { usePageVisible } from "./hooks/usePageVisible";
 import { dismissToast, pushToast } from "./store/toastStore";
@@ -88,6 +95,7 @@ import {
   onWorkspaceDefinitionEdited,
   onNiDirection,
   onMenuShortcuts,
+  onWaitingPressed,
   onMenuHelp,
 } from "./ipc";
 import { maybeNotifyRunDone } from "./lib/agentNotifier";
@@ -99,6 +107,8 @@ import { startSwarmSubscriptions, useSwarms } from "./store/swarmStore";
 import { startInboxSubscriptions, useInbox } from "./store/inboxStore";
 import { startSkillsHubSubscriptions } from "./store/skillsHubStore";
 import { startAllSkillsSubscriptions } from "./store/allSkillsStore";
+import { projectsShown, startOnProjects } from "./store/projectsPage";
+import { chatsInFront, chatTakesKey, closeTabNow, terminalsInFront } from "./store/shellKeys";
 import { startBranchCleanupSubscriptions } from "./store/branchCleanupStore";
 import { startWorkModeSubscription } from "./store/workModeStore";
 import { cardRowsSeenOnScreen, tilesSeenOnScreen } from "./lib/seenOnScreen";
@@ -129,8 +139,10 @@ import { startHelp } from "./store/helpStore";
 import { startTileTitles } from "./store/tileTitles";
 import { startBuilderAtDone } from "./store/builderAtDone";
 import { startReopenOffers } from "./store/reopenStore";
+import { startWallLook } from "./store/wallLook";
 import { TILE_CHORDS, tileChordAction } from "./lib/tileChords";
 import {
+  backToWall,
   currentTileId,
   focusActivePane,
   focusAdjacentTile,
@@ -138,7 +150,7 @@ import {
   openNewTile,
   openResume,
   requestCloseCurrentTile,
-  toggleExpandTile,
+  toggleExpandCurrentTile,
 } from "./store/tileActions";
 import { startProposalSubscriptions } from "./store/proposalStore";
 import {
@@ -149,10 +161,11 @@ import { useLicense } from "./store/licenseStore";
 import { startDoctorSubscriptions, useDoctor } from "./store/doctorStore";
 import { startCodexUpdateSubscription } from "./lib/codexUpdate";
 import { startCliSeenSubscription } from "./lib/cliSeen";
-import { attentionCounts } from "./lib/needsYou";
 import { startPresence } from "./store/presence";
 import { useWarmAsk } from "./store/reopenAll";
 import { needsYouNow } from "./store/needsYouNow";
+import { waitingNumberOn } from "./lib/settingsShape";
+import { howManyWait, outsideCount } from "./store/outsideCount";
 import { goToNextWaiting } from "./store/nextWaiting";
 import { listenForSweptIntakes, pollEndedIntakes } from "./store/intakeEnded";
 import { followPlanExchanges, usePlanExchange } from "./store/planExchangeStore";
@@ -389,6 +402,7 @@ function App() {
     startSkillsHubSubscriptions();
     // Skills hub H7: the index's stream; no folder is read at launch.
     startAllSkillsSubscriptions();
+    startOnProjects();
     // N18 (M3): the card-branch cleanup's asks count in the sidebar too.
     startBranchCleanupSubscriptions();
     // GH #104: the improvement proposal feeds the Library page, the Inbox row and
@@ -429,6 +443,7 @@ function App() {
     startTileTitles();
     // QoL 1.168 (block 4, D11): what was open when Plyloft quit, offered.
     startReopenOffers();
+    startWallLook();
     // G11 (1.170.0): a card's Builder session closes at Done (its pull
     // request merged), with Undo.
     startBuilderAtDone();
@@ -1008,6 +1023,7 @@ function App() {
     };
   }, []);
 
+  const waitingNumber = useSettings((s) => waitingNumberOn(s.settings));
   // v1.34.0: macOS dock-icon badge = total "wants you" count across all
   // workspaces. Recomputes on a 1s tick mirroring the sidebar threshold
   // (SILENCE_MS = 10s — see src/lib/attention.ts). `setBadgeCount(undefined)`
@@ -1020,20 +1036,7 @@ function App() {
   // the visibility flip re-runs the effect, so resume refreshes immediately.
   useEffect(() => {
     let cancelled = false;
-    const win = getCurrentWindow();
-    // Windows (W4): no badge count there; the taskbar button and the tray
-    // icon carry a dot and the tray's tooltip the count, sent when it changes.
-    const onWindows = isWindows();
-    let sentCount: number | null = null;
-    function setBadge(total: number) {
-      if (!onWindows) {
-        win.setBadgeCount(total > 0 ? total : undefined).catch(() => {});
-        return;
-      }
-      if (sentCount === total) return;
-      sentCount = total;
-      invoke("window_set_attention", { count: total }).catch(() => {});
-    }
+    const setBadge = outsideCount(waitingNumber);
     function tick() {
       if (cancelled) return;
       // UX-4.4: the one attention signal — the number on the sidebar's
@@ -1058,7 +1061,7 @@ function App() {
       notifyCardsNeedingYou(feed, onScreen, now);
       // QoL 1.168 (Challenger 4): what a burst held, as one banner.
       flushNotifyGate(now, useWorkspaces.getState().activeId);
-      const total = attentionCounts(feed, rows).total;
+      const total = howManyWait(feed, rows);
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.
       void pollSessionBlocks(now);
@@ -1074,9 +1077,30 @@ function App() {
     return () => {
       cancelled = true;
       clearInterval(id);
-      setBadge(0);
     };
-  }, [visible]);
+  }, [visible, waitingNumber]);
+  // Only as the app goes: sent at each change above, the number would blink,
+  // and one that came late would put the menu bar's icon back.
+  useEffect(() => () => outsideCount(false)(0), []);
+
+  // Card 4.4: the icon in the menu bar, or beside Windows' clock, was clicked
+  // while something waits. The window is in front by now.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    onWaitingPressed(() => {
+      if (!setupIsOpen() && !visibleModalOpen()) goToNextWaiting();
+    })
+      .then((u) => {
+        if (cancelled) u();
+        else unlisten = u;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   // QoL 1.168 S3: the Mac menu's Check for Updates… and Help items, and the
   // Windows tray's Check for Updates…. Not under Setup (it covers the shell).
@@ -1204,7 +1228,9 @@ function App() {
         const wsRow = activeWs ? workspacesRef.current.find((w) => w.id === activeWs) : null;
         if (activeWs && wsRow) {
           if (id === "newShell") {
-            openDefaultTile(activeWs, wsRow.cwd, env);
+            const last = lastAiKind(activeWs, env);
+            if (last) openNewTile(activeWs, wsRow.cwd, last, env);
+            else openDefaultTile(activeWs, wsRow.cwd, env);
             handled = true;
           } else if (id === "newClaude" && env?.claudePath) {
             openNewTile(activeWs, wsRow.cwd, "claude", env);
@@ -1227,20 +1253,14 @@ function App() {
         id === "closeTile"
       ) {
         // QoL 1.168 (D8, M5): tiles by keyboard, while Terminals is on
-        // screen; what happens elsewhere is `tileChordAction`'s.
-        const ui = useUi.getState();
-        const onTerminals =
-          !!activeWs &&
-          effectiveCenterMode(ui.centerMode, activeWs) === "terminals" &&
-          !ui.settingsOverlayOpen &&
-          !visibleModalOpen();
+        // screen, or the Wall (card 2.2); what happens elsewhere is `tileChordAction`'s.
+        const onTerminals = id === "expandTile" || id === "closeTile" ? chatTakesKey(activeWs) : chatsInFront(activeWs);
         const what = tileChordAction(id, { onTerminals, windows: isWindows(), inTerminal });
         if (what.act && activeWs) {
           if (id === "nextTile" || id === "previousTile" || id === "nextTilePage" || id === "previousTilePage") {
             focusAdjacentTile(activeWs, id === "nextTile" || id === "nextTilePage" ? 1 : -1);
           } else if (id === "expandTile") {
-            const current = currentTileId(activeWs);
-            if (current) toggleExpandTile(activeWs, current);
+            toggleExpandCurrentTile(activeWs);
           } else {
             requestCloseCurrentTile(activeWs);
           }
@@ -1249,12 +1269,9 @@ function App() {
       } else if (id === "comparePass") {
         // 1.177.0 Compare: while Terminals shows its relay bar; the bar of
         // the active workspace answers. Elsewhere the key does nothing.
-        const ui = useUi.getState();
         if (
           activeWs &&
-          effectiveCenterMode(ui.centerMode, activeWs) === "terminals" &&
-          !ui.settingsOverlayOpen &&
-          !visibleModalOpen() &&
+          terminalsInFront(activeWs) &&
           useCompare.getState().byWorkspace[activeWs]?.on
         ) {
           // 1.179.0: with two pairs, the pair the keyboard is in; outside
@@ -1267,6 +1284,11 @@ function App() {
             if (!e.repeat) window.dispatchEvent(new CustomEvent(COMPARE_PASS_EVENT, { detail }));
           }
           handled = target.swallow;
+        } else if (activeWs && chatsInFront(activeWs) && effectiveCenterMode(useUi.getState().centerMode, activeWs) === "wall") {
+          // On the Wall, the request of the chat the keyboard is in.
+          const chat = askTarget(activeWs);
+          if (chat && !e.repeat) askByKey(chat, useDoctor.getState().env);
+          handled = chat !== null;
         }
       } else if (id === "newCard") {
         // QoL 1.168 (C6): New card from anywhere, as ⌘K › New card….
@@ -1299,17 +1321,14 @@ function App() {
         // editor tab.
         handled = true;
         if (activeWs) {
-          const ui = useUi.getState();
           const editorState = useEditor.getState().byWorkspace[activeWs];
-          const action = closeTabAction({
-            mode: effectiveCenterMode(ui.centerMode, activeWs),
-            settingsOpen: ui.settingsOverlayOpen,
-            modalOpen: visibleModalOpen(),
-            expandedTile: !!useTiles.getState().byWorkspace[activeWs]?.expandedTileId,
-            activeFile: !!editorState?.activePath,
-          });
+          const action = closeTabNow(activeWs);
           if (action === "closeFile" && editorState?.activePath) {
             void closeEditorTab(activeWs, editorState.activePath);
+          } else if (action === "closeFiles") {
+            useUi.getState().closeReadingPanel(activeWs);
+          } else if (action === "backToWall") {
+            backToWall(activeWs, currentTileId(activeWs) ?? undefined);
           } else if (action === "collapseTile") {
             // Just collapse the expansion — don't kill the PTY on Cmd-W
             useTiles.getState().setExpanded(activeWs, null);
@@ -1326,12 +1345,13 @@ function App() {
         const action = saveKeyAction(id, {
           mode: activeWs ? effectiveCenterMode(ui.centerMode, activeWs) : "",
           settingsOpen: ui.settingsOverlayOpen,
-          modalOpen: visibleModalOpen(),
+          modalOpen: visibleModalOpen() || projectsShown(),
           inEditorText: inEditor,
+          inCodeBeside: keyboardInCodeBeside(),
         });
         if (action === "editor") return;
         if (activeWs && action !== "ignore") {
-          if (action === "saveAll") void saveAllInWorkspace(activeWs);
+          if (action === "saveAll") void saveAllInWorkspace(activeWs, keyboardInCodeBeside() ? useCodePlaces.getState().byWorkspace[activeWs]?.folder : undefined);
           else void saveActiveFile(activeWs);
           handled = true;
         }
@@ -1410,7 +1430,7 @@ function App() {
   useEffect(() => {
     if (!settingsLoaded || launchChecked.current) return;
     // SETUP_AUTO_OPEN (on since OB-17); tests can force it off.
-    const auto = setupAutoOpens();
+    const auto = setupOpensByItself(useSettings.getState().settings);
     const onboarding = useSettings.getState().settings.onboarding;
     const setupCase = auto ? launchCase(onboarding) : null;
     // 1.178.0 (A3, D6): a Mac that closed Setup 1 has nothing new to see —
@@ -1529,70 +1549,80 @@ function App() {
       {/* Getting started (TU-4): the Guide panel and the coach-mark,
           beside the shell — never in place of a host. Inside
           the inert wrapper, and hidden while Setup or Sign in is up (§9). */}
-      <TutorialLayer covered={shellCovered} />
+      <SheetGuard><TutorialLayer covered={shellCovered} /></SheetGuard>
       {/* TU-6: the Quick tour's marks and the first-visit tips. */}
-      <QuickTourLayer covered={shellCovered} />
+      <SheetGuard><QuickTourLayer covered={shellCovered} /></SheetGuard>
       {/* TU-8: Help's New in this version and Get help. */}
-      <HelpSheets />
+      <SheetGuard view="Help"><HelpSheets /></SheetGuard>
       {/* The old "Ply" left beside Plyloft after the rename: asks to remove it. */}
-      <LegacyInstallPrompt />
-      <SettingsOverlay />
+      <SheetGuard view="The old app"><LegacyInstallPrompt /></SheetGuard>
+      <SheetGuard view="Settings"><SettingsOverlay /></SheetGuard>
       {/* UX-3.6: the one search surface — ⌘K, ⌘P, ⌘⇧F, ⌘⇧H. */}
+      <SheetGuard view="Search">
       <CommandPalette
         activeWorkspaceId={activeId}
         claudeAvailable={Boolean(env?.claudePath)}
         env={env}
         onOpenInstalledSelfCheck={() => setInstalledSelfCheckOpen(true)}
       />
-      <ShortcutsSheet />
+      </SheetGuard>
+      <SheetGuard view="Keyboard shortcuts"><ShortcutsSheet /></SheetGuard>
       {/* QoL 11.3: a run's output or a brainstorm, from History or ⌘⇧H. */}
-      <HistoryItemSheet />
+      <SheetGuard view="This entry"><HistoryItemSheet /></SheetGuard>
       {/* QoL 7.2 (B2): the one Add a project sheet (switcher, ⌘K, the
           zero-project screen). */}
-      <AddProjectSheetHost />
+      <SheetGuard view="Add a project"><AddProjectSheetHost /></SheetGuard>
+      <SheetGuard view="Archived projects"><ArchiveSheets /></SheetGuard>
+      <SheetGuard view="The orchestrator"><OrchestratorChats /></SheetGuard>
       {/* 1.174.0 (DR3): the one Release sheet — every Release… opens it. */}
       {releaseSheet && (
+        <SheetGuard view="Release">
         <ReleaseSheet
           key={`${releaseSheet.workspaceId}:${releaseSheet.areaId ?? ""}:${(releaseSheet.cardIds ?? []).join(",")}`}
           ask={releaseSheet}
           onClose={() => useUi.getState().setReleaseSheet(null)}
         />
+        </SheetGuard>
       )}
       {installedSelfCheckOpen && (
+        <SheetGuard view="The self-check" onClose={() => setInstalledSelfCheckOpen(false)}>
         <InstalledSelfCheckObserver
           activeWorkspaceId={activeId}
           onClose={() => setInstalledSelfCheckOpen(false)}
         />
+        </SheetGuard>
       )}
       </div>
       {/* OB-4 (ONBOARDING_SPEC §3.1): Setup, over the shell. */}
-      {setupOpen && <SetupOverlay />}
-      <ToastStack overSetup={shellCovered} />
+      {setupOpen && <SheetGuard view="Setup"><SetupOverlay /></SheetGuard>}
+      <ToastGuard><ToastStack overSetup={shellCovered} /></ToastGuard>
       {/* GH #281: every yes/no question, as the confirm Sheet, over the rest
           — Setup included. */}
       <div className="ux-setup-above">
         {/* UX-3.8: runs the update checks and draws the install dialog; the
             "available" notice is the sidebar's status row. Launch A2: above
             Setup, whose footer offers "Install update". */}
-        <UpdatePrompt />
-        <ConfirmSheetHost />
+        <SheetGuard view="The update"><UpdatePrompt /></SheetGuard>
+        <SheetGuard view="This question"><ConfirmSheetHost /></SheetGuard>
         {/* 1.176.0 R6: the guided Repair of Claude Code and Codex. */}
-        <RepairSheetHost />
-        <SettingConflictHost />
+        <SheetGuard view="Repair"><RepairSheetHost /></SheetGuard>
+        <SheetGuard view="This choice"><SettingConflictHost /></SheetGuard>
         {/* 1.175.0 (B2): "Run the install step on this Mac?" */}
-        <InstallConsentSheet />
+        <SheetGuard view="The install step"><InstallConsentSheet /></SheetGuard>
         {/* 1.173.0 (E3): Next improvement's direction sheet (E5 builds the full editor). */}
-        <NiDirectionSheetHost />
-        <AdoptDirectionSheetHost />
-        <PutOnGithubHost />
+        <SheetGuard view="The direction"><NiDirectionSheetHost /></SheetGuard>
+        <SheetGuard view="The direction"><AdoptDirectionSheetHost /></SheetGuard>
+        <SheetGuard view="Put it on GitHub"><PutOnGithubHost /></SheetGuard>
+        <SheetGuard><WallWatch /></SheetGuard>
+        <SheetGuard view="Keep versions"><KeepVersionsHost /></SheetGuard>
         {/* F1 (1.172.1): the project folder's changes sheet. */}
-        <FolderChangesSheet />
+        <SheetGuard view="The folder’s changes"><FolderChangesSheet /></SheetGuard>
         {/* Windows (W4): the window's close asks — keep running or quit —
             above Setup too. */}
-        <WindowsCloseSheet />
+        <SheetGuard view="The close question"><WindowsCloseSheet /></SheetGuard>
         {/* QoL 1.168 S1-2: before a quit or the updater's relaunch, when
             something would be lost — above Setup too. */}
-        <QuitGuardSheet />
+        <SheetGuard view="The quit question"><QuitGuardSheet /></SheetGuard>
       </div>
     </div>
   );

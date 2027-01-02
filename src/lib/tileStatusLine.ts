@@ -47,8 +47,9 @@ export type TileTone =
 /** Terminals block P3: what a Claude/Codex tile's session waits on the
  *  member for — a question or a permission (`decision`), the folder-trust
  *  question, the usage limit, Claude's warning before working without
- *  asking. Read from its drawn screen (Terminal's scan). */
-export type TileQuestion = "decision" | "trust" | "usageLimit" | "bypass";
+ *  asking, its question about a conversation of another account. Read from
+ *  its drawn screen (Terminal's scan). */
+export type TileQuestion = "decision" | "trust" | "usageLimit" | "bypass" | "account";
 
 /** P3: the tile's words while it waits — the header, the sidebar row and
  *  the Inbox say the same. */
@@ -62,6 +63,8 @@ export function tileQuestionWords(kind: string, question: TileQuestion, resetsAt
       return pausedLabel(resetsAt);
     case "bypass":
       return `${who} asks before working without asking`;
+    case "account":
+      return `${who} asks about the account`;
     default:
       return SESSION_WORDS.asks;
   }
@@ -74,6 +77,8 @@ export function tileQuestionShort(question: TileQuestion, resetsAt?: string | nu
   switch (question) {
     case "trust":
       return "Asks: trust";
+    case "account":
+      return "Asks: account";
     case "usageLimit": {
       // Challenger 1: the short form drops the time zone in brackets
       // ("3:30pm (Europe/Rome)" → "3:30pm"); the full words keep it.

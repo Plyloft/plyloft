@@ -17,13 +17,14 @@ import { useCallback, useEffect, useState } from "react";
 import { copyCreate, copyList, ptyKill, terminalSessionsHistoryAll, type CopyView } from "../ipc";
 import { connectControl, connectRunDisk, type ConnectState, type RunAction, type RunSlot, type RunTodo, type SlotState, type SlotWhy, type TeamRun } from "../lib/connectIpc";
 import { resumeAccountOf } from "../lib/claudeAccountNames";
+import { isAstray, lastRun } from "../lib/connectAccounts";
 import { everyBeat } from "../lib/connectTick";
 import { plainCopyError } from "../lib/copyWords";
 import { newPtyId } from "../lib/earlyPtyEvents";
 import { samePath } from "../lib/paths";
 import { isWindows } from "../lib/platform";
 import { chatNameOf, copyNameOf, copyWaits, kindOf, recordOf, runOn, seenOf, slotIn, type Seen } from "../lib/teamRun";
-import { resumeMessage, runMessage } from "../lib/teamRunWords";
+import { NO_TOOLS_NEXT, resumeMessage, runMessage } from "../lib/teamRunWords";
 import { tileScreenNow } from "../lib/tileScreen";
 import { promptFree, sendRunMessage, stillUnsent } from "./connectSend";
 import { useCopies } from "./copiesStore";
@@ -52,6 +53,11 @@ const SPEAK_MS = 30_000;
 const OPEN_MS = 90_000;
 /** The same, for a prompt that isn't free for the message. */
 const FREE_MS = 20_000;
+/** What a chat asked is over for this long before its place says what else
+ *  keeps Plyloft's message back. */
+const OVER_MS = 6000;
+/** What the chat itself keeps a place for. It can change while the place waits. */
+const BY_ITS_CHAT: readonly (SlotWhy | null)[] = ["trust", "signIn", "permission", "question", "text", "busy", "unclear"];
 /** One that prints so often that nothing could be written is tried this often
  *  once that was said. */
 const AGAIN_MS = 10_000;
@@ -66,6 +72,7 @@ const NOT_THERE = "Its conversation isn’t in this project’s record any more.
 const ELSEWHERE = "Its conversation looks open somewhere else on this computer. Close it there first";
 const NO_TOOLS = "Its chat is open without Connect. Try again closes it and opens the same conversation with Connect";
 const NO_TOOLS_BUSY = "Its chat is open without Connect, and is busy. Try again when it has finished";
+const NOT_ITS_ACCOUNT = "Its conversation can’t be opened on the account it last ran on. Press Stop, then Resume team: there you can choose another account";
 const NO_START = "Its program can’t start on this computer now.";
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -90,6 +97,8 @@ class Driver {
   private endedAt = new Map<string, number>();
   /** By place: the tile of a chat without Connect the person was told of. */
   private toldOf = new Map<string, string>();
+  /** Places that open a conversation of before, not a new chat. */
+  private reopens = new Set<string>();
   /** The tile of a place that no chat has joined yet. */
   private tileBy = new Map<string, string>();
   private since = new Map<string, number>();
@@ -169,6 +178,10 @@ class Driver {
     return true;
   }
 
+  private forgetOver(over: string): void {
+    for (const key of [...this.since.keys()]) if (key.startsWith(over)) this.since.delete(key);
+  }
+
   async go(): Promise<void> {
     const id = this.latest?.run?.id;
     if (this.running || !id || !this.run(id)) return;
@@ -229,6 +242,8 @@ class Driver {
       return false;
     }
     this.say(todo.slot, null);
+    if (todo.do === "reopen") this.reopens.add(todo.slot);
+    else this.reopens.delete(todo.slot);
     const told: { pty?: string; copy?: string | null } = { copy: todo.copyId };
     const speak = setInterval(() => void this.tell(todo.slot, "opening", null, told), SPEAK_MS);
     // Its own tiles don't put away what is offered to reopen here.
@@ -271,7 +286,17 @@ class Driver {
     const before = allTiles().find((t) => t.id === this.tileBy.get(slot));
     // Named before it starts: one that has not started yet is there too.
     const there = before?.ptyId ?? before?.wantedPty;
-    if (before && !before.pendingClose && before.status === "running" && there) {
+    // The press that follows the words saying that it is closed.
+    if (before && !before.pendingClose && before.status === "running" && this.toldOf.get(slot) === before.id) {
+      const why = await this.closeWithoutTools(slot, before.id);
+      if (why) {
+        await this.hold(slot, "noTools", told);
+        const now = allTiles().find((t) => t.id === before.id);
+        if (now) this.sayWithoutTools(slot, now);
+        return null;
+      }
+      this.tileBy.delete(slot);
+    } else if (before && !before.pendingClose && before.status === "running" && there) {
       told.pty = there;
       return (await this.tell(slot, "opening", null, told)) ? before : null;
     }
@@ -306,7 +331,9 @@ class Driver {
     if (!pty) return null;
     const run = this.run(id);
     const opts = { pty, plain: run ? chatNameOf(run, slot) : undefined };
-    const tile = kind === "claude" ? useTiles.getState().addClaudeTile(this.ws, cwd, opts) : openCodexTile(this.ws, cwd, env, "codex", opts);
+    // None chosen: the one new chats start on, as in New.
+    const on = todo.account ? { account: todo.account } : {};
+    const tile = kind === "claude" ? useTiles.getState().addClaudeTile(this.ws, cwd, { ...opts, ...on }) : openCodexTile(this.ws, cwd, env, "codex", opts);
     if (!tile) return this.hold(slot, "failed", told, NO_START);
     this.tileBy.set(slot, tile.id);
     return tile;
@@ -322,6 +349,8 @@ class Driver {
       await this.tell(slot, "toOpen", null, told);
       return null;
     }
+    // It would go on with another account, and nobody chose that.
+    if (row.kind === "claude" && isAstray(lastRun(all!.sessions, cliSessionId))) return this.hold(slot, "failed", told, NOT_ITS_ACCOUNT);
     const again = () => resumeConversation({
       workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId,
       // The planner's title speaks of the goal. Any other's comes from Plyloft's
@@ -361,6 +390,15 @@ class Driver {
     return false;
   }
 
+  /** What Try again would do now. Only the words that say it closes the chat
+   *  let the next press do that: after any other it is looked at again. */
+  private sayWithoutTools(slot: string, tile: Tile): void {
+    const { at } = seen(tile);
+    if (at === "prompt") this.toldOf.set(slot, tile.id);
+    else this.toldOf.delete(slot);
+    this.say(slot, NO_TOOLS_NEXT[at === "prompt" ? (this.reopens.has(slot) ? "same" : "fresh") : at === "text" || at === "asks" ? at : "notFree"]);
+  }
+
   /** Null: it was closed. Only at the press that follows the words saying so,
    *  and only at a prompt with nothing in it. */
   private async closeWithoutTools(slot: string, tileId: string): Promise<string | null> {
@@ -369,8 +407,9 @@ class Driver {
       this.toldOf.set(slot, tileId);
       return NO_TOOLS;
     }
-    if (!tile || seen(tile).at !== "prompt") return NO_TOOLS_BUSY;
+    // Whatever comes of it, the next words have to say it again first.
     this.toldOf.delete(slot);
+    if (!tile || seen(tile).at !== "prompt") return NO_TOOLS_BUSY;
     await useTiles.getState().closeTile(tileId);
     for (let waited = 0; waited < END_MS && allTiles().some((t) => t.id === tileId); waited += LOOK_MS) await sleep(LOOK_MS);
     this.endedAt.set(slot, Date.now());
@@ -433,8 +472,14 @@ class Driver {
 
   private async joined(slot: string, pty: string, copy?: string | null): Promise<boolean> {
     try {
-      await this.act({ op: "joinRun", slot, pty, copy: copy ?? null });
+      const next = await this.act({ op: "joinRun", slot, pty, copy: copy ?? null });
       this.say(slot, null);
+      const tile = tileOf(pty);
+      if (tile && next?.run?.slots.find((s) => s.slot === slot)?.why === "noTools") {
+        this.tileBy.set(slot, tile.id);
+        this.sayWithoutTools(slot, tile);
+        return true;
+      }
       // From here its terminal can go on to another conversation: the place
       // is opened again by its own, never by this tile.
       this.tileBy.delete(slot);
@@ -544,15 +589,38 @@ class Driver {
     if (!tile) return;
     const peer = this.latest?.nodes.find((n) => n.pty === pty);
     // By hand until it is opened again.
+    if (s.why === "noTools" && !peer?.capable) return this.sayWithoutTools(s.slot, tile);
     if (s.why === "trial" && !peer?.capable) return;
     // The backend's own reason, until the chat answers it.
     if (s.why === "noAnswer") return;
     const at = seen(tile);
+    const over = `over ${s.slot} `;
     if (at.at === "asks") {
+      this.forgetOver(over);
       if (at.why !== s.why) await this.tell(s.slot, "held", at.why);
       return;
     }
-    if (at.at === "starting" || at.at === "ended" || at.at === "limit") return;
+    if (at.at === "ended" || at.at === "limit") return;
+    // Going on comes first, below: this only corrects what the place says.
+    // All that the screen reader doesn't know reads as work, also a sign-in
+    // that goes on in the browser: it works only over its own box.
+    const box = tileScreenNow(tile.id)?.boxDrawn === true;
+    if (at.at === "working" && !box && s.why === "signIn") return this.forgetOver(over);
+    const now: SlotWhy = at.at === "text" ? "text" : at.at === "working" && box ? "busy" : "unclear";
+    if (now === s.why || !BY_ITS_CHAT.includes(s.why)) this.forgetOver(over);
+    else {
+      if (!this.since.has(over + now)) {
+        this.forgetOver(over);
+        this.since.set(over + now, Date.now());
+      }
+      const free = at.at === "prompt" && !!s.chat && (await promptFree(pty, () => null, true)).ok;
+      if (!free && Date.now() - this.since.get(over + now)! >= (at.at === "starting" || !box ? FREE_MS : OVER_MS)) {
+        this.forgetOver(over);
+        await this.tell(s.slot, "held", now);
+        return;
+      }
+    }
+    if (at.at === "starting") return;
     if (!s.chat) {
       if (this.due(`join ${s.slot}`, COPY_MS)) await this.joined(s.slot, pty, s.copyId);
       return;

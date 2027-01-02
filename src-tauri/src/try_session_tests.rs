@@ -673,7 +673,7 @@ fn the_project_has_a_commit_once_it_is_in_its_history() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
     let git = |args: &[&str]| {
-        let out = crate::platform::git_command().args(args).current_dir(repo).output().unwrap();
+        let out = crate::platform::git_command(repo).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };

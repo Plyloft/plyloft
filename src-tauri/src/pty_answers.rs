@@ -1,5 +1,5 @@
-//! Whether a key was an answer to Codex's own permission question, and so
-//! sent nothing. Connect asks it for an Enter (`connect/typed.rs`): one that
+//! Whether a key was an answer to Codex's own permission question, or to the
+//! one about its folder as it starts, and so sent nothing. Connect asks it for an Enter (`connect/typed.rs`): one that
 //! may have sent `/new` leaves it unsure which conversation the chat is in.
 //!
 //! The window says what the screen showed (`src/lib/codexPermission.ts`), and
@@ -14,6 +14,9 @@
 //! doesn't either: a digit, `y` or `p` alone is no command wherever it lands,
 //! and an arrow, which in the box would bring an old message back, is believed
 //! once the mark was seen to move.
+//!
+//! The folder's question is believed only as the first thing answered there:
+//! later, Codex asks it about a conversation the person chose from its list.
 use crate::pty_typed::{parts, Part};
 use serde::Deserialize;
 
@@ -24,6 +27,9 @@ pub(crate) struct KeySeen {
     pub drawn: u64,
     /// The permission's marked choice; 0: Codex's own box, and no question.
     pub marked: u8,
+    /// The question is the one about the folder, which Codex asks as it starts.
+    #[serde(default)]
+    pub starts: bool,
 }
 
 #[derive(Default)]
@@ -32,6 +38,8 @@ pub(crate) struct Answers {
     typed: bool,
     /// An arrow was pressed with this choice marked.
     from: Option<u8>,
+    /// Something was pressed or written there since the program started.
+    begun: bool,
 }
 
 /// Whether a program printed whole window titles and nothing else.
@@ -57,11 +65,32 @@ fn arrow(data: &[u8]) -> bool {
     matches!(data, [27, b'[' | b'O', b'A' | b'B'])
 }
 
+/// Whether a button of the mouse was pressed: no move, no wheel, no release.
+fn clicks(data: &[u8]) -> bool {
+    (0..data.len()).any(|at| match &data[at..] {
+        [27, b'[', b'M', button, ..] => button.wrapping_sub(32) & 0b110_0000 == 0 && button & 3 != 3,
+        [27, b'[', b'<', rest @ ..] => {
+            let button = rest.iter().take_while(|b| b.is_ascii_digit()).fold(0u32, |n, b| n.saturating_mul(10).saturating_add(u32::from(b - b'0')));
+            button & 0b110_0000 == 0 && rest.iter().find(|b| b.is_ascii_alphabetic()) == Some(&b'M')
+        }
+        _ => false,
+    })
+}
+
 impl Answers {
     /// Those bytes go to the terminal. `shown`: a window that has drawn this
     /// much shows all of it; `own`: Plyloft's. True for an Enter that only answered.
     pub(crate) fn wrote(&mut self, data: &[u8], seen: Option<KeySeen>, shown: u64, own: bool) -> bool {
+        // A mode the program asked about, which reads as a key.
+        if data.starts_with(b"\x1b[?") && (data.ends_with(b"$y") || data.ends_with(b"u")) {
+            return false;
+        }
         let seen = seen.filter(|s| s.drawn >= shown);
+        // Asked later, the folder is that of a conversation chosen meanwhile.
+        let late = self.begun;
+        let seen = seen.filter(|s| !(s.starts && late));
+        // A click on that very question is how the person gets to it.
+        self.begun |= !parts(data).is_empty() || (clicks(data) && !seen.is_some_and(|s| s.starts));
         let sure = !self.typed && seen.is_some_and(|s| s.marked > 0 && self.from != Some(s.marked));
         if sure {
             match data {
@@ -80,10 +109,6 @@ impl Answers {
                 _ => {}
             }
         }
-        // A mode the program asked about, which reads as a key.
-        if data.starts_with(b"\x1b[?") && data.ends_with(b"$y") {
-            return false;
-        }
         let empties = own || seen.is_some_and(|s| s.marked == 0);
         for part in parts(data) {
             self.typed = part != Part::Enter || (self.typed && !empties);
@@ -97,9 +122,9 @@ impl Answers {
 mod tests {
     use super::*;
 
-    const SEEN: Option<KeySeen> = Some(KeySeen { drawn: 7, marked: 1 });
+    const SEEN: Option<KeySeen> = Some(KeySeen { drawn: 7, marked: 1, starts: false });
     fn marked(marked: u8) -> Option<KeySeen> {
-        Some(KeySeen { drawn: 7, marked })
+        Some(KeySeen { drawn: 7, marked, starts: false })
     }
     impl Answers {
         fn wrote_by_hand(&mut self, data: &[u8], seen: Option<KeySeen>, printed: u64) -> bool {
@@ -150,7 +175,7 @@ mod tests {
         assert!(!a.wrote_by_hand(b"\r", SEEN, 7) && !a.wrote_by_hand(b"\r", SEEN, 7));
         // So may another question, which nobody recognised, or a box that isn't
         // drawn yet: the draft may still be there.
-        for unknown in [None, Some(KeySeen { drawn: 6, marked: 0 })] {
+        for unknown in [None, Some(KeySeen { drawn: 6, marked: 0, starts: false })] {
             let mut a = asked();
             a.wrote_by_hand(b"/new", None, 3);
             a.wrote_by_hand(b"\r", unknown, 7);
@@ -191,6 +216,31 @@ mod tests {
         }
     }
 
+    /// Asked later, the folder is that of another conversation the person chose.
+    #[test]
+    fn the_folder_question_is_only_answered_before_anything_else_was_pressed() {
+        const TRUST: Option<KeySeen> = Some(KeySeen { drawn: 7, marked: 1, starts: true });
+        let mut a = Answers::default();
+        // What the terminal answers by itself, and the mouse only passing by.
+        for reply in [&b"\x1b]11;rgb:fefe/fefe/f1f1\x1b\\"[..], b"\x1b[?2026;2$y", b"\x1b[?0u", b"\x1b[?62;4;9;22c", b"\x1b[I", b"\x1b[<35;35;33M", b"\x1b[<64;35;33M", b"\x1b[<0;35;33m"] {
+            a.wrote_by_hand(reply, None, 7);
+        }
+        assert!(a.wrote_by_hand(b"\r", TRUST, 7));
+        assert!(!a.wrote_by_hand(b"\r", TRUST, 7), "once");
+        // The click that brings the person to that very question.
+        let mut a = Answers::default();
+        a.wrote_by_hand(b"\x1b[<0;35;33M", TRUST, 7);
+        assert!(a.wrote_by_hand(b"\r", TRUST, 7));
+        for before in [&b"\r"[..], b"x", b"\x1b[B", b"1", b"\x1b[<0;35;33M", b"\x1b[<35;1;1M\x1b[<2;35;33M", b"\x1b[M !!"] {
+            for (seen, own) in [(None, false), (marked(0), false), (SEEN, false), (None, true)] {
+                let mut a = Answers::default();
+                a.wrote(before, seen, 7, own);
+                assert!(!a.wrote_by_hand(b"\r", TRUST, 7), "{before:?} {own}");
+            }
+        }
+        assert!(!Answers::default().wrote_by_hand(b"\r", TRUST, 8), "printed since");
+    }
+
     #[test]
     fn a_title_alone_changes_nothing_on_the_screen() {
         // As Codex 0.180.0 prints it each second while it asks.
@@ -207,6 +257,6 @@ mod tests {
         input.printed_these(b"\x1b[2J");
         assert_eq!(input.printed_so_far(), input.shown());
         // Drawn up to the title, or with it: the same screen.
-        assert!(asked().wrote_by_hand(b"\r", SEEN, 7) && asked().wrote_by_hand(b"\r", Some(KeySeen { drawn: 90, marked: 1 }), 7));
+        assert!(asked().wrote_by_hand(b"\r", SEEN, 7) && asked().wrote_by_hand(b"\r", Some(KeySeen { drawn: 90, marked: 1, starts: false }), 7));
     }
 }

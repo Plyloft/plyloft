@@ -34,6 +34,9 @@ export function chatState(tile: Observed, stage: ClaudeChatReadiness | undefined
 
 /** The backend checks the same again. Pasted text is not enough: the chat
  *  needs Connect tools and an identified conversation. */
+/** What the person sends in a chat that still has to check in with Connect. */
+export const SETUP_MESSAGE = "Use ply_connect peers once to check Connect availability. Report only whether it worked. Do not send messages or take any other action.";
+
 export const canJoinTeam = (peer: Peer) => peer.capable && !peer.paused && peer.pending_resume !== true;
 
 export const between = (edge: Pick<Edge, "from" | "to">, a: string, b: string) =>
@@ -127,4 +130,4 @@ export const taskInstructions =
   "Before you start, use ply_connect report with stage accepted, or declined to refuse. At the end report completed or blocked with a short factual summary. " +
   "Then use receive again for the next task. If receive ends with Wait expired, nothing went wrong: 35 minutes passed with no task. Say that you stopped listening and finish. I will send this message again if I want you to go on. " +
   "If a command or a check of the task fails, put it right if you can, or report blocked with the reason. " +
-  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If the same text is refused again and it is a report, report one short line in its place, with the same stage, and say that the rest is in this chat. If that is refused too, or another text is refused again, or a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";

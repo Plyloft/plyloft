@@ -36,9 +36,12 @@ const NO_CARDS: KanbanCard[] = [];
 export function CodeModeHost({
   workspaceId,
   cwd,
+  inView,
 }: {
   workspaceId: string;
   cwd: string;
+  /** False while it is only kept, out of sight, or drawn beside a chat. */
+  inView?: boolean;
 }) {
   // Try it TI-3: the strip's state is in useUi (per workspace, session-only)
   // so `openCodePreview` can open it on a found address from outside.
@@ -104,7 +107,7 @@ export function CodeModeHost({
           }
         />
         <div className="code-mode-editor">
-          <EditorTabContent workspaceId={workspaceId} cwd={cwd} />
+          <EditorTabContent workspaceId={workspaceId} cwd={cwd} inView={inView} />
         </div>
       </div>
       {previewOpen && (

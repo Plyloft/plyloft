@@ -1,0 +1,19 @@
+.wall-changes-list > p {
+  margin: 0;
+  padding: var(--space-md) var(--wall-pad) var(--space-sm);
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+
+.wall-changes-list > h3 {
+  margin: var(--space-lg) 0 0;
+  padding: var(--space-sm) var(--wall-pad);
+  color: var(--muted);
+  font-size: var(--type-small);
+  font-weight: inherit;
+}
+
+/* A file with no folder over it is a name like the others. */
+.wall-changes-list .wall-row-text > span:first-child {
+  font-weight: var(--wall-strong);
+}

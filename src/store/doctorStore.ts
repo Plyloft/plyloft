@@ -106,12 +106,57 @@ async function readReport(
   }
 }
 
+/** The same for the programs: a search that began earlier and ends last says
+ *  nothing any more. */
+let envIssued = 0;
+let envApplied = 0;
+const envNow = (seq: number, env: ShellEnvInfo): { env?: ShellEnvInfo } => {
+  if (seq < envApplied) return {};
+  envApplied = seq;
+  return { env };
+};
+
+/** Plyloft knows that Codex is signed out. False where it can't tell. */
+export const useCodexOut = () => useDoctor((s) => s.report?.tools.find((t) => t.id === "codex")?.auth?.signedIn === false);
+
 /** Test seam: forget the numbering between tests. */
 export function resetDoctorReadsForTest(): void {
+  envIssued = 0;
+  envApplied = 0;
+  searching.clear();
+  unanswered.clear();
+  searchedAt = null;
+  oneMore = false;
   issued = 0;
   applied = 0;
   pending = 0;
   inFlight = null;
+}
+
+/** The searches for the programs that are running, by number, and when the
+ *  last one ended, on a clock that never goes back. */
+const searching = new Set<number>();
+/** The ones of them whose answer about the programs isn't here yet. */
+const unanswered = new Set<number>();
+let searchedAt: number | null = null;
+/** What a copy read now counts as: a search that is running finds out more
+ *  than it, and it says no more than what is there without one. */
+const copySeq = () => (unanswered.size ? Math.min(...unanswered) - 0.5 : ++envIssued);
+
+/** Looked for by itself, as the person comes back to the window: not while a
+ *  search runs, nor so soon after one. */
+const SEARCHED_LATELY_MS = 10_000;
+export function lookForPrograms(): void {
+  if (searching.size || (searchedAt !== null && performance.now() - searchedAt < SEARCHED_LATELY_MS)) return;
+  void useDoctor.getState().reprobe();
+}
+
+/** A command ended in a terminal: what it installed is looked for at once, or
+ *  right after the search that is running, once for all that end meanwhile. */
+let oneMore = false;
+export function lookAfterCommand(): void {
+  if (searching.size) oneMore = true;
+  else void useDoctor.getState().reprobe();
 }
 
 export const useDoctor = create<DoctorState>((set) => ({
@@ -119,11 +164,12 @@ export const useDoctor = create<DoctorState>((set) => ({
   report: null,
   loading: false,
   refreshEnv: async () => {
+    const seq = copySeq();
     const env = await shellEnvInfo();
-    set({ env });
+    set(envNow(seq, env));
     return env;
   },
-  setEnv: (env) => set({ env }),
+  setEnv: (env) => set(envNow(++envIssued, env)),
   codexUpdating: false,
   setCodexUpdating: (codexUpdating) => set({ codexUpdating }),
   refresh: (options) => {
@@ -165,6 +211,9 @@ export const useDoctor = create<DoctorState>((set) => ({
   reprobe: async (options) => {
     const withAuth = options?.withAuth === true;
     set({ loading: true });
+    const seq = ++envIssued;
+    searching.add(seq);
+    unanswered.add(seq);
     try {
       // Keep the app shell's executable snapshot in lockstep with the doctor
       // report. Previously this fresh value was discarded, so the required-
@@ -174,11 +223,18 @@ export const useDoctor = create<DoctorState>((set) => ({
       // something: it re-probes the shell and, ignoring the remembered answer,
       // re-asks `gh` (review 2, N2 — `shell_env_retry` also forgets it).
       // Anywhere else (GH #173) the re-probe asks nobody about sign-in.
-      const env = await shellEnvRetry();
+      const env = await shellEnvRetry().finally(() => unanswered.delete(seq));
       const { report } = await readReport(...doctorReadArgs(withAuth, withAuth));
-      set(report ? { env, report, loading: pending > 0 } : { env, loading: pending > 0 });
+      set({ ...envNow(seq, env), ...(report && { report }), loading: pending > 0 });
     } catch {
       set({ loading: pending > 0 });
+    } finally {
+      searching.delete(seq);
+      searchedAt = performance.now();
+      if (oneMore && !searching.size) {
+        oneMore = false;
+        void useDoctor.getState().reprobe();
+      }
     }
   },
 }));

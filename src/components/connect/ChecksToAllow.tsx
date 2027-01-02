@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { changedSteps, checksListHeadings, stepWords, type CheckStep, type ChecksView } from "../../lib/checksConsent";
 import { connectRunChecksAllow } from "../../lib/connectRunIpc";
 import { plainFailure } from "../../lib/plainError";
@@ -20,31 +20,33 @@ function Steps({ steps, marked }: { steps: readonly CheckStep[]; marked?: Set<nu
   return <ol className="ux-connect-run-steps">{steps.map((s, i) => <li key={i}>{marked?.has(i + 1) ? <mark>{stepWords(s)}</mark> : stepWords(s)}</li>)}</ol>;
 }
 
-/** The checks to read, and Allow. The OK is only for the ones on screen. */
-export function ChecksToAllow({ ws, checks, onAllowed }: { ws: string; checks: ChecksView; onAllowed?: () => void }) {
+/** The checks to read, and Allow. The OK is only for the ones on screen.
+ *  `press`: the button in the look of the page it is on. */
+export function ChecksToAllow({ ws, checks, onAllowed, press }: { ws: string; checks: ChecksView; onAllowed?: () => void; press?: (its: { disabled: boolean; onClick: () => void; children: string }) => ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const headings = checksListHeadings(checks);
+  const allow = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await connectRunChecksAllow(ws, checks.hash);
+      await useChecksConsent.getState().load(ws);
+      onAllowed?.();
+    } catch (e) {
+      setError(plainFailure(e).sentence);
+      await useChecksConsent.getState().load(ws);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="ux-connect-run-checks" role="group" aria-label="The checks need your OK">
       {headings.approved && <><small>{machineWords(headings.approved)}</small><Steps steps={checks.approved} /></>}
       <small>{headings.current}</small>
       <Steps steps={checks.current} marked={changedSteps(checks)} />
       <span>
-        <CBtn size="sm" disabled={busy} onClick={async () => {
-          setBusy(true);
-          setError("");
-          try {
-            await connectRunChecksAllow(ws, checks.hash);
-            await useChecksConsent.getState().load(ws);
-            onAllowed?.();
-          } catch (e) {
-            setError(plainFailure(e).sentence);
-            await useChecksConsent.getState().load(ws);
-          } finally {
-            setBusy(false);
-          }
-        }}>Allow these checks</CBtn>
+        {press ? press({ disabled: busy, onClick: () => void allow(), children: "Allow these checks" }) : <CBtn size="sm" disabled={busy} onClick={() => void allow()}>Allow these checks</CBtn>}
       </span>
       {error && <p role="alert">{error}</p>}
     </div>

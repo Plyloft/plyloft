@@ -11,7 +11,7 @@ import { RELEASE_ASK_BUILDER_WORDS, RELEASE_ROLLED_BACK_WORDS, rawError, release
 import { decodeTargetDirtyError, targetDirtyToastBody } from "./shipPreflight.ts";
 import { decodeStopped, stoppedWords } from "./releaseSheet.ts";
 import { decodeBackendRefusal } from "./shipRefusalWords.ts";
-import { backendMarks } from "./backendMarks.ts";
+import { backendMarks, changedCopyLink } from "./backendMarks.ts";
 import { startFailureLine } from "./startFailure.ts";
 
 /** 1.169.1 (R11): what GitHub (through git or gh) refused a push, a pull
@@ -181,6 +181,8 @@ function didntStartWords(raw: string): string | null {
  *  sentence that sends the reader to Details. Never the raw text itself. */
 export function plainCause(cause: unknown): string {
   const raw = cause == null ? "" : rawError(cause);
+  const link = changedCopyLink(raw);
+  if (link) return link.sentence;
   // 1.176.0 R7: the typed "installed but doesn't start" (`lib/cliNotStarting`).
   const notStarting = decodeCliNotStarting(raw);
   if (notStarting) return cliNotStartingSentence(notStarting);

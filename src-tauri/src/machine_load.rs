@@ -4,16 +4,20 @@
 //!
 //! One thread looks for the whole app (`process_table.rs` reads,
 //! `process_load.rs` says whose a process is), never on the main thread and
-//! with no child process: every [`WATCHED`] while the window shows the
-//! figures or the computer is busy, every [`SHOWN`] while it is on screen,
-//! every [`HIDDEN`] otherwise. Without a session no process is listed.
+//! with no child process: every [`WATCHED`] while the figures are open,
+//! after two looks [`AT_ONCE`] when they open, every [`WHILE_BUSY`] while the
+//! computer is busy, every [`SHOWN`] while the window is on screen, every
+//! [`HIDDEN`] otherwise. Without a session, and with the figures closed, no
+//! process is listed. What runs beside Plyloft is looked at only while they
+//! are open.
 //!
 //! The names of programs stay in memory, and only those of the last look:
 //! never logged, never written to disk.
 
+use crate::check_memory;
 use crate::machine_cpu::{percent, Ticks};
-use crate::process_load::{Around, Look, Program, Strays, Table, Tree};
-use crate::process_table::{self, Processes};
+use crate::process_load::{Around, Doing, Look, Outside, Program, Strays, Table, Tree};
+use crate::process_table::{self, Place, Processes};
 use crate::session_mark::{self, Mark};
 use crate::watchdog::os_clock;
 use parking_lot::Mutex;
@@ -26,7 +30,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-const WATCHED: Duration = Duration::from_secs(5);
+const WATCHED: Duration = Duration::from_secs(3);
+/// What runs beside Plyloft needs two looks to have a figure.
+const AT_ONCE: Duration = Duration::from_secs(1);
+const FIRST_LOOKS: u64 = 3;
+const WHILE_BUSY: Duration = Duration::from_secs(5);
 const SHOWN: Duration = Duration::from_secs(15);
 const HIDDEN: Duration = Duration::from_secs(30);
 /// The window asks every 5 s while it is on screen.
@@ -35,6 +43,20 @@ const ASKED_FOR: u64 = 12_000;
 /// A session's figure is its average over this long, over [`MINUTE`] while
 /// the computer is busy.
 const RECENT: u64 = 20_000;
+/// While the figures are open all of them, the computer's too, are of the
+/// same last seconds, and never of what was before they were opened: they
+/// can be compared and added up, and follow what goes on.
+const NOW: u64 = 10_000;
+/// What a session does is said of this long: a build that starts a test
+/// between two looks doesn't change its words each time.
+const DID: u64 = 30_000;
+/// And only when it took a tenth of a core in it.
+const WORTH_SAYING: f64 = 0.1;
+/// Better or worse: this long against what is known of the minute before it,
+/// when that is long enough, and by this many points of a hundred.
+const LATELY: u64 = 15_000;
+const BEFORE: u64 = 30_000;
+const CLEARLY: u8 = 15;
 /// Busy is the average of a whole minute at [`BUSY`]% or more. On 10 cores
 /// that leaves less than one free, so whatever starts waits; a build's peaks
 /// and pauses average less, and one that lasts seconds doesn't get there. It
@@ -87,6 +109,8 @@ pub struct SessionLoad {
     pub memory_bytes: u64,
     /// The heaviest, three at most: names only.
     pub programs: Vec<String>,
+    /// What it does, the most of it first; empty when no program says it.
+    pub doing: Vec<Doing>,
 }
 
 /// What a busy computer is said to be busy with.
@@ -113,6 +137,32 @@ pub struct Part {
     pub programs: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BesideKind {
+    App,
+    Simulator,
+    SearchIndex,
+}
+
+/// What runs beside Plyloft.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BesideLoad {
+    pub kind: BesideKind,
+    /// An app's.
+    pub name: Option<String>,
+    pub cores: Option<f64>,
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trend {
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineLoad {
@@ -128,6 +178,16 @@ pub struct MachineLoad {
     pub says: Option<Says>,
     /// With [`Says::Session`], which.
     pub heaviest: Option<String>,
+    /// What that uses, over the minute it is said of.
+    pub said_cores: Option<f64>,
+    /// `check_memory`'s word, macOS's own among what it reads; `None` when
+    /// not known.
+    pub memory: Option<check_memory::Word>,
+    /// Bytes this computer has; 0 when not known.
+    pub memory_total: u64,
+    /// The figures are open, and all of the same seconds since.
+    pub live: bool,
+    pub trend: Option<Trend>,
     /// Sessions run, and there is no figure of now yet.
     pub reading: bool,
     /// The heaviest first.
@@ -135,6 +195,9 @@ pub struct MachineLoad {
     /// Plyloft's own window and work.
     pub plyloft: Option<Part>,
     pub unplaced: Option<Part>,
+    /// While the figures are open, the heaviest first. What can't be read
+    /// (the system's own, other users') isn't in it.
+    pub beside: Vec<BesideLoad>,
 }
 
 /// A figure that only grows, at each look.
@@ -187,11 +250,27 @@ struct Use {
     total: u64,
     memory: u64,
     programs: Vec<String>,
+    /// At each look of the last [`DID`]: how long it is of, and what for.
+    did: VecDeque<(u64, u64, Vec<(Doing, u64)>)>,
 }
 
 impl Use {
     fn new() -> Self {
-        Self { work: Track::new(), total: 0, memory: 0, programs: Vec::new() }
+        Self { work: Track::new(), total: 0, memory: 0, programs: Vec::new(), did: VecDeque::new() }
+    }
+
+    fn doing(&self) -> Vec<Doing> {
+        let span: u64 = self.did.iter().map(|(_, over, _)| over).sum();
+        let mut all: Vec<(Doing, u64)> = Vec::new();
+        for &(doing, work) in self.did.iter().flat_map(|(_, _, did)| did) {
+            match all.iter_mut().find(|(other, _)| *other == doing) {
+                Some((_, sum)) => *sum += work,
+                None => all.push((doing, work)),
+            }
+        }
+        all.retain(|(_, work)| *work as f64 >= span as f64 * WORTH_SAYING);
+        all.sort_by_key(|&(doing, work)| (std::cmp::Reverse(work), doing));
+        all.into_iter().map(|(doing, _)| doing).collect()
     }
 
     /// `most`: what the whole computer can do in `over` ns.
@@ -205,6 +284,13 @@ impl Use {
         self.work.push(awake, self.total);
         self.memory = look.memory;
         self.programs = heaviest(look.programs, over);
+        // Across a sleep nobody knows how long it took.
+        if over > 0 {
+            self.did.push_back((awake, over, look.doing));
+        }
+        while self.did.len() > 1 && self.did.front().is_some_and(|(at, ..)| at + DID < awake) {
+            self.did.pop_front();
+        }
     }
 }
 
@@ -236,7 +322,15 @@ pub struct Watch<S: Processes> {
     strays: Strays,
     /// Plyloft's own part and the unplaced one, while a session runs.
     parts: Option<(Use, Use)>,
+    /// The person has the figures open.
+    watched: bool,
+    outside: Outside,
+    beside: HashMap<Place, Use>,
+    memory: Option<check_memory::Word>,
+    memory_total: u64,
     machine: Track<Ticks>,
+    /// The computer's too, since the figures were opened: what they are of.
+    open: Track<Ticks>,
     busy: bool,
     says: Option<Says>,
     heaviest: Option<String>,
@@ -262,7 +356,13 @@ impl<S: Processes> Watch<S> {
             sessions: HashMap::new(),
             strays: Strays::default(),
             parts: None,
+            watched: false,
+            outside: Outside::default(),
+            beside: HashMap::new(),
+            memory: None,
+            memory_total: 0,
             machine: Track::new(),
+            open: Track::new(),
             busy: false,
             says: None,
             heaviest: None,
@@ -286,7 +386,10 @@ impl<S: Processes> Watch<S> {
             let parts = self.parts.iter_mut().flat_map(|(a, b)| [a, b]);
             for uses in self.sessions.values_mut().map(|s| &mut s.uses).chain(parts) {
                 uses.work = Track::new();
+                uses.did.clear();
             }
+            self.forget_beside();
+            self.open = Track::new();
         }
         let gone = self.look_at_sessions(awake, last.map(|(a, _)| a).filter(|_| !slept), roots);
         // The one the line was about: what it did is still in the computer's
@@ -301,6 +404,10 @@ impl<S: Processes> Watch<S> {
             Some(ticks) => self.machine.push(awake, ticks),
             None => self.machine = Track::new(),
         }
+        match ticks.filter(|_| self.watched) {
+            Some(ticks) => self.open.push(awake, ticks),
+            None => self.open = Track::new(),
+        }
         self.judge();
         self.told()
     }
@@ -313,15 +420,22 @@ impl<S: Processes> Watch<S> {
         self.heaviest = None;
     }
 
+    fn forget_beside(&mut self) {
+        self.outside = Outside::default();
+        self.beside.clear();
+    }
+
     /// Answers the sessions that ended.
     fn look_at_sessions(&mut self, awake: u64, previous: Option<u64>, roots: Vec<Root>) -> Vec<Session> {
         let ids: HashSet<&str> = roots.iter().map(|r| r.id.as_str()).collect();
         let over: Vec<String> = self.sessions.keys().filter(|id| !ids.contains(id.as_str())).cloned().collect();
         let mut gone: Vec<Session> = over.iter().filter_map(|id| self.sessions.remove(id)).collect();
-        if roots.is_empty() {
+        // With the figures open, what runs beside Plyloft is still a question.
+        if roots.is_empty() && !self.watched {
             self.before = None;
             self.strays = Strays::default();
             self.parts = None;
+            self.forget_beside();
             self.listed = 0;
             return gone;
         }
@@ -337,6 +451,7 @@ impl<S: Processes> Watch<S> {
             own_pid: std::process::id(),
             since: over,
             most,
+            watched: self.watched,
         };
         self.strays.sort(&around);
         let mut claimed = HashSet::new();
@@ -360,12 +475,51 @@ impl<S: Processes> Watch<S> {
         let parts = self.parts.get_or_insert_with(|| (Use::new(), Use::new()));
         parts.0.add(plyloft, awake, previous, over, most);
         parts.1.add(unplaced, awake, previous, over, most);
+        if self.watched {
+            let mut before = std::mem::take(&mut self.beside);
+            for found in self.outside.look(&around, &claimed, &self.strays) {
+                let mut uses = before.remove(&found.place).unwrap_or_else(Use::new);
+                let look = Look { work: found.work.unwrap_or(0), memory: found.memory, ..Look::default() };
+                uses.add(look, awake, previous, over, most);
+                self.beside.insert(found.place, uses);
+            }
+        } else {
+            self.outside = Outside::default();
+            self.beside.clear();
+        }
         self.before = Some(table.pids());
         gone
     }
 
+    /// What the figures are of, while they are closed.
     fn window(&self) -> u64 {
         if self.busy { MINUTE } else { RECENT }
+    }
+
+    /// The figure told of a session or a part. Open, what started meanwhile
+    /// counts over the whole time too, as it does in the computer's figure.
+    fn told_cores(&self, uses: &Use) -> Option<f64> {
+        if !self.watched {
+            return self.cores_of(uses, self.window());
+        }
+        let (span, ..) = self.open.over(NOW)?;
+        let from = self.open.last_at().saturating_sub(span);
+        (uses.work.0.len() > 1).then(|| self.in_cores(uses.work.after(from), span))
+    }
+
+    fn trend(&self) -> Option<Trend> {
+        let (span, first, last) = self.machine.over(LATELY)?;
+        let from = self.machine.last_at().saturating_sub(span);
+        let &(start, earlier) = self.machine.0.front()?;
+        if from.saturating_sub(start) < BEFORE {
+            return None;
+        }
+        let (was, is) = (percent(earlier, first)?, percent(first, last)?);
+        match is {
+            _ if is >= was.saturating_add(CLEARLY) => Some(Trend::Up),
+            _ if was >= is.saturating_add(CLEARLY) => Some(Trend::Down),
+            _ => None,
+        }
     }
 
     /// The computer's use over the last `long` ms, in percent.
@@ -374,8 +528,8 @@ impl<S: Processes> Watch<S> {
         Some((span, percent(first, last)?))
     }
 
-    fn cores_of(&self, uses: &Use) -> Option<f64> {
-        let (span, first, last) = uses.work.over(self.window())?;
+    fn cores_of(&self, uses: &Use, long: u64) -> Option<f64> {
+        let (span, first, last) = uses.work.over(long)?;
         Some(self.in_cores(last.saturating_sub(first), span))
     }
 
@@ -384,9 +538,9 @@ impl<S: Processes> Watch<S> {
     }
 
     /// Of the computer's figure over `long`, what sessions that ended used.
-    fn cores_of_ended(&self, long: u64) -> f64 {
-        let Some((span, ..)) = self.machine.over(long) else { return 0.0 };
-        let from = self.machine.last_at().saturating_sub(span);
+    fn cores_of_ended(&self, machine: &Track<Ticks>, long: u64) -> f64 {
+        let Some((span, ..)) = machine.over(long) else { return 0.0 };
+        let from = machine.last_at().saturating_sub(span);
         self.in_cores(self.ended.iter().map(|work| work.after(from)).sum(), span)
     }
 
@@ -413,14 +567,14 @@ impl<S: Processes> Watch<S> {
     fn what_weighs(&self) -> Option<(Says, Option<String>)> {
         let all = self.used(MINUTE)?.1 as f64 / 100.0 * self.cores as f64;
         let mut each: Vec<(&str, f64)> =
-            self.sessions.iter().filter_map(|(id, s)| Some((id.as_str(), self.cores_of(&s.uses)?))).collect();
+            self.sessions.iter().filter_map(|(id, s)| Some((id.as_str(), self.cores_of(&s.uses, MINUTE)?))).collect();
         each.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         let (first, most) = each.first().copied().unwrap_or_default();
         let floor = WORTH_NAMING.max(self.cores as f64 * WORTH_NAMING_OF_ALL);
-        let unplaced = self.parts.as_ref().and_then(|(_, unplaced)| self.cores_of(unplaced)).unwrap_or_default();
+        let unplaced = self.parts.as_ref().and_then(|(_, unplaced)| self.cores_of(unplaced, MINUTE)).unwrap_or_default();
         // One that ended is in the computer's minute too. When it weighed
         // more than what would be said, nothing is: it would be blamed for it.
-        let ended = self.cores_of_ended(MINUTE);
+        let ended = self.cores_of_ended(&self.machine, MINUTE);
         if unplaced >= floor && unplaced > most {
             return (unplaced > ended).then_some((Says::Unplaced, None));
         }
@@ -439,6 +593,37 @@ impl<S: Processes> Watch<S> {
         }
     }
 
+    /// Of the minute the line is about.
+    fn said_cores(&self) -> Option<f64> {
+        let of = |uses: &Use| self.cores_of(uses, MINUTE);
+        match self.says? {
+            Says::Session => of(&self.sessions.get(self.heaviest.as_ref()?)?.uses),
+            Says::Together | Says::Others => Some(self.sessions.values().filter_map(|s| of(&s.uses)).sum()),
+            Says::Unplaced => of(&self.parts.as_ref()?.1),
+        }
+    }
+
+    fn told_beside(&self) -> Vec<BesideLoad> {
+        const WORTH_MEMORY: u64 = 512 * 1024 * 1024;
+        let mut all: Vec<BesideLoad> = self
+            .beside
+            .iter()
+            .map(|(place, uses)| {
+                let (kind, name) = match place {
+                    Place::App(name) => (BesideKind::App, Some(name.clone())),
+                    Place::Simulator => (BesideKind::Simulator, None),
+                    Place::SearchIndex => (BesideKind::SearchIndex, None),
+                };
+                let cores = self.told_cores(uses).map(|cores| (cores * 100.0).round() / 100.0);
+                BesideLoad { kind, name, cores, memory_bytes: uses.memory }
+            })
+            .filter(|b| b.cores.is_some_and(|cores| cores >= 0.1) || b.memory_bytes >= WORTH_MEMORY)
+            .collect();
+        let cores = |b: &BesideLoad| b.cores.unwrap_or(0.0);
+        all.sort_by(|a, b| cores(b).total_cmp(&cores(a)).then(b.memory_bytes.cmp(&a.memory_bytes)).then_with(|| a.name.cmp(&b.name)));
+        all
+    }
+
     fn told(&self) -> MachineLoad {
         let round = |cores: f64| (cores * 100.0).round() / 100.0;
         let mut sessions: Vec<SessionLoad> = self
@@ -449,9 +634,10 @@ impl<S: Processes> Watch<S> {
                 kind: s.root.kind.clone(),
                 workspace_id: s.root.workspace_id.clone(),
                 card_id: s.root.card_id.clone(),
-                cores: self.cores_of(&s.uses).map(round),
+                cores: self.told_cores(&s.uses).map(round),
                 memory_bytes: s.uses.memory,
                 programs: s.uses.programs.clone(),
+                doing: s.uses.doing(),
             })
             .collect();
         sessions.sort_by(|a, b| {
@@ -459,22 +645,30 @@ impl<S: Processes> Watch<S> {
             cores(b).total_cmp(&cores(a)).then(b.memory_bytes.cmp(&a.memory_bytes)).then_with(|| a.id.cmp(&b.id))
         });
         let part = |uses: &Use| Part {
-            cores: self.cores_of(uses).map(round),
+            cores: self.told_cores(uses).map(round),
             memory_bytes: uses.memory,
             programs: uses.programs.clone(),
         };
+        let (machine, long) = if self.watched { (&self.open, NOW) } else { (&self.machine, self.window()) };
+        let used = machine.over(long).and_then(|(_, first, last)| percent(first, last));
         MachineLoad {
             cores: self.cores,
-            busy_cores: self.used(self.window()).map(|(_, used)| round(f64::from(used) / 100.0 * self.cores as f64)),
-            ended_cores: round(self.cores_of_ended(self.window())),
+            busy_cores: used.map(|used| round(f64::from(used) / 100.0 * self.cores as f64)),
+            ended_cores: round(self.cores_of_ended(machine, long)),
             busy: self.busy,
             says: self.says,
             heaviest: self.heaviest.clone(),
+            said_cores: self.said_cores().map(round),
+            memory: self.memory,
+            memory_total: self.memory_total,
+            live: self.watched,
+            trend: self.trend(),
             reading: false,
             sessions,
             plyloft: self.parts.as_ref().map(|(plyloft, _)| part(plyloft)),
             // Nothing there is nothing to say.
             unplaced: self.parts.as_ref().map(|(_, unplaced)| part(unplaced)).filter(|part| part.memory_bytes > 0),
+            beside: self.told_beside(),
         }
     }
 }
@@ -583,6 +777,8 @@ struct Shared {
     asked: AtomicU64,
     watched: AtomicU64,
     looked: AtomicU64,
+    /// Looks still to be taken at once since the figures were opened.
+    first_looks: AtomicU64,
     /// The last look on the clock that goes on while the computer sleeps.
     looked_total: AtomicU64,
     stop: AtomicBool,
@@ -604,18 +800,35 @@ pub struct Cost {
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
 
+fn lately(at: &AtomicU64, now: u64) -> bool {
+    let at = at.load(Ordering::Relaxed);
+    at > 0 && now.saturating_sub(at) < ASKED_FOR
+}
+
 impl Shared {
     fn pace(&self, now: u64) -> Duration {
-        let lately = |at: &AtomicU64| {
-            let at = at.load(Ordering::Relaxed);
-            at > 0 && now.saturating_sub(at) < ASKED_FOR
-        };
-        if !lately(&self.asked) {
+        if !lately(&self.asked, now) {
             HIDDEN
-        } else if lately(&self.watched) || self.load.lock().busy {
-            WATCHED
+        } else if lately(&self.watched, now) {
+            match self.first_looks.load(Ordering::Relaxed) {
+                0 => WATCHED,
+                FIRST_LOOKS => Duration::ZERO,
+                _ => AT_ONCE,
+            }
+        } else if self.load.lock().busy {
+            WHILE_BUSY
         } else {
             SHOWN
+        }
+    }
+
+    fn asked(&self, now: u64, watching: bool) {
+        self.asked.store(now, Ordering::Relaxed);
+        if watching {
+            if !lately(&self.watched, now) {
+                self.first_looks.store(FIRST_LOOKS, Ordering::Relaxed);
+            }
+            self.watched.store(now, Ordering::Relaxed);
         }
     }
 
@@ -649,6 +862,9 @@ pub fn stop() {
 fn run(shared: &'static Shared, app: &AppHandle) {
     let mut watch = Watch::new(process_table::System::new(), process_table::cores(), process_table::own_groups());
     let mut pretend = Pretend::default();
+    let system_memory = check_memory::Watch::system();
+    let mut memory = check_memory::Memory::default();
+    let mut memory_told = check_memory::Told::default();
     let began = os_clock::awake_ms();
     while !shared.stop.load(Ordering::Acquire) {
         let now = os_clock::awake_ms();
@@ -660,6 +876,16 @@ fn run(shared: &'static Shared, app: &AppHandle) {
         let spent = process_table::thread_ns();
         let began_look = std::time::Instant::now();
         let ticks = pretend.or_real(now, crate::machine_cpu::counters());
+        let word = (system_memory.read)().and_then(|(facts, pressure)| {
+            let (total, available) = (facts.total_bytes, facts.available_bytes);
+            memory = memory.after((system_memory.now)(), total, available, pressure);
+            watch.memory_total = total;
+            memory.word(total, available, pressure)
+        });
+        let opened = shared.first_looks.load(Ordering::Relaxed) == FIRST_LOOKS;
+        watch.memory = memory_told.next(word, opened);
+        watch.watched = lately(&shared.watched, now);
+        let _ = shared.first_looks.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
         let load = watch.look(now, os_clock::total_ms(), ticks, roots(app));
         *shared.load.lock() = load;
         shared.looked.store(now, Ordering::Relaxed);
@@ -714,10 +940,7 @@ impl Pretend {
 pub fn machine_load(app: AppHandle, watching: bool) -> MachineLoad {
     let Some(shared) = SHARED.get() else { return MachineLoad::default() };
     let now = os_clock::awake_ms();
-    shared.asked.store(now, Ordering::Relaxed);
-    if watching {
-        shared.watched.store(now, Ordering::Relaxed);
-    }
+    shared.asked(now, watching);
     if shared.due_in(now) == 0 {
         if let Some(handle) = shared.thread.lock().as_ref() {
             handle.thread().unpark();
@@ -745,9 +968,9 @@ fn still_running(mut load: MachineLoad, running: &HashSet<String>) -> MachineLoa
     load.ended_cores += sum(&over);
     // As the next look will have it.
     if named {
-        (load.busy, load.says, load.heaviest, load.busy_cores) = (false, None, None, None);
+        (load.busy, load.says, load.heaviest, load.said_cores, load.busy_cores) = (false, None, None, None, None);
     } else if together {
-        load.says = None;
+        (load.says, load.said_cores) = (None, None);
     }
     load.sessions.retain(|session| running.contains(&session.id));
     load

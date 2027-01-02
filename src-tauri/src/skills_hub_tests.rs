@@ -365,12 +365,12 @@ fn changes_group_by_skill_and_leave_out_the_members_own() {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+    let out = crate::platform::git_command(dir).args(args).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn rev(dir: &Path) -> String {
-    let out = crate::platform::git_command().args(["rev-parse", "HEAD"]).current_dir(dir).output().unwrap();
+    let out = crate::platform::git_command(dir).args(["rev-parse", "HEAD"]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 

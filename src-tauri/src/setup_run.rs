@@ -617,7 +617,7 @@ impl<R: Runtime> SystemObserver<R> {
         if !env.git_works() {
             return Observed::Unknown;
         }
-        let mut command = crate::platform::git_command();
+        let mut command = crate::platform::git_without_folder();
         command.args([
             "config",
             "--global",

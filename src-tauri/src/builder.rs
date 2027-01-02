@@ -24,6 +24,7 @@
 //! children killed with the `PtyRegistry` on exit. Processes are never
 //! resurrected.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicI64;
@@ -61,6 +62,22 @@ pub struct BuilderSession {
     /// 1.179.0: the Claude account the session runs on (`None`: Main):
     /// whose folder its transcript is in.
     pub account: Option<String>,
+    /// When it was spawned (ms): Claude's own file about an earlier process
+    /// with the same pid isn't this session's.
+    started: i64,
+    /// When its conversation was last looked at (`builder_conversation`).
+    looked: Option<std::time::Instant>,
+}
+
+/// A live Claude session, as `builder_conversation` looks at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveClaude {
+    pub key: String,
+    pub workspace_id: String,
+    pub pty_id: String,
+    pub account: Option<String>,
+    pub conversation: Option<String>,
+    pub started: i64,
 }
 
 /// `card_id → BuilderSession`. One session per card.
@@ -94,6 +111,15 @@ impl BuilderRegistry {
     pub fn runs_conversation(&self, id: &str) -> bool {
         self.sessions.lock().values().any(|s| s.vendor == "claude" && s.claude_session_id.as_deref() == Some(id))
     }
+    /// The account a live Claude session in PTY `pty` runs on (`Some(None)`:
+    /// Main); `None` when that PTY is no card's Claude.
+    pub(crate) fn claude_account_of(&self, pty: &str) -> Option<Option<String>> {
+        self.sessions.lock().values().find(|s| s.pty_id == pty && s.vendor == "claude").map(|s| s.account.clone())
+    }
+    /// As [`Self::claude_account_of`], in this project only.
+    pub(crate) fn claude_account_in(&self, workspace_id: &str, pty: &str) -> Option<Option<String>> {
+        self.sessions.lock().values().find(|s| s.pty_id == pty && s.vendor == "claude" && s.workspace_id == workspace_id).map(|s| s.account.clone())
+    }
     /// 1.180.0 (E6): as [`Self::runs_conversation`], leaving out the session
     /// under `key` (the Builder that is being moved).
     pub(crate) fn runs_conversation_except(&self, id: &str, key: &str) -> bool {
@@ -109,6 +135,42 @@ impl BuilderRegistry {
             .lock()
             .get(key)
             .map(|s| (s.pty_id.clone(), s.vendor.clone(), s.claude_session_id.clone(), s.account.clone()))
+    }
+    /// The live Claude session under `key`, or (`None`) every one not looked
+    /// at for `every`. Marked as looked at.
+    pub(crate) fn live_claude(&self, key: Option<&str>, every: std::time::Duration) -> Vec<LiveClaude> {
+        let now = std::time::Instant::now();
+        self.sessions
+            .lock()
+            .iter_mut()
+            .filter(|(k, s)| {
+                s.vendor == "claude"
+                    && match key {
+                        Some(key) => k.as_str() == key,
+                        None => s.looked.is_none_or(|at| now.duration_since(at) >= every),
+                    }
+            })
+            .map(|(k, s)| {
+                s.looked = Some(now);
+                LiveClaude {
+                    key: k.clone(),
+                    workspace_id: s.workspace_id.clone(),
+                    pty_id: s.pty_id.clone(),
+                    account: s.account.clone(),
+                    conversation: s.claude_session_id.clone(),
+                    started: s.started,
+                }
+            })
+            .collect()
+    }
+    /// The session under `key`, while it is still PTY `pty`, goes on in
+    /// conversation `id`: its limit is read there from now on.
+    pub(crate) fn went_on_in(&self, key: &str, pty: &str, id: &str) {
+        if let Some(s) = self.sessions.lock().get_mut(key).filter(|s| s.pty_id == pty) {
+            let since = s.transcript.lock().since;
+            s.claude_session_id = Some(id.to_string());
+            s.transcript = Arc::new(Mutex::new(TranscriptRead { since, ..TranscriptRead::default() }));
+        }
     }
     /// 1.180.0 (E6): removes the session under `key` only while it is still
     /// PTY `pty` (a Continue on ended it).
@@ -164,6 +226,8 @@ impl BuilderRegistry {
             claude_session_id: Some(session_id.into()),
             transcript: Arc::new(Mutex::new(TranscriptRead { path: Some(transcript), ..TranscriptRead::since(since) })),
             account: None,
+            started: 0,
+            looked: None,
         });
     }
     fn remove(&self, card_id: &str) -> Option<BuilderSession> {
@@ -183,6 +247,8 @@ impl BuilderRegistry {
             claude_session_id: None,
             transcript: Arc::default(),
             account: None,
+            started: 0,
+            looked: None,
         });
     }
     /// As [`Self::insert_for_test`], for a Claude session whose transcript
@@ -199,7 +265,19 @@ impl BuilderRegistry {
             claude_session_id: Some(session_id.into()),
             transcript: Arc::new(Mutex::new(TranscriptRead { path: transcript, ..TranscriptRead::default() })),
             account: None,
+            started: 0,
+            looked: None,
         });
+    }
+    #[cfg(test)]
+    pub(crate) fn limit_read_for_test(&self, key: &str) -> (Option<PathBuf>, Option<i64>) {
+        let sessions = self.sessions.lock();
+        let read = sessions[key].transcript.lock();
+        (read.path.clone(), read.since)
+    }
+    #[cfg(test)]
+    pub(crate) fn found_transcript_for_test(&self, key: &str, path: PathBuf) {
+        self.sessions.lock()[key].transcript.lock().path = Some(path);
     }
     /// v1.154.1 (F17): `pty_id` is a session Resume spawned at `at`.
     pub(crate) fn mark_resumed(&self, card_id: &str, pty_id: &str, at: i64) {
@@ -216,6 +294,10 @@ impl BuilderRegistry {
             }
             _ => None,
         }
+    }
+    /// The key and the PTY of each Builder at work in this project.
+    pub(crate) fn keys_in(&self, workspace_id: &str) -> Vec<(String, String)> {
+        self.sessions.lock().iter().filter(|(_, s)| s.workspace_id == workspace_id).map(|(key, s)| (key.clone(), s.pty_id.clone())).collect()
     }
     /// SL-6: drop a session whose PTY already exited, without a kill.
     /// Removed, with its session (so the caller can read its last output).
@@ -295,16 +377,29 @@ impl BuilderRegistry {
     ///   Permissions warning or its usage-limit menu, with nothing Claude
     ///   draws once it is answered after it ([`session_menu_block`]); macOS
     ///   only until the Windows fixtures are recorded ([`MENU_RULES_ON_WINDOWS`]);
+    /// - `account`: the tail ends on Claude's question about a conversation of
+    ///   another account ([`account_question_pending`]);
     /// - `usageLimit` (mid-turn): the last conversation entry of the
     ///   Builder's own transcript (by its `--session-id`) is Claude's API
     ///   error for a usage limit ([`transcript_usage_limit`]). Platform-free.
     pub fn session_blocks(&self) -> Vec<SessionBlock> {
+        self.blocks_of(|_| true)
+    }
+
+    /// Whether session `key` waits at Claude's question about the account:
+    /// its card can't go on from there ([`ACCOUNT_QUESTION_HOLDS`]).
+    pub fn asks_about_account(&self, key: &str) -> bool {
+        self.blocks_of(|k| k == key).iter().any(|b| b.kind == SessionBlockKind::Account)
+    }
+
+    fn blocks_of(&self, wanted: impl Fn(&str) -> bool) -> Vec<SessionBlock> {
         type Live = (SessionBlock, Arc<Mutex<Vec<u8>>>, Option<String>, Arc<Mutex<TranscriptRead>>);
         // Taken out of the registry first: no capture or file is read under its lock.
         let live: Vec<Live> = self
             .sessions
             .lock()
             .iter()
+            .filter(|(key, _)| wanted(key))
             .map(|(key, s)| {
                 let b = SessionBlock {
                     key: key.clone(),
@@ -336,6 +431,9 @@ impl BuilderRegistry {
                 if b.vendor != "claude" {
                     return None;
                 }
+                if account_question_pending(&tail) {
+                    return Some(SessionBlock { kind: SessionBlockKind::Account, ..b });
+                }
                 if menu_rules_apply() {
                     if let Some((kind, resets_at)) = session_menu_block(&tail) {
                         return Some(SessionBlock { kind, resets_at, ..b });
@@ -362,6 +460,9 @@ pub enum SessionBlockKind {
     Bypass,
     /// Claude's usage limit: its menu before a turn, or a turn it ended.
     UsageLimit,
+    /// Claude's "This session belongs to another account": a conversation
+    /// opened on an account it wasn't started on ([`account_question_pending`]).
+    Account,
 }
 
 /// UX P-F (was `TrustQuestion`, v1.154.1 walk G1): a live session stopped
@@ -401,8 +502,67 @@ pub(crate) fn screen_block(text: &str) -> Option<(SessionBlockKind, Option<Strin
     if trust_question_pending(bytes) {
         return Some((SessionBlockKind::Trust, None));
     }
+    if account_question_pending(bytes) {
+        return Some((SessionBlockKind::Account, None));
+    }
     session_menu_block(bytes)
 }
+
+/// Claude's question when a conversation started on one account is opened on
+/// another (Claude Code 2.1.358, walk of 2026-12-31), as the last thing drawn:
+/// "This session belongs to another account / Started as … / Logged in as … /
+/// ❯ Exit Claude Code / Change login / Copy to <address> and continue / enter
+/// to confirm · esc to exit". A short terminal shows two neighbouring choices
+/// with a scroll arrow for the third. Title, choices in their order and key
+/// hint, and after the hint only what is left of a redraw of the choices: an
+/// answer that quotes the screen has the composer, or more words, below it.
+/// Claude preselects the way out: Plyloft never answers it.
+pub(crate) fn account_question_pending(tail: &[u8]) -> bool {
+    const TITLE: &str = "thissessionbelongstoanotheraccount";
+    const HINT: &str = "entertoconfirm\u{b7}esctoexit";
+    const EXIT: &str = "exitclaudecode";
+    const LOGIN: &str = "changelogin";
+    let text = visible_squashed(tail);
+    let Some(title) = text.rfind(TITLE) else { return false };
+    let screen = &text[title + TITLE.len()..];
+    let Some(hint) = screen.find(HINT) else { return false };
+    let (menu, after) = (&screen[..hint], &screen[hint + HINT.len()..]);
+    if menu.chars().count() > 2 * MENU_SPAN || !menu.contains("startedas") || !menu.contains("loggedinas") {
+        return false;
+    }
+    // The marked choice carries the pointer, the clipped side an arrow.
+    let marks = |c: char| matches!(c, '\u{276f}' | '\u{2191}' | '\u{2193}');
+    // The person moved between the choices: they, or only their marks, are
+    // drawn again below the hint, once for each press.
+    let after: String = after.chars().filter(|c| !marks(*c)).collect();
+    let mut after = [EXIT, LOGIN, HINT].iter().fold(after, |rest, word| rest.replace(word, ""));
+    while let Some(from) = after.find("copyto") {
+        match after[from..].find("andcontinue") {
+            Some(len) if len < 200 => after.replace_range(from..from + len + "andcontinue".len(), ""),
+            _ => break,
+        }
+    }
+    if after.chars().count() > 4 {
+        return false;
+    }
+    let Some(first) = menu.find(EXIT).or_else(|| menu.find(LOGIN)) else { return false };
+    let choices: String = menu[first..].chars().filter(|c| !marks(*c)).collect();
+    if !menu.contains('\u{276f}') {
+        return false;
+    }
+    let copy = |rest: &str| rest.starts_with("copyto") && rest.ends_with("andcontinue");
+    match choices.strip_prefix(EXIT).unwrap_or(&choices).strip_prefix(LOGIN) {
+        // The two first choices, the third below the fold.
+        Some("") => choices.starts_with(EXIT) && (menu.contains('\u{2193}') || menu.contains('\u{2191}')),
+        // All three, or the two last ones.
+        Some(rest) => copy(rest) && (choices.starts_with(EXIT) || menu.contains('\u{2191}')),
+        None => false,
+    }
+}
+
+/// What a card says when *Finish and check* is asked for while its Builder
+/// waits at that question.
+pub(crate) const ACCOUNT_QUESTION_HOLDS: &str = "Claude asks before it continues on another account. Answer it in the Builder session first; then Finish and check saves the work.";
 
 fn menu_rules_apply() -> bool {
     !cfg!(windows) || MENU_RULES_ON_WINDOWS
@@ -1374,7 +1534,8 @@ pub fn builder_args_in_mode(
 /// common dir). `Err` with the reason — no grant at all, the argv as it
 /// was — when the copy isn't on a card branch, the repository uses
 /// per-worktree config (`extensions.worktreeConfig`) or reftable refs, or
-/// git can't say (an old git, or past 5 s).
+/// git can't say (an old git, or past 5 s), or when one of the folders,
+/// resolved, isn't the one the project itself has.
 pub(crate) fn codex_git_grants(dir: &Path) -> Result<Vec<String>, String> {
     let text = git_bounded(dir, &["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"])?;
     let (git_dir, common) = parse_git_dirs(&text)?;
@@ -1396,8 +1557,14 @@ pub(crate) fn codex_git_grants(dir: &Path) -> Result<Vec<String>, String> {
         return Err("the repository uses per-worktree config (extensions.worktreeConfig)".into());
     }
     let grants = codex_git_grant_paths(&git_dir, &common, branch.trim())?;
+    // Known from the project the copy lies in, not from the copy.
+    let crate::copy_git::At::Copy(own) = crate::copy_git::at(dir) else {
+        return Err("it isn't one of the project's copies".into());
+    };
+    let expected = codex_git_grant_paths(&own.git_dir.to_string_lossy(), &own.common.to_string_lossy(), branch.trim())?;
+    let root = crate::platform::canonicalize(&own.common).map_err(|e| format!("the project's git folder: {e}"))?;
     let mut kept = Vec::with_capacity(grants.len());
-    for (i, grant) in grants.into_iter().enumerate() {
+    for (i, (grant, expected)) in grants.into_iter().zip(expected).enumerate() {
         // The first two exist in any linked worktree; the ref ones are made.
         if i >= 2 {
             if let Err(e) = std::fs::create_dir_all(&grant) {
@@ -1405,9 +1572,22 @@ pub(crate) fn codex_git_grants(dir: &Path) -> Result<Vec<String>, String> {
                 continue;
             }
         }
-        kept.push(codex_dir_arg(&grant, cfg!(windows)));
+        kept.push(codex_dir_arg(&codex_grant_in(&root, &own.common, &grant, &expected)?, cfg!(windows)));
     }
     Ok(kept)
+}
+
+/// `grant` resolved, when that is the very folder of the project it should
+/// be: `expected` under `common`, with no link on the way (`root` is `common`
+/// resolved). Codex prepares no sandbox with a link in one either.
+fn codex_grant_in(root: &Path, common: &Path, grant: &str, expected: &str) -> Result<String, String> {
+    let no = || format!("{grant} isn't the project's own folder");
+    let inside = Path::new(expected).strip_prefix(common).map_err(|_| no())?;
+    let real = crate::platform::canonicalize(grant).map_err(|e| format!("{grant}: {e}"))?;
+    if real != root.join(inside) {
+        return Err(no());
+    }
+    Ok(real.to_string_lossy().into_owned())
 }
 
 /// The two lines of `git rev-parse --absolute-git-dir --path-format=absolute
@@ -1426,8 +1606,8 @@ fn parse_git_dirs(text: &str) -> Result<(String, String), String> {
 
 /// A git read in `dir`, bounded to 5 s like Plyloft's other git calls.
 fn git_bounded(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = crate::platform::git_command();
-    cmd.args(args).current_dir(dir);
+    let mut cmd = crate::platform::git_command(dir);
+    cmd.git_args(args);
     let out = crate::worktrees::run_bounded_output(&mut cmd, std::time::Duration::from_secs(5))
         .map_err(|e| format!("git {}: {e:?}", args.join(" ")))?;
     if !out.status.success() {
@@ -1550,9 +1730,8 @@ pub fn new_claude_session_id(vendor: &str) -> Option<String> {
 }
 
 fn git_head_sha(worktree: &Path) -> Result<String, String> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(worktree)
         .args(["rev-parse", "HEAD"])
-        .current_dir(worktree)
         .output()
         .map_err(|e| format!("git rev-parse: {e}"))?;
     if !out.status.success() {
@@ -1623,6 +1802,7 @@ pub(crate) fn spawn_session_at(
     if !Path::new(&worktree).exists() {
         return Err(format!("The card's copy of the repository is gone ({worktree})."));
     }
+    crate::copy_git::may_start(Path::new(&worktree))?;
     let missing_words = |v: &str| {
         vendor_missing_refusal(&shell_env::get(), v, false)
             .unwrap_or_else(|| format!("Plyloft can't find the {v} command in its program folders."))
@@ -1657,6 +1837,7 @@ pub(crate) fn spawn_session_at(
         workspace_id,
         workspace_cwd,
     )?;
+    let started = now_millis();
     let pty_id = pty_registry
         .spawn_with_capture(
             app,
@@ -1703,6 +1884,8 @@ pub(crate) fn spawn_session_at(
         // (`BuilderRegistry::read_limit_from`).
         transcript: Arc::default(),
         account,
+        started,
+        looked: None,
     });
     Ok(pty_id)
 }
@@ -2299,9 +2482,15 @@ pub fn choose_challenger(
         Ok(()) => Ok(ChallengerChoice { provider: other.to_string(), degraded: false, single_vendor: false }),
         Err(e) => {
             log::warn!("builder: challenger {other} unavailable ({e}); trying same-vendor review");
-            ensure_own().map(|()| own()).map_err(|_| e)
+            // Claude's trust question is the one refusal the person can
+            // answer from the card, so it is the one said.
+            ensure_own().map(|()| own()).map_err(|own| if met_trust_question(&own) { own } else { e })
         }
     }
+}
+
+fn met_trust_question(why: &str) -> bool {
+    why.contains(crate::claude_session::FOLDER_TRUST_REFUSAL)
 }
 
 /// 1.169.0 (A3): the vendor a review of `card` would run on now, decided
@@ -2313,11 +2502,12 @@ pub(crate) fn challenger_choice_now(app: &AppHandle, card: &KanbanCard) -> Resul
         .or_else(|| card.builder.as_ref().map(|b| b.vendor.clone()))
         .unwrap_or_else(|| "claude".into());
     let other = challenger_for(&builder_vendor);
+    let claude = crate::card_accounts::for_review(app, card, ply_collab::Provider::Claude);
     choose_challenger(
         &builder_vendor,
         vendor_installed(&shell_env::get(), other),
-        || ensure_reviewer(app, provider_of(other)),
-        || ensure_reviewer(app, provider_of(&builder_vendor)),
+        || ensure_reviewer(app, provider_of(other), &claude),
+        || ensure_own(app, card, &builder_vendor, &claude),
     )
     .map(|c| c.provider)
 }
@@ -2781,19 +2971,34 @@ fn unreviewed_facts(
 /// Make `provider` eligible as a reviewer: reuse the current proof, wait
 /// (bounded) for a probe already in flight, or run the behavioural probe
 /// once (Phase 4 rule: capability is proved per exact executable + version,
-/// never assumed).
-pub(crate) fn ensure_reviewer(app: &AppHandle, provider: ply_collab::Provider) -> Result<(), String> {
-    let env = shell_env::get();
-    let caps = app.state::<crate::review_capabilities::ReviewerCapabilityRegistry>();
-    let pty = app.state::<PtyRegistry>();
-    crate::review_capabilities::ensure_current(
-        &caps,
-        &pty,
-        provider,
-        &env,
-        crate::review_capabilities::REVIEW_PROBE_WAIT,
-    )
-    .map(|_| ())
+/// never assumed). `claude`: the account a review by Claude would run on.
+fn ensure_reviewer(app: &AppHandle, provider: ply_collab::Provider, claude: &Result<Option<String>, String>) -> Result<(), String> {
+    crate::card_accounts::can_review(provider, claude, |provider, account| {
+        crate::review_capabilities::ensure_current(
+            &app.state::<crate::review_capabilities::ReviewerCapabilityRegistry>(),
+            &app.state::<PtyRegistry>(),
+            provider,
+            &shell_env::get(),
+            crate::review_capabilities::REVIEW_PROBE_WAIT,
+            account,
+        )
+        .map(|_| ())
+    })
+}
+
+/// The Builder's own AI as the reviewer, when the other one can't. Not in
+/// the place of a Claude account chosen for this card's reviews that only
+/// waits for the person to trust the folder: the review stops there, and the
+/// card opens it.
+fn ensure_own(app: &AppHandle, card: &KanbanCard, vendor: &str, claude: &Result<Option<String>, String>) -> Result<(), String> {
+    let waits = crate::card_accounts::waits_for_trust(card, vendor, claude, |account| {
+        let config = app.path().app_config_dir().ok()?;
+        crate::claude_session::folder_trusted(&crate::claude_session::sessions_root(&config), account)
+    });
+    if waits {
+        return Err(crate::claude_session::FOLDER_TRUST_REFUSAL.into());
+    }
+    ensure_reviewer(app, provider_of(vendor), claude)
 }
 
 /// A Challenger review as it settles on the card: the review and the card
@@ -3154,22 +3359,35 @@ fn review_snapshot(
     // at all the review is a separate, read-only session of the Builder's
     // own vendor — the same mechanism as E2's fallback, told apart on the
     // record (`single_vendor`) so the card does not call it a fault.
+    // The Reviewer's account, once for the whole review, its proof included.
+    let card = kanban.get_card(&workspace_id, &card_id);
+    let claude = match &card {
+        Ok(card) => crate::card_accounts::for_review(&app, card, ply_collab::Provider::Claude),
+        Err(e) => Err(e.clone()),
+    };
     let choice = choose_challenger(
         &builder_vendor,
         vendor_installed(&shell_env::get(), other),
-        || ensure_reviewer(&app, provider_of(other)),
-        || ensure_reviewer(&app, provider_of(&builder_vendor)),
+        || ensure_reviewer(&app, provider_of(other), &claude),
+        || match &card {
+            Ok(card) => ensure_own(&app, card, &builder_vendor, &claude),
+            Err(e) => Err(e.clone()),
+        },
     );
     let (chosen, degraded, single_vendor) = match choice {
         Ok(c) => (c.provider, c.degraded, c.single_vendor),
         Err(e) => {
+            let trust = met_trust_question(&e);
             let review = failed_review(
                 &kanban,
                 &workspace_id,
                 &card_id,
                 BuilderReview {
                     snapshot_n,
-                    provider: other.to_string(),
+                    provider: if trust { "claude" } else { other }.to_string(),
+                    account: claude.as_ref().ok().filter(|_| trust).and_then(|a| {
+                        crate::card_accounts::kept(ply_collab::Provider::Claude, a.as_deref())
+                    }),
                     degraded: false,
                     status: "failed".into(),
                     verdict: None,
@@ -3190,6 +3408,26 @@ fn review_snapshot(
             return (review, None);
         }
     };
+    // One that can't be used stops it here: never another one in its place.
+    let account = match if chosen == "claude" { claude } else { Ok(None) } {
+        Ok(account) => account,
+        Err(words) => {
+            let review = BuilderReview {
+                snapshot_n,
+                provider: chosen,
+                degraded,
+                single_vendor,
+                error: Some(words),
+                failure_reason: Some(crate::card_accounts::REVIEW_STOP_REASON.into()),
+                account: card.as_ref().ok().and_then(|c| crate::card_accounts::wanted(c, "claude", AgentRole::Challenger).map(str::to_string)),
+                at: now_millis(),
+                kind,
+                ..Default::default()
+            };
+            return (failed_review(&kanban, &workspace_id, &card_id, review), None);
+        }
+    };
+    let kept = crate::card_accounts::kept(provider_of(&chosen), account.as_deref());
     // 1.169.0 (A3): a "Retry on…" runs on its choice only on the vendor the
     // menu offered it for; on another (the other vendor couldn't review) it
     // is dropped and the person told — never a retry recorded on a model it
@@ -3231,7 +3469,10 @@ fn review_snapshot(
         &kanban,
         &workspace_id,
         &card_id,
-        started_review(snapshot_n, &chosen, degraded, single_vendor, running_model.clone(), kind),
+        BuilderReview {
+            account: kept.clone(),
+            ..started_review(snapshot_n, &chosen, degraded, single_vendor, running_model.clone(), kind)
+        },
         None,
     );
     // A review started without a retry's choice ends any retry still open.
@@ -3282,6 +3523,7 @@ fn review_snapshot(
         job.revision.as_deref(),
         &on_retry,
         retry.clone(),
+        account,
     ) {
         Ok(view) => {
             let (mut review, review_status) = challenger_review_from_record(
@@ -3292,6 +3534,7 @@ fn review_snapshot(
                 now_millis(),
             );
             review.single_vendor = single_vendor;
+            review.account = kept;
             // ADR 0006: the card shows the ledger as this review left it.
             if let Some(ledger) = app
                 .state::<crate::reviewer::ReviewerRegistry>()
@@ -3329,6 +3572,7 @@ fn review_snapshot(
                     incomplete_reason: None,
                     // It started: it says the model it ran on (A3).
                     model: running_model,
+                    account: kept,
                     kind,
                     ..Default::default()
                 },
@@ -3685,6 +3929,9 @@ pub fn require_at_last_snapshot(card: &KanbanCard, worktree: &Path) -> Result<()
     if crate::ship_conflict::merge_pending(worktree).is_some() {
         return Err(MERGE_PENDING.into());
     }
+    if let Some(why) = crate::copy_git::uncommitted_in_submodules(worktree)? {
+        return Err(why);
+    }
     let Some(last) = card.builder.as_ref().and_then(|b| b.snapshots.last()) else {
         return Err(
             "The Builder's work isn't saved yet. Press Finish and check to test it, then ship."
@@ -3729,6 +3976,7 @@ pub fn require_verified_snapshot(
     verify_in_flight: bool,
 ) -> Result<(), String> {
     require_at_last_snapshot(card, worktree)?;
+    crate::copy_git::ship::may_ship(card, worktree)?;
     require_snapshot_verified(card, worktree, verify_in_flight)
 }
 
@@ -3908,9 +4156,8 @@ pub fn self_check_message(
 /// in `package.json`, or a Rust `#[test]`. Fails towards "no suite": then the
 /// self-check reports missing cases instead of adding a test setup.
 pub fn project_has_tests(worktree: &Path) -> bool {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(worktree)
         .args(["ls-files", "-z"])
-        .current_dir(worktree)
         .stdin(std::process::Stdio::null())
         .output();
     let Ok(out) = out else { return false };
@@ -3931,9 +4178,8 @@ pub fn project_has_tests(worktree: &Path) -> bool {
         return true;
     }
     paths.iter().any(|p| p.ends_with(".rs"))
-        && crate::platform::git_command()
+        && crate::platform::git_command(worktree)
             .args(["grep", "-q", "-F", "#[test]", "--", "*.rs"])
-            .current_dir(worktree)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -4005,6 +4251,9 @@ pub fn done(
     by: Option<&str>,
     self_check: Option<SelfCheckRecord>,
 ) -> Result<BuildDone, String> {
+    if app.state::<BuilderRegistry>().asks_about_account(card_id) {
+        return Err(ACCOUNT_QUESTION_HOLDS.into());
+    }
     // GH #124: while a review of this card runs, the new snapshot waits
     // for it instead of starting a second one. Verify is not held. The
     // kind is read under the slots' lock: a review that ended just before
@@ -4954,6 +5203,8 @@ pub fn close(
     workspace_id: &str,
     card_id: &str,
 ) -> Result<(), String> {
+    // Its Resume goes on where it is now.
+    crate::builder_conversation::follow(registry, pty_registry, kanban, Some(card_id));
     registry.end_session(pty_registry, card_id);
     kanban.with_card(workspace_id, card_id, |c| {
         apply_close(c);
@@ -5547,6 +5798,12 @@ mod tests {
             want.insert(0, ("pf-bypass".to_string(), SessionBlockKind::Bypass, None));
         }
         assert_eq!(kinds, want);
+        // Claude asks about the account: the card can't go on, on Windows too.
+        assert!(!registry.asks_about_account("pf-none#both-a") && !registry.asks_about_account("pf-trust"));
+        registry.capture("pf-none#both-a").unwrap().lock().extend_from_slice(b"This session belongs to another account\r\n Started as another account\r\n Logged in as person@example.invalid\r\n\r\n \xe2\x9d\xaf Exit Claude Code\r\n   Change login\r\n   Copy to person@example.invalid and continue\r\n\r\n enter to confirm \xc2\xb7 esc to exit\r\n");
+        assert!(registry.asks_about_account("pf-none#both-a"));
+        assert_eq!(registry.session_blocks().iter().find(|b| b.key == "pf-none#both-a").map(|b| b.kind), Some(SessionBlockKind::Account));
+        registry.capture("pf-none#both-a").unwrap().lock().clear();
         // The bridge's injection is what the walk reads; cleared, the
         // detector's own answer is back.
         inject_block("pf-none#both-a", Some((SessionBlockKind::UsageLimit, Some("5pm".into()))));
@@ -5644,6 +5901,12 @@ mod tests {
         let e = choose_challenger("claude", true, || Err("codex probe failed".into()), || Err("x".into()))
             .unwrap_err();
         assert_eq!(e, "codex probe failed");
+        // Claude's trust question, which the person can answer, is the one said.
+        let e = choose_challenger("claude", true, || Err("codex probe failed".into()), || {
+            Err(crate::claude_session::FOLDER_TRUST_REFUSAL.into())
+        })
+        .unwrap_err();
+        assert!(met_trust_question(&e), "{e}");
         let e = choose_challenger("codex", false, || panic!(), || Err("quota".into())).unwrap_err();
         assert!(e.contains("Claude isn't installed") && e.contains("quota"), "{e}");
     }
@@ -6333,7 +6596,7 @@ mod tests {
         let repo = git_repo();
         let copy = repo.path().join(".plyloft-worktrees").join("card-1");
         crate::git::run(repo.path(), &["worktree", "add", "-q", "-b", branch, copy.to_str().unwrap()]).unwrap();
-        crate::git::run(&copy, &["commit", "--allow-empty", "-q", "-m", "work"]).unwrap();
+        crate::platform::git_as_a_person(&copy, &["commit", "--allow-empty", "-q", "-m", "work"]);
         (repo, copy)
     }
 
@@ -6485,6 +6748,35 @@ mod tests {
         assert_eq!(with_codex_add_dirs(claude.clone(), &["/r/.git/objects".into()]), claude);
         assert_eq!(with_codex_add_dirs(plain.clone(), &[]), plain);
         assert_eq!(with_codex_add_dirs(plain.clone(), &["  ".into()]), plain);
+    }
+
+    /// The folders are the project's own, resolved, or none is given.
+    #[test]
+    fn codex_gets_no_git_folder_that_isnt_the_projects() {
+        let (repo, copy) = repo_with_card_copy("plyloft/card-x");
+        let common = canon(repo.path().join(".git"));
+        let own = common.join("worktrees/card-1");
+        assert!(codex_git_grants(&copy).unwrap().iter().all(|g| canon(g) == Path::new(g) && canon(g).starts_with(&common)));
+        let (other, _) = repo_with_card_copy("plyloft/card-x");
+        let was = std::fs::read_to_string(own.join("commondir")).unwrap();
+        std::fs::write(own.join("commondir"), other.path().join(".git").to_str().unwrap()).unwrap();
+        assert!(codex_git_grants(&copy).is_err());
+        std::fs::write(own.join("commondir"), was).unwrap();
+        assert_eq!(codex_git_grants(&copy).unwrap().len(), 4);
+        // A copy the person made somewhere else, on a branch named like ours.
+        let theirs = other.path().join("theirs");
+        crate::git::run(repo.path(), &["worktree", "add", "-q", "-b", "plyloft/card-y", theirs.to_str().unwrap()]).unwrap();
+        assert!(codex_git_grants(&theirs).is_err());
+        #[cfg(unix)]
+        for folder in ["logs/refs/heads/plyloft", "refs/heads/plyloft", "objects"] {
+            let (at, aside) = (common.join(folder), other.path().join("aside"));
+            std::fs::rename(&at, &aside).unwrap();
+            std::os::unix::fs::symlink(&aside, &at).unwrap();
+            assert!(codex_git_grants(&copy).is_err(), "{folder}");
+            std::fs::remove_file(&at).unwrap();
+            std::fs::rename(&aside, &at).unwrap();
+            assert_eq!(codex_git_grants(&copy).unwrap().len(), 4);
+        }
     }
 
     /// 1.169.1 (R3): Git for Windows answers `C:/…`; Codex gets the Windows
@@ -6864,6 +7156,8 @@ mod tests {
             claude_session_id: None,
             transcript: Arc::default(),
             account: None,
+            started: 0,
+            looked: None,
             });
         assert_eq!(r.get_pty("c1").as_deref(), Some("p1"));
         let replay = read_capture(&r, "c1").expect("a live session has a capture");
@@ -6891,6 +7185,8 @@ mod tests {
             claude_session_id: None,
             transcript: Arc::default(),
             account: None,
+            started: 0,
+            looked: None,
         });
         let replay = read_capture(&r, "c1").unwrap();
         assert_eq!(replay.data.len(), CAPTURE_REPLAY_MAX);
@@ -6924,6 +7220,8 @@ mod tests {
             claude_session_id: None,
             transcript: Arc::default(),
             account: None,
+            started: 0,
+            looked: None,
         };
         let (a, b) = (crate::build_both::lane_key("c1", "a"), crate::build_both::lane_key("c1", "b"));
         r.insert(session(&a, "pa"));
@@ -7012,7 +7310,7 @@ mod tests {
         // the card's own (absent or set-aside) Builder must not end it.
         let mut c = builder_card(Vec::new());
         c.last_run_status = Some(LastRunStatus::Running);
-        c.build_both = Some(crate::build_both::new_record("/r/a", "a", "/r/b", "b", true, 10));
+        c.build_both = Some(crate::build_both::new_record("/r/a", "a", "/r/b", "b", true, 10, None));
         assert!(crate::build_both::is_undecided(&c));
         apply_close(&mut c);
         assert_eq!(c.last_run_status, Some(LastRunStatus::Running));
@@ -7437,7 +7735,7 @@ mod tests {
         let (repo, _state, kanban) = pushback_fixture();
         let wt = repo.path();
         let git = |args: &[&str]| {
-            let out = crate::platform::git_command().args(args).current_dir(wt).output().unwrap();
+            let out = crate::platform::git_command(wt).args(args).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         let main = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
@@ -9123,9 +9421,8 @@ mod tests {
         // brief asks for none, so class H only reports missing cases.
         assert!(message.contains(crate::review_passes::SELF_CHECK_TESTS_REPORT), "{message}");
         std::fs::write(repo.path().join("a.test.js"), "test\n").unwrap();
-        crate::platform::git_command()
+        crate::platform::git_command(repo.path())
             .args(["add", "a.test.js"])
-            .current_dir(repo.path())
             .status()
             .unwrap();
         let message = self_check_message(&card, &on, "ply-t1").unwrap().expect("a self-check");
@@ -9319,6 +9616,53 @@ during TUI bootstrap: thread/resume failed: no rollout\r\n found for thread id 0
 #[cfg(test)]
 mod screen_block_tests {
     use super::*;
+
+    const ACCOUNT_HEAD: &str = "  This session belongs to another account\n\n  Started as    another account\n  Logged in as  person@example.invalid\n\n";
+    const ACCOUNT_KEYS: &str = "\n\n  enter to confirm · esc to exit\n";
+
+    /// Claude Code 2.1.358 (walk of 2026-12-31): a card moved to another
+    /// account said "Claude says it's done" while Claude asked this.
+    #[test]
+    fn a_conversation_of_another_account_asks() {
+        let asks = |choices: &str| account_question_pending(format!("{ACCOUNT_HEAD}{choices}{ACCOUNT_KEYS}").as_bytes());
+        let three = "  ❯ Exit Claude Code\n    Change login\n    Copy to person@example.invalid and continue";
+        assert!(asks(three));
+        assert!(asks("    Exit Claude Code\n    Change login\n  ❯ Copy to person@example.invalid and\n    continue"));
+        // A short terminal: two choices, an arrow for the rest.
+        assert!(asks("  ❯ Exit Claude Code\n  ↓ Change login"));
+        assert!(asks("  ↑ Exit Claude Code\n  ❯ Change login"));
+        assert!(asks("  ↑ Change login\n  ❯ Copy to person@example.invalid and continue"));
+        assert_eq!(screen_block(&format!("{ACCOUNT_HEAD}{three}{ACCOUNT_KEYS}")).map(|b| b.0), Some(SessionBlockKind::Account));
+        // As a terminal carries it: colours, spaces as cursor moves, and the
+        // choices drawn again when the person moves.
+        let raw = format!("\x1b[2J\x1b[H{ACCOUNT_HEAD}{three}{ACCOUNT_KEYS}").replace("Change login", "\x1b[36mChange\x1b[1Clogin\x1b[39m").replace('\n', "\r\n");
+        assert!(account_question_pending(raw.as_bytes()));
+        assert!(account_question_pending(format!("{raw}\x1b[6A\r  Exit Claude Code\x1b[1B\r  ❯ Change login").as_bytes()));
+        assert!(account_question_pending(format!("{raw}\x1b[6A\r{}{ACCOUNT_KEYS}", three.replace('❯', " ")).as_bytes()));
+        // Ten moves, drawn as only the pointers, as the two rows, or whole.
+        for drawn in ["\x1b[6A\r   \x1b[1B\r  ❯".to_string(), "\x1b[6A\r  Exit Claude Code\x1b[1B\r  ❯ Change login".into(), "\x1b[5A\r    Change login\x1b[1B\r  ❯ Copy to person@example.invalid and continue".into(), "\x1b[6A\r  ↑ Change login\x1b[1B\r  ❯ Copy to person@example.invalid and continue".into(), format!("\x1b[6A\r{three}{ACCOUNT_KEYS}")] {
+            for moves in 1..=10 {
+                assert!(account_question_pending(format!("{raw}{}", drawn.repeat(moves)).as_bytes()), "{moves} × {drawn:?}");
+            }
+            assert!(!account_question_pending(format!("{raw}{}Welcome back", drawn.repeat(10)).as_bytes()), "answered after {drawn:?}");
+        }
+        // Other choices, or none, or no key hint.
+        assert!(!asks("  ❯ Exit Claude Code\n  ↓ Other choice"));
+        assert!(!asks("  ❯ Exit Claude Code\n    Change login"));
+        assert!(!asks("Exit Claude Code, Change login or Copy to it and continue, ❯ as you like"));
+        assert!(!asks(""));
+        assert!(!account_question_pending(format!("{ACCOUNT_HEAD}{three}").as_bytes()));
+    }
+
+    #[test]
+    fn an_answer_that_quotes_that_question_or_one_answered_does_not() {
+        let whole = format!("⏺ Claude shows:\n{ACCOUNT_HEAD}  ❯ Exit Claude Code\n    Change login\n    Copy to person@example.invalid and continue{ACCOUNT_KEYS}");
+        for after in ["Choose the last one.", "────────────\n❯ \n────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)", "\x1b[2J\x1b[H╭ Welcome to Claude Code\n❯ "] {
+            assert!(!account_question_pending(format!("{whole}{after}").as_bytes()), "{after}");
+            assert_eq!(screen_block(&format!("{whole}{after}")), None, "{after}");
+        }
+        assert!(!account_question_pending("⏺ This session belongs to another account: choose Copy to … and continue.\n❯ ".as_bytes()));
+    }
 
     /// Terminals block P3: a tile's screen as xterm draws it (text, rows
     /// joined by newlines) is read with the Builder's rules.

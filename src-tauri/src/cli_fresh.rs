@@ -384,10 +384,18 @@ pub(crate) fn tile_program(
     cmd: String,
 ) -> Result<(String, Option<crate::mcp_launch::Provider>), String> {
     let Some(cli) = tile_cli(cli)? else { return Ok((cmd, None)) };
+    Ok((program_now(cli, TILE_SPAWN)?.0, Some(cli.provider())))
+}
+
+/// The program a tile of `cli` opens now and the PATH it gets. The tile's
+/// spawn, its check before that and what a Connect team asks before it starts
+/// (`connect_run_tools`) all find it here, so they speak of the same one.
+pub(crate) fn program_now(cli: Cli, ask: Ask) -> Result<(String, Arc<ShellEnv>), String> {
     let seen = shell_env::get();
     let was = cli.path(&seen).map(str::to_string);
-    let fresh = fresh_env(cli, seen, TILE_SPAWN);
-    Ok((program_in(cli, &fresh, was.as_deref(), usable, nearby(cli))?, Some(cli.provider())))
+    let fresh = fresh_env(cli, seen, ask);
+    let program = program_in(cli, &fresh, was.as_deref(), usable, nearby(cli))?;
+    Ok((program, fresh.env))
 }
 
 /// The tile's check before its spawn: on a blocking worker, so the look
@@ -398,10 +406,7 @@ pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id:
     let cli = Cli::from_id(&tool).ok_or_else(|| format!("unknown tool `{tool}`"))?;
     tauri::async_runtime::spawn_blocking(move || {
         waiting(|| {
-            let seen = shell_env::get();
-            let was = cli.path(&seen).map(str::to_string);
-            let fresh = fresh_env(cli, seen, TILE_CHECK);
-            let program = program_in(cli, &fresh, was.as_deref(), usable, nearby(cli))?;
+            let (program, env) = program_now(cli, TILE_CHECK)?;
             #[cfg(windows)]
             if pty_id.is_some() {
                 crate::connect::read_helper_ahead();
@@ -416,10 +421,10 @@ pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id:
                 }
                 #[cfg(any(target_os = "macos", windows))]
                 if registry.connect.enabled(ws) {
-                    registry.compatibility.check(ws, cli, pty, &program, &fresh.env.path, cwd.as_deref());
+                    registry.compatibility.check(ws, cli, pty, &program, &env.path, cwd.as_deref());
                 }
                 #[cfg(not(any(target_os = "macos", windows)))]
-                let _ = &program;
+                let _ = (&program, &env);
             });
             Ok(())
         })

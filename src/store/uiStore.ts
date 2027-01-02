@@ -3,7 +3,10 @@ import { SET_UP_LABEL, SET_UP_PAGE, SET_UP_ROW } from "../lib/projectSetup";
 import type { ToastAction } from "./toastStore";
 import { useSettings } from "./settingsStore";
 import { useLibrary } from "./libraryStore";
+import { showWallMap } from "./wallMap";
+import { noteWallChat, setWallOpen } from "./wallOpen";
 import { useWorkspaces } from "./workspaceStore";
+import { hasLeaveGuard, leavePage } from "../lib/leaveGuard";
 import { libraryLinkTarget } from "../lib/settingsNav";
 import type { LibraryPage, ScopeFilter } from "../lib/librarySkills";
 import {
@@ -11,7 +14,7 @@ import {
   sidebarLayoutOf,
   withSidebarLayout,
 } from "../lib/sidebarLayout";
-import { openOnOf, type SidebarLayout } from "../lib/settingsShape";
+import { openOnOf, wallOn, type SidebarLayout } from "../lib/settingsShape";
 import { loopbackUrl } from "../lib/tryAddress";
 import { withReadingPanelWidth } from "../lib/readingPanel";
 import type { HistoryFilter, HistoryTab } from "../lib/historyView";
@@ -50,6 +53,8 @@ export interface ReleaseSheetAsk {
  *  four scopes, with ⌘⌥6 and the sidebar entry `Library`. `knowledge` is gone:
  *  every deep link that opened it — ⌘⇧E and the palette's entry — opens the
  *  Library's Notes page (`openLibraryPage`). */
+/** The Wall: + "wall" — only while `behavior.wall` is on;
+ *  `setCenterMode` and the subscription at the end of this file keep it so. */
 /** QoL 11.3: a History item with no card to open. */
 export type HistorySheetTarget =
   | { kind: "run"; workspaceId: string; runId: string }
@@ -61,6 +66,7 @@ export type CenterMode =
   | "code"
   | "inbox"
   | "activity"
+  | "wall"
   | "library";
 
 /**
@@ -87,6 +93,11 @@ export function goToCenterMode(wsId: string, mode: CenterMode): void {
   const s = useUi.getState();
   if (mode === "board" && effectiveCenterMode(s.centerMode, wsId) === "board" && s.selectedCardId[wsId]) {
     s.selectCard(wsId, null);
+  }
+  // The same on the Wall with a chat open, or on its Map: the Wall itself.
+  if (mode === "wall" && effectiveCenterMode(s.centerMode, wsId) === "wall") {
+    setWallOpen(wsId, null);
+    showWallMap(wsId, false);
   }
   openCenterMode(wsId, mode);
 }
@@ -228,7 +239,10 @@ export function openCardStep(
 export function switchToWorkspace(wsId: string): void {
   // GH #152: a workspace that is gone (removed while its row was on screen)
   // is left alone, not put into `activeId`.
+  const already = useWorkspaces.getState().activeId === wsId;
   if (!activateWorkspace(wsId)) return;
+  // Chosen again, with nothing to write: a page drawn over it goes.
+  if (already) useWorkspaces.setState((s) => ({ chosen: s.chosen + 1 }));
   const ui = useUi.getState();
   const chosen = ui.centerMode[wsId];
   if (chosen === "inbox" || chosen === "activity") ui.setCenterMode(wsId, "board");
@@ -286,6 +300,64 @@ export function effectiveCenterMode(
   if (!wsId && openOn === "inbox") return "board";
   return openOn;
 }
+/** Where a card's page was opened from: a place of its own project, and the one
+ *  beyond it when the person came from another project, or from Projects. */
+export type CardFrom = { mode: CenterMode; go?: () => void };
+
+/** The place just left for another project: a card opened in the same go was
+ *  opened from there. */
+let left: { mode: CenterMode | null; go: () => void } | null = null;
+export function notePlaceLeft(place: NonNullable<typeof left>): void {
+  left = place;
+  setTimeout(() => {
+    if (left === place) left = null;
+  });
+}
+/** That place, as a project shows it now. */
+export function placeOf(wsId: string): NonNullable<typeof left> {
+  return {
+    mode: effectiveCenterMode(useUi.getState().centerMode, wsId),
+    go: () => void activateWorkspace(wsId),
+  };
+}
+
+/** Where a card just opened goes back to; null: the Board. `mode` and `before`:
+ *  what its project showed, and where the card open there came from. */
+function cardFromNow(mode: CenterMode, before: CardFrom | undefined): CardFrom | null {
+  const was = left;
+  left = null;
+  if (!wallOn(useSettings.getState().settings)) return null;
+  if (was) {
+    // The Inbox and History are every project's: the same page here.
+    if (was.mode === "inbox" || was.mode === "activity") return { mode: was.mode };
+    return { mode: mode === "inbox" || mode === "activity" ? "wall" : mode, go: was.go };
+  }
+  // From a card to another: where the first one was opened.
+  if (mode === "board") return before ?? null;
+  return { mode };
+}
+
+/** A tour moved the page and its card is open again: it still goes back where
+ *  it was opened. */
+export function keepCardFrom(wsId: string, from: CardFrom | undefined): void {
+  const card = useUi.getState().selectedCardId[wsId];
+  if (!from || !card) return;
+  useUi.setState((s) => ({
+    cardFrom: { ...s.cardFrom, [wsId]: from },
+    ...(from.mode === "wall" ? { cardFromWall: { ...s.cardFromWall, [wsId]: card } } : {}),
+  }));
+}
+
+/** Esc on a card's page: back where the person was, also in another project. */
+export function closeCard(wsId: string): void {
+  const go = wallOn(useSettings.getState().settings) ? useUi.getState().cardFrom[wsId]?.go : undefined;
+  useUi.getState().selectCard(wsId, null, false);
+  go?.();
+}
+
+/** This project is on its Wall, or on a card's page opened from there. */
+export const behindIsWall = (ui: Pick<UiStore, "centerMode" | "cardFromWall">, wsId: string): boolean =>
+  !!ui.cardFromWall[wsId] || effectiveCenterMode(ui.centerMode, wsId) === "wall";
 /**
  * v1.7.0: "card" is a per-workspace card-detail surface for the kanban
  * intake conversation (and, in v2, post-swarm in_review). Clicking a card
@@ -345,6 +417,11 @@ interface UiStore {
    *  `centerMode`: kept across modes and workspaces, not across launches. */
   readingPanel: Record<string, ReadingTarget>;
   openReadingPanel: (wsId: string, path: string, line?: number, col?: number) => void;
+  /** What changed since the chat of this tile began, in its place. */
+  openChatChanges: (wsId: string, tileId: string) => void;
+  /** Card 3.6: the files of this chat's folder, in its place; `path`: that
+   *  one, open in Code's editor. */
+  openChatFiles: (wsId: string, tileId: string, path?: string, named?: boolean) => void;
   closeReadingPanel: (wsId: string) => void;
   /** Try it TI-3: per workspace, the address the strip boots on (a Try
    *  session's found address), set by `openCodePreview`. Session-only. The
@@ -362,6 +439,13 @@ interface UiStore {
    * that survives mode flips and workspace switches); null closes it.
    */
   selectedCardId: Record<string, string | null>;
+  /** Card 2.2: the card whose page was opened from this project's Wall.
+   *  Closing the page (`selectCard(ws, null, false)`) goes back there, where
+   *  the keyboard finds its tile by it; any other way out forgets it. */
+  cardFromWall: Record<string, string>;
+  /** With the Wall on: where the open card's page was opened from. None: the
+   *  Board. Closing the page goes back there (`closeCard`). */
+  cardFrom: Record<string, CardFrom>;
   /**
    * v1.14.0: per-(workspace, sub-section) expand state. Key shape is
    * `${wsId}:${section}`. Session-only — does NOT persist across
@@ -558,6 +642,13 @@ interface UiStore {
  *  so clicking the same path again scrolls back to its line. */
 export interface ReadingTarget {
   path: string;
+  /** Not a file: what changed since this chat (a tile) of the Wall began. */
+  changesOf?: string;
+  /** Nor one to read only: the files of this chat's folder; `path` is the one
+   *  open in the editor, "" the list. */
+  filesOf?: string;
+  /** From a word of that chat, not from the list. */
+  named?: boolean;
   line?: number;
   col?: number;
   nonce: number;
@@ -646,6 +737,19 @@ export const useUi = create<UiStore>((set, get) => ({
         },
       },
     })),
+  // Its chat becomes the current one: the panel lies over another.
+  openChatChanges: (wsId, tileId) => {
+    noteWallChat(wsId, tileId);
+    set((state) => ({
+      readingPanel: { ...state.readingPanel, [wsId]: { path: "", changesOf: tileId, nonce: (state.readingPanel[wsId]?.nonce ?? 0) + 1 } },
+    }));
+  },
+  openChatFiles: (wsId, tileId, path = "", named = false) => {
+    noteWallChat(wsId, tileId);
+    set((state) => ({
+      readingPanel: { ...state.readingPanel, [wsId]: { path, filesOf: tileId, ...(named ? { named } : {}), nonce: (state.readingPanel[wsId]?.nonce ?? 0) + 1 } },
+    }));
+  },
   closeReadingPanel: (wsId) =>
     set((state) => {
       const next = withoutKey(state.readingPanel, wsId);
@@ -664,6 +768,8 @@ export const useUi = create<UiStore>((set, get) => ({
   leftPanelOpen: true,
   gridVisible: true,
   selectedCardId: {},
+  cardFromWall: {},
+  cardFrom: {},
   expandedCards: {},
   cardStep: {},
   resultSetAside: {},
@@ -803,6 +909,8 @@ export const useUi = create<UiStore>((set, get) => ({
   setLeftPanelOpen: (open) => set({ leftPanelOpen: open }),
   setGridVisible: (open) => set({ gridVisible: open }),
   selectCard: (wsId, cardId, openBoard = true) => {
+    const before = get().cardFrom[wsId];
+    const mode = effectiveCenterMode(get().centerMode, wsId);
     set((state) => ({
       selectedCardId: { ...state.selectedCardId, [wsId]: cardId },
     }));
@@ -811,7 +919,17 @@ export const useUi = create<UiStore>((set, get) => ({
     // `.center-card-host` renders the lifecycle over the board.
     if (openBoard && cardId !== null) {
       openCenterMode(wsId, "board");
+      // After it: Projects, left by this very press, has said so.
+      const from = cardFromNow(mode, before);
+      if (from) set((state) => ({ cardFrom: { ...state.cardFrom, [wsId]: from } }));
+      if (from?.mode === "wall") set((state) => ({ cardFromWall: { ...state.cardFromWall, [wsId]: cardId } }));
+      return;
     }
+    if (cardId !== null || !before) return;
+    const onWall = get().cardFromWall[wsId];
+    // Closed, not left for the Board: back where it was opened.
+    openCenterMode(wsId, openBoard || !wallOn(useSettings.getState().settings) ? "board" : before.mode);
+    if (!openBoard && onWall) set((state) => ({ cardFromWall: { ...state.cardFromWall, [wsId]: onWall } }));
   },
   toggleCardExpanded: (cardId) =>
     set((state) => {
@@ -838,7 +956,12 @@ export const useUi = create<UiStore>((set, get) => ({
   // the choice came (the sidebar, a shortcut, a toast's Show).
   setCenterMode: (wsId, mode) =>
     set((state) => ({
-      centerMode: { ...state.centerMode, [wsId]: mode },
+      centerMode: {
+        ...state.centerMode,
+        [wsId]: mode === "wall" && !wallOn(useSettings.getState().settings) ? "terminals" : mode,
+      },
+      ...(state.cardFromWall[wsId] ? { cardFromWall: withoutKey(state.cardFromWall, wsId) } : {}),
+      ...(state.cardFrom[wsId] ? { cardFrom: withoutKey(state.cardFrom, wsId) } : {}),
       // Challenger 9: a ⌘⇧H session hit's filter lasts until History is
       // opened the ordinary way again.
       ...(mode === "activity" && state.historyView.fromSearch
@@ -862,6 +985,20 @@ export const useUi = create<UiStore>((set, get) => ({
           },
     ),
   openSettingsSection: (section, target) => {
+    // Card 6.4: a link about another project, over an unpublished draft. The
+    // page asks first: opening the project takes its draft away.
+    const other = target?.workspaceId;
+    if (
+      other && get().settingsOverlayOpen && wallOn(useSettings.getState().settings) &&
+      other !== useWorkspaces.getState().activeId && useWorkspaces.getState().workspaces.some((w) => w.id === other) &&
+      hasLeaveGuard()
+    ) {
+      leavePage(() => {
+        activateWorkspace(other);
+        get().openSettingsSection(section, target);
+      });
+      return;
+    }
     // GH #152: the workspace the link is about comes before the section. The
     // block `Show` leads to is drawn for the active workspace, so a refusal
     // raised for another one used to open a page with nothing on it.
@@ -939,4 +1076,17 @@ useWorkspaces.subscribe((next, prev) => {
   if (prev.activeId) stamps[prev.activeId] = now;
   if (next.activeId) stamps[next.activeId] = now;
   useUi.setState((s) => ({ workspaceActiveAt: { ...s.workspaceActiveAt, ...stamps } }));
+});
+
+/** Turning the Wall off while a project is on it goes back to its Terminals,
+ *  whoever turned it off (the switch, a reset, an Undo). */
+useSettings.subscribe(({ settings }) => {
+  if (wallOn(settings)) return;
+  const { centerMode: modes, cardFromWall } = useUi.getState();
+  if (Object.keys(cardFromWall).length) useUi.setState({ cardFromWall: {} });
+  const left = Object.keys(modes).filter((id) => modes[id] === "wall");
+  if (left.length === 0) return;
+  useUi.setState({
+    centerMode: { ...modes, ...Object.fromEntries(left.map((id) => [id, "terminals" as const])) },
+  });
 });

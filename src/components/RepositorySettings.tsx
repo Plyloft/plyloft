@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { openDialog } from "../lib/nativeDialog";
 import { useFollowedText } from "../hooks/useFollowedText";
 import {
@@ -96,6 +96,8 @@ import {
   TextField,
   Toggle,
   type SelectOption,
+  RowBriefContext,
+  RowSays,
 } from "./ux";
 import { isAbsolutePath, relativeTo, toPosix } from "../lib/paths";
 import { machineWords, platformWord } from "../lib/platform";
@@ -111,7 +113,6 @@ import { pushErrorToast } from "../lib/errorToast";
  * (a read-only dump with Detect and Reset) are gone: one page edits both,
  * and the local config's `Reset` is the This-Mac page's danger zone.
  */
-
 
 // ── Settings › Repository › Build & release ───────────────────────────
 
@@ -392,7 +393,7 @@ export function KeptOwnSetupRow({ workspaceId }: { workspaceId: string }) {
  *  (two for the notice's choice); the red one is in the sheet. */
 /** Two-instance walk (B2): Re-detect found other checks than the team's
  *  shared ones — a change to the shared setup, said before it is published. */
-function sayIfSharedChecksChange(d: RepositoryDraft, found: unknown) {
+export function sayIfSharedChecksChange(d: RepositoryDraft, found: unknown) {
   const same = JSON.stringify(found ?? null) === JSON.stringify(d.repo.values.verifyPipeline ?? null);
   if (d.repo.shared && !same) pushToast({ kind: "warn", ...reDetectChangesSharedToast(d.repo.branch) });
 }
@@ -597,7 +598,7 @@ function scriptOptions(
  *  release, run" while the value in use came from the branch and isn't
  *  allowed on this Mac yet. Only on the value in use: a draft of the
  *  person's own is theirs. */
-function useAllowedNotes(draft: RepositoryDraft): { checks: string | null; install: string | null } {
+export function useAllowedNotes(draft: RepositoryDraft): { checks: string | null; install: string | null } {
   const workspaceId = useWorkspaces((s) => s.activeId);
   const view = useChecksConsent((s) => (workspaceId ? s.byWorkspace[workspaceId] : undefined));
   const load = useChecksConsent((s) => s.load);
@@ -613,7 +614,7 @@ function useAllowedNotes(draft: RepositoryDraft): { checks: string | null; insta
   };
 }
 
-function VerifyRow({ draft, detected }: { draft: RepositoryDraft; detected: VerifyKind[] | null }) {
+export function VerifyRow({ draft, detected }: { draft: RepositoryDraft; detected: VerifyKind[] | null }) {
   const allowedNote = useAllowedNotes(draft);
   const value = (draft.value("verifyPipeline") as VerifyKind[] | null) ?? null;
   const inUse = (draft.repo.values.verifyPipeline as VerifyKind[] | null) ?? null;
@@ -674,7 +675,7 @@ export function InstallRow({ draft, detected }: { draft: RepositoryDraft; detect
 /** Findings filter: `Findings that block approval`. This Mac's own (it
  *  never reaches the shared definition), so it saves at once, with or
  *  without write access to the repository. */
-function BlockingFindingsRow({ draft, workspaceId }: { draft: RepositoryDraft; workspaceId: string }) {
+export function BlockingFindingsRow({ draft, workspaceId }: { draft: RepositoryDraft; workspaceId: string }) {
   const saved: BlockingThreshold = draft.repo.review?.blockingFindings ?? "p1-p2";
   const [value, setValue] = useState<BlockingThreshold>(saved);
   useEffect(() => setValue(saved), [saved]);
@@ -699,7 +700,7 @@ function BlockingFindingsRow({ draft, workspaceId }: { draft: RepositoryDraft; w
   );
 }
 
-function ToggleRow({
+export function ToggleRow({
   draft,
   field,
 }: {
@@ -744,7 +745,18 @@ export function ListRow({
 /** SL-4: the command every new card worktree runs before its Builder. Free
  *  text, like a terminal line: it is the repository's own command, run in
  *  the worktree with bash (Git Bash on Windows). */
-function SetupCommandRow({ draft, project }: { draft: RepositoryDraft; project: string | null }) {
+const SETUP_PLAIN = "In each card’s own copy, before any work. $PLYLOFT_PORT_BASE is the first of ten ports that copy can use.";
+
+export function SetupCommandRow({
+  draft,
+  project,
+  plain = false,
+}: {
+  draft: RepositoryDraft;
+  project: string | null;
+  /** Card 6.4: the example says it is one, and a saved command that it is. */
+  plain?: boolean;
+}) {
   const committed = (draft.value("worktreeSetup") as string | null) ?? "";
   const [text, setText] = useFollowedText(committed);
   const shared = draft.repo.shared;
@@ -756,7 +768,7 @@ function SetupCommandRow({ draft, project }: { draft: RepositoryDraft; project: 
       label={rowLabel("worktreeSetup")}
       {...draft.rowProps(
         "worktreeSetup",
-        [restingHint("worktreeSetup", committed), setupApprovalNote(draft.repo.worktree, committed)]
+        [plain ? SETUP_PLAIN : restingHint("worktreeSetup", committed), setupApprovalNote(draft.repo.worktree, committed)]
           .filter(Boolean)
           .join(" "),
       )}
@@ -766,7 +778,7 @@ function SetupCommandRow({ draft, project }: { draft: RepositoryDraft; project: 
         value={text}
         mono
         wide
-        placeholder="npm ci"
+        placeholder={plain ? "Example: npm ci" : "npm ci"}
         onChange={(next) => {
           setText(next);
           // Shared: the draft follows the typing, as the name does (F12).
@@ -780,7 +792,8 @@ function SetupCommandRow({ draft, project }: { draft: RepositoryDraft; project: 
         }}
         label={rowLabel("worktreeSetup")}
       />
-      {check.line && <RowValue>{check.line}</RowValue>}
+      {plain && !shared && committed && text === committed && <RowValue>Saved</RowValue>}
+      <RowSays text={check.line} warn={check.warns} />
     </Row>
   );
 }
@@ -862,7 +875,10 @@ export function TryCommandRow({
     : view.readOnly
       ? `${tryRowHint(view)} Set in the repository; ask for write access to change it.`
       : tryRowHint(view);
-  const hint = check.line && state.kind === "saved" && !editing ? `${resting} ${check.line}` : resting;
+  const says = check.line && state.kind === "saved" && !editing ? check.line : null;
+  // On the Wall it takes the explanation's place, as in every row.
+  const onWall = useContext(RowBriefContext) !== null;
+  const hint = says && !onWall ? `${resting} ${check.line}` : resting;
 
   // Outside the row's tag, so the settings index's scan reads the tag whole.
   const failure = errorDetails ? (
@@ -921,6 +937,7 @@ export function TryCommandRow({
         ) : (
           <RowValue>{state.kind === "staticSite" ? "A plain website" : "Not set"}</RowValue>
         )}
+        {onWall && <RowSays text={says} warn />}
       </Row>
       {editing && (
         <Row
@@ -956,7 +973,7 @@ export function TryCommandRow({
   );
 }
 
-function NameRow({ draft, workspaceId }: { draft: RepositoryDraft; workspaceId: string }) {
+export function NameRow({ draft, workspaceId }: { draft: RepositoryDraft; workspaceId: string }) {
   const committed = (draft.value("name") as string) ?? "";
   const [text, setText] = useFollowedText(committed);
   const shared = draft.repo.shared;
@@ -1228,7 +1245,7 @@ export function VersionFilesPage({
 
 // ── Extra cache paths (a sub-page of Build & release) ─────────────────
 
-function CachePathsPage({ draft }: { draft: RepositoryDraft }) {
+export function CachePathsPage({ draft }: { draft: RepositoryDraft }) {
   const paths = (draft.value("cachePaths") as string[] | null) ?? [];
   const [text, setText] = useState("");
   const [refused, setRefused] = useState<string | null>(null);
@@ -1348,7 +1365,7 @@ function CachePathsPage({ draft }: { draft: RepositoryDraft }) {
 
 // ── Files copied in (a sub-page of Build & release, SL-4) ─────────────
 
-function WorktreeCopyPage({ draft }: { draft: RepositoryDraft }) {
+export function WorktreeCopyPage({ draft }: { draft: RepositoryDraft }) {
   const paths = (draft.value("worktreeCopy") as string[] | null) ?? [];
   const [text, setText] = useState("");
   const [refused, setRefused] = useState<string | null>(null);
@@ -1445,7 +1462,7 @@ function WorktreeCopyPage({ draft }: { draft: RepositoryDraft }) {
 
 // ── Checklist classes (a sub-page of Build & release, GH #111) ────────
 
-function ChecklistPage({
+export function ChecklistPage({
   draft,
   workspaceId,
 }: {
@@ -1683,14 +1700,15 @@ function ChecklistPage({
 
 // ── The This-Mac danger zone ──────────────────────────────────────────
 
-function LocalReset({ workspaceId, draft }: { workspaceId: string; draft: RepositoryDraft }) {
+/** This Mac keeps something of this repository's that a reset takes away. */
+export function hasLocalSettings({ repo }: RepositoryDraft): boolean {
+  return !!repo.config || !!repo.review?.reviewChecklist.length || repo.review?.selfCheck === false;
+}
+
+export function LocalReset({ workspaceId, draft }: { workspaceId: string; draft: RepositoryDraft }) {
   const [asking, setAsking] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const review = draft.repo.review;
-  const hasSomething =
-    !!draft.repo.config || !!review?.reviewChecklist.length || review?.selfCheck === false;
-  if (!hasSomething) return null;
+  if (!hasLocalSettings(draft)) return null;
   return (
     <>
       <Section title="Reset" scope="this-mac">
@@ -1717,55 +1735,71 @@ function LocalReset({ workspaceId, draft }: { workspaceId: string; draft: Reposi
           />
         </DangerZone>
       </Section>
-      {asking && (
-        <Sheet
-          size="confirm"
-          title="Reset this repository's settings on this Mac?"
-          lede="Plyloft forgets Cards go to, the version files, After a release, run, Checks before shipping, the cache paths, The Builder checks its own work first, this repository's checklist classes and any planning prompt written for this workspace. Cards can't ship from here until they are set up again."
-          onClose={() => setAsking(false)}
-          initialFocusRef={cancelRef}
-          actions={
-            <>
-              <CBtn
-                ref={cancelRef}
-                tone="strong"
-                disabled={draft.busy}
-                onClick={() => setAsking(false)}
-              >
-                Cancel
-              </CBtn>
-              <CBtn
-                tone="danger"
-                disabled={draft.busy}
-                onClick={() => {
-                  // In the same queue as every other local write, so it
-                  // cannot land between one's read and its write.
-                  void draft
-                    .runLocal(
-                      () => projectConfigDelete(workspaceId),
-                      (e) => resetProblem(String(e)),
-                    )
-                    .then((ok) => {
-                      if (!ok) {
-                        setRefused("It couldn't be reset — the reason is on the page above.");
-                        setAsking(false);
-                        return;
-                      }
-                      setAsking(false);
-                      pushToast({
-                        kind: "info",
-                        title: "Settings reset on this Mac",
-                        body: "This repository needs setting up again before a card can ship.",
-                      });
-                    });
-                }}
-              >
-                {machineWords("Reset this Mac")}
-              </CBtn>
-            </>
-          }
-        />
-      )}
+      {asking && <LocalResetSheet workspaceId={workspaceId} draft={draft} onClose={() => setAsking(false)} onRefused={setRefused} />}
     </>
+  );
+}
+
+/** The question before {@link LocalReset}. */
+export function LocalResetSheet({
+  workspaceId,
+  draft,
+  onClose,
+  onRefused,
+}: {
+  workspaceId: string;
+  draft: RepositoryDraft;
+  onClose: () => void;
+  onRefused?: (why: string) => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <Sheet
+      size="confirm"
+      title="Reset this repository's settings on this Mac?"
+      lede="Plyloft forgets Cards go to, the version files, After a release, run, Checks before shipping, the cache paths, The Builder checks its own work first, this repository's checklist classes and any planning prompt written for this workspace. Cards can't ship from here until they are set up again."
+      onClose={onClose}
+      initialFocusRef={cancelRef}
+      actions={
+        <>
+          <CBtn
+            ref={cancelRef}
+            tone="strong"
+            disabled={draft.busy}
+            onClick={onClose}
+          >
+            Cancel
+          </CBtn>
+          <CBtn
+            tone="danger"
+            disabled={draft.busy}
+            onClick={() => {
+              // In the same queue as every other local write, so it
+              // cannot land between one's read and its write.
+              void draft
+                .runLocal(
+                  () => projectConfigDelete(workspaceId),
+                  (e) => resetProblem(String(e)),
+                )
+                .then((ok) => {
+                  if (!ok) {
+                    onRefused?.("It couldn't be reset — the reason is on the page above.");
+                    onClose();
+                    return;
+                  }
+                  onClose();
+                  pushToast({
+                    kind: "info",
+                    title: "Settings reset on this Mac",
+                    body: "This repository needs setting up again before a card can ship.",
+                  });
+                });
+            }}
+          >
+            {machineWords("Reset this Mac")}
+          </CBtn>
+        </>
+      }
+    />
   );
 }

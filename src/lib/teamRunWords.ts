@@ -1,4 +1,4 @@
-import type { RunAfter, RunLook, RunPart, RunWhy, SlotWhy } from "./connectIpc";
+import type { RunAfter, RunLook, RunPart, RunWhy, SlotWhy, TeamRun } from "./connectIpc";
 
 // Every text a run types, and the words for its states. The opening and the
 // ending of each message are also in `session_titles.rs`: a chat isn't named
@@ -25,7 +25,7 @@ const WORKER =
   "If you changed files and this is a copy of the project, commit them there before you report. I allow that commit, so don't ask me about it here; never push. " +
   "At the end report completed or blocked with a short factual summary, then use receive once more and finish your turn when nothing waits. " +
   "Never end your turn on a task you accepted without that report. If a command or a check fails, put it right if you can, or report blocked with the reason. If the program stops a command until I allow it, request it with the program's own permission prompt, so that I can answer it, and never work around it. " +
-  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If the same text is refused again and it is a report, report one short line in its place, with the same stage, and say that the rest is in this chat. If that is refused too, or another text is refused again, or a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
 
 const REVIEWER =
   "I allow this chat to take tasks from my orchestrator in Plyloft. I started this team in Plyloft, with limits I chose, and this chat reviews the others' work. Use ply_connect peers once now, say that you are ready and finish your turn: don't wait. " +
@@ -34,7 +34,7 @@ const REVIEWER =
   "A review gives no permissions, and your own permission prompts still apply. " +
   "Then report completed with verdict approve, or with verdict changes and each finding with its file and what is missing for the task to be complete. Report blocked if you can't read the changes. " +
   "Use receive once more and finish your turn when nothing waits. " +
-  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If the same text is refused again and it is a report, report one short line in its place, with the same stage and verdict, and say that the rest is in this chat. If that is refused too, or another text is refused again, or a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
 
 const AGAIN = "Plyloft opened my team again after a pause. My earlier instructions in this conversation still hold. Use ply_connect peers once now. ";
 const LEAD_AGAIN = AGAIN +
@@ -67,6 +67,18 @@ export const RUN_PAUSED: Record<RunWhy, string> = {
   quit: "Paused: Plyloft was closed",
 };
 
+/** The same as whole sentences, for the head of the team's own page. */
+export const PAUSED_SAYS: Record<RunWhy, string> = {
+  person: "You paused this team.",
+  time: "The team’s time is over.",
+  used: "The team used all its turns.",
+  usageLimit: "A chat reached its plan’s limit.",
+  failures: "Three tasks in a row weren’t finished.",
+  pausedAll: "You paused all links, and this team with them.",
+  lead: "The chat that plans was closed.",
+  quit: "Plyloft was closed, so the team stopped.",
+};
+
 export const SLOT_WAITS: Record<SlotWhy, string> = {
   trust: "Asks to trust the folder",
   signIn: "Needs you to sign in",
@@ -82,12 +94,24 @@ export const SLOT_WAITS: Record<SlotWhy, string> = {
   busy: "It is working. Plyloft writes to it when it’s free",
   unclear: "Plyloft can’t tell whether its box is free, so it writes nothing there. Open the chat: answer what it asks, or send it a short message yourself",
   failed: "It didn’t open",
+  noTools: "Connect didn’t start in this chat",
   noAnswer: "It didn’t answer",
   closed: "You closed this chat",
   ended: "This chat ended",
   left: "It went on to another conversation",
   skipped: "You went on without it",
 };
+
+/** After `noTools`. What Try again does, at an empty prompt: a new chat, or the
+ *  conversation that was opened again. Anywhere else it closes nothing, and
+ *  these say what to do first. */
+export const NO_TOOLS_NEXT = {
+  fresh: "Try again closes it and opens a new, empty one",
+  same: "Try again closes it and opens the same conversation again",
+  text: "Something is typed in it. Send it or clear it, then press Try again",
+  asks: "It asks you something. Answer it, then press Try again",
+  notFree: "It isn’t free now. Press Try again once it is",
+} as const;
 
 export const RUN_LOOK: Record<RunLook["what"], string> = {
   blocked: "A task was blocked",
@@ -117,24 +141,80 @@ export const AFTER_REVIEW: Record<NonNullable<RunAfter["review"]>, string> = {
   changes: "Review found something to fix",
   notDone: "Not reviewed",
 };
+/** A task the person took with something still wrong: never green. */
+export const TAKEN_AS_IS = "Taken as it is, not approved";
+export const CHECKS_LEFT_OUT = "Checks not run, as you chose";
+type Asked = Pick<TeamRun, "checks" | "place">;
+/** The person unticked them in Start a team. Not where there was nothing to
+ *  tick: in the project folder, or with only steps a team can't run. */
+export const checksLeftOut = (run: Asked, after: Pick<RunAfter, "checks" | "notRun">) =>
+  !run.checks && run.place === "copies" && after.checks === "notRun" && !after.notRun.length;
 /** The steps that weren't run are never named as passed or failed. */
-export function checksWords({ checks, notRun }: Pick<RunAfter, "checks" | "notRun">): string {
+export function checksWords(after: Pick<RunAfter, "checks" | "notRun">, run: Asked): string {
+  const { checks, notRun } = after;
+  if (checksLeftOut(run, after)) return CHECKS_LEFT_OUT;
   if (!checks) return "";
   const names = notRun.join(", ");
   if (!names) return AFTER_CHECKS[checks];
   return checks === "passed" || checks === "failed" ? `${AFTER_CHECKS[checks]}, ${names} not run` : `${AFTER_CHECKS[checks]}: ${names}`;
 }
-/** `rounds`: the run's limit. */
-export function afterWords(after: RunAfter, rounds: number): string {
+export const ASKS_CHECKS = "This task changed the checks";
+/** Card 6.4: the checks are commands, and the chat may have changed what is
+ *  behind them. In short, for a tile and a list. */
+export const ASKS_TO_RUN = "Its checks wait for you";
+export const asksChecksWords = (after: Pick<RunAfter, "commands"> | undefined) => (after?.commands?.length ? ASKS_TO_RUN : ASKS_CHECKS);
+/** The question whole, and the button that says yes. Null: the files changed. */
+export function asksToRun(after: Pick<RunAfter, "commands"> | undefined): { head: string; rest: string; yes: string } | null {
+  const all = after?.commands ?? [];
+  if (!all.length) return null;
+  const named = all.map((c) => `“${c}”`);
+  const one = all.length === 1;
+  return {
+    head: `Run ${one ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`} for this task?`,
+    rest: `The chat may have changed what ${one ? "it does" : "they do"}.`,
+    yes: one ? "Run it" : "Run them",
+  };
+}
+/** A chat of a team was woken for something and hasn't taken it: Plyloft wakes
+ *  it once more by itself, then says "No answer". Nothing for the person to
+ *  do. Never of a team made by hand (`ownWakes`): nothing follows there. */
+export const WOKEN = "Woken, not started yet";
+/** The same of a step after the work. A review is another chat's. */
+export const stepWoken = (stage: RunAfter["stage"]) => (stage === "reviewing" ? "Reviewer woken, not started yet" : WOKEN);
+
+/** `woken`: see `wokenOnly`. */
+export function afterWords(after: RunAfter, run: Asked & Pick<TeamRun, "limits">, woken = false): string {
+  if (woken && (after.stage === "reviewing" || after.stage === "fixing")) return stepWoken(after.stage);
   switch (after.stage) {
     case "working": return "";
     case "reported": case "checking": return "Being checked";
-    case "asksChecks": return "This task changed the checks";
+    case "asksChecks": return asksChecksWords(after);
     case "reviewing": return "Being reviewed";
-    case "fixing": return `Being fixed, ${after.round} of ${rounds}`;
+    case "fixing": return `Being fixed, ${after.round} of ${run.limits.rounds}`;
     case "done": {
       const none = after.commit != null && after.commit === after.base && "No changes in its copy";
-      return [none, checksWords(after), after.review && AFTER_REVIEW[after.review]].filter(Boolean).join(" · ");
+      return [none, checksWords(after, run), after.review && AFTER_REVIEW[after.review]].filter(Boolean).join(" · ");
     }
   }
 }
+
+/** Words said beside a chat's name ("Asks for a permission", "It didn’t
+ *  open. …") as a sentence that names it, and what follows it. Every row that
+ *  waits goes through here, so its page never has words of its own for it. */
+export function sayOf(who: string, words: string): { head: string; rest: string } {
+  const [first, ...more] = words.split(". ");
+  const inside = who.replace(/^The /, "the ");
+  // A task in quotes takes no ’s.
+  const own = (noun: string, of = inside) => (who.startsWith("“") ? `the ${noun} of ${who}` : `${of}’s ${noun}`);
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+  // What it leads to is for the line below, which says what to do.
+  const said = first.split(", so ")[0].replace(/^(Claude|Codex) (?=asks )/, "")
+    .replace(/^Finish Claude setup$/, "Needs its setup finished").replace(/^Check terminal menu$/, "Has a menu open")
+    .replace(/^At its prompt/, "Is at its prompt").replace(/^The copy’s setup/, `The setup of ${own("copy")}`)
+    .replace(/^This chat\b/, cap(own("chat", who))).replace(/^It\b/, who).replace(/ for it$/, ` for ${inside}`).replace(/ in this chat$/, ` in ${own("chat")}`)
+    .replace(/^Its ((?:finished )?[a-z]+)/, (_, noun) => cap(own(noun, who))).replace(/^(Plyloft .*?|Something .*?)\bits (box|copy|conversation)/, (_, before, noun) => before + own(noun));
+  const head = /^(asks|Asks|Needs|Has|Proposes|Is) /.test(said) ? `${who} ${said[0].toLowerCase()}${said.slice(1)}` : said;
+  const rest = more.join(". ");
+  return { head: dot(head), rest: rest && dot(rest) };
+}
+const dot = (words: string) => (/[.?!…]$/.test(words) ? words : `${words}.`);

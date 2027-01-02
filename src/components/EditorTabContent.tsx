@@ -7,6 +7,7 @@ import { CodeownersRibbon } from "./CodeownersRibbon";
 import { useWorkspaces } from "../store/workspaceStore";
 import { useEditor } from "../store/editorStore";
 import { openInEditor } from "../lib/openInEditor";
+import { samePath } from "../lib/paths";
 import { fileRefusal } from "../lib/fileRefusal";
 
 /** v1.67.0 (UX revamp step 3a): Code mode hosts this component in the
@@ -17,9 +18,12 @@ import { fileRefusal } from "../lib/fileRefusal";
 export function EditorTabContent({
   workspaceId,
   cwd,
+  inView = true,
 }: {
   workspaceId: string;
   cwd: string;
+  /** Code is the page shown: its divider can be dragged. */
+  inView?: boolean;
 }) {
   const restoredRef = useRef(false);
 
@@ -33,19 +37,20 @@ export function EditorTabContent({
     if (restoredRef.current) return;
     const ws = useWorkspaces.getState().workspaces.find((w) => w.id === workspaceId);
     if (!ws) return;
-    const editorState = useEditor.getState().byWorkspace[workspaceId];
-    if (editorState && editorState.openFiles.length > 0) {
-      restoredRef.current = true;
-      return;
-    }
     const persisted = ws.openFiles ?? [];
     if (persisted.length === 0) {
       restoredRef.current = true;
       return;
     }
     restoredRef.current = true;
+    // One opened before this page was ever drawn (a file a chat names) stays
+    // in front, and the others still come back behind it.
+    const now = () => useEditor.getState().byWorkspace[workspaceId];
+    const asked = now()?.activePath ?? null;
     (async () => {
       for (const path of persisted) {
+        if (now()?.openFiles.some((f) => samePath(f.path, path))) continue;
+        const front = asked && now()?.activePath;
         try {
           const content = await invoke<string>("fs_read_text_file", { path });
           useEditor.getState().open(workspaceId, path, content);
@@ -55,9 +60,10 @@ export function EditorTabContent({
           if (refusal) useEditor.getState().openRefused(workspaceId, path, refusal);
           else console.warn(`Could not restore ${path}:`, e);
         }
+        if (front) useEditor.getState().setActive(workspaceId, front);
       }
       const restoredActive = ws.activeFile;
-      if (restoredActive && persisted.includes(restoredActive)) {
+      if (!asked && restoredActive && persisted.includes(restoredActive)) {
         useEditor.getState().setActive(workspaceId, restoredActive);
       }
     })();
@@ -110,7 +116,9 @@ export function EditorTabContent({
       <Panel defaultSize={32} minSize={20} maxSize={60}>
         <FilesPanel workspaceId={workspaceId} cwd={cwd} onOpen={openFile} />
       </Panel>
-      <PanelResizeHandle className="resize-handle resize-h" />
+      {/* It hears every press on the page and goes by its place alone: out of
+          sight it would take the one meant for a field drawn over it. */}
+      <PanelResizeHandle className="resize-handle resize-h" disabled={!inView} />
       <Panel defaultSize={68}>
         <div className="editor-pane-stack">
           <CodeownersRibbon workspaceId={workspaceId} />

@@ -1,3 +1,4 @@
+import { machineWords } from "../../lib/platform";
 import { offeredNames } from "../../lib/connectTeam";
 import { reopenButtonWords } from "../../lib/terminalConversations";
 import { useConnectRestores } from "../../store/connectRestore";
@@ -6,6 +7,8 @@ import type { Tile } from "../../store/tileStore";
 import type { ConnectAction, ConnectState, LostProposal } from "../../lib/connectIpc";
 import type { GraphNode } from "./Graph";
 import { describeRule } from "./Prerequisites";
+import { SETUP_MESSAGE } from "../../lib/connectTeam";
+import { CopyButton } from "../CopyButton";
 import { CBtn } from "../ux";
 import "../ux/connectRestore.css";
 
@@ -58,7 +61,7 @@ export function LostProposals({ state, nameOf, act, busy }: Pick<Props, "state" 
   });
 }
 
-export function TeamRestore({ ws, state, nodes, act, busy }: Omit<Props, "ws" | "tiles"> & { ws?: string }) {
+export function TeamRestore({ ws, state, nodes, act, busy, onWall }: Omit<Props, "ws" | "tiles"> & { ws?: string; /** No grid and no canvas there. */ onWall?: boolean }) {
   // What the grid offers now, until the first session is opened.
   const closed = useReopen((s) => (ws ? s.byWorkspace[ws]?.length ?? 0 : 0));
   const team = state.team;
@@ -88,11 +91,14 @@ export function TeamRestore({ ws, state, nodes, act, busy }: Omit<Props, "ws" | 
       </div>
       {/* What to do comes before the lists, so a long one never hides it. */}
       <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages and delegations don’t come back.{state.before?.some((t) => t.state === "toResume") && " Tasks wait for you to resume them."}</span>
-      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then {closed > 0 ? `go back to the grid and choose ${reopenButtonWords(closed)}.` : "close each of these chats if it is open and choose New → Resume… to reopen it."}</span>}
+      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then {closed > 0 ? `go back to the grid and choose ${reopenButtonWords(closed)}.` : machineWords("close each of these chats if it is open and choose New → Resume… to reopen it.")}</span>}
       {state.enabled && has("missing") && (
-        <span className="ux-connect-restore-note">{closed > 0 ? `Go back to the grid and choose ${reopenButtonWords(closed)}.` : "Choose New → Resume… to reopen a missing conversation."} If it is open without Connect, close it first.</span>
+        <span className="ux-connect-restore-note">{onWall ? "Resume a missing chat from its tile on the Wall." : closed > 0 ? `Go back to the grid and choose ${reopenButtonWords(closed)}.` : "Choose New → Resume… to reopen a missing conversation."} If it is open without Connect, close it first.</span>
       )}
-      {state.enabled && has("unverified") && (
+      {state.enabled && has("unverified") && onWall && (
+        <span className="ux-connect-restore-note">For each chat not checked yet: copy this message and send it in the chat. Connect can then check its conversation. <CopyButton size="sm" label="Copy the message" announce="Message copied" text={SETUP_MESSAGE} /></span>
+      )}
+      {state.enabled && has("unverified") && !onWall && (
         <span className="ux-connect-restore-note">For each chat not checked yet: select it on the canvas, choose Copy setup message and send it in the chat. Connect can then check its conversation.</span>
       )}
       {has("twice") && <span className="ux-connect-restore-note">Close one of the chats that show the same conversation.</span>}

@@ -25,6 +25,9 @@ interface ClaudeAccountsState {
   asked: boolean;
   /** Read the list (again). */
   load: () => Promise<void>;
+  /** Read it again, only for who is signed in: what was read of an account
+   *  signed in before and after stays. */
+  refresh: () => Promise<void>;
   /** The rows Settings just read or got back from a change. */
   setRows: (rows: ClaudeAccountRow[]) => void;
   /** Counts the changes of the accounts heard from `settings://changed`, so
@@ -53,6 +56,14 @@ export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
     } catch {
       // Nothing named until a later read: never a guess.
     }
+  },
+  refresh: async () => {
+    const list = await aiAccountsList().catch(() => null);
+    if (!Array.isArray(list)) return;
+    set((s) => {
+      const signedIn = (rows: ClaudeAccountRow[] | null, id: string) => rows?.some((r) => (r.id ?? MAIN_ACCOUNT_ID) === id && r.signedIn === "yes");
+      return { rows: list, weekly: new Map([...s.weekly].filter(([id]) => signedIn(s.rows, id) && signedIn(list, id))) };
+    });
   },
   setRows: (rows) => set({ rows, weekly: new Map() }),
   changes: 0,

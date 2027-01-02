@@ -120,6 +120,7 @@ import { linkDidNotOpen } from "../lib/linkToast";
 import { vendorReadiness } from "../lib/vendorReadiness";
 import { useDoctor } from "../store/doctorStore";
 import { oneAiWords } from "../lib/niDirectionWords";
+import { noCorrection } from "../lib/noCorrection";
 
 const EMPTY_CARDS: KanbanCard[] = [];
 
@@ -887,8 +888,11 @@ function PrepareRound({
     setOpen(true);
   };
   const close = () => {
+    // Tab, or a press, that left it keeps the focus where it went.
+    const at = document.activeElement;
+    const left = at && at !== document.body && !at.closest("[data-ni-round]");
     setOpen(false);
-    trigger.current?.focus();
+    if (!left) trigger.current?.focus();
   };
   const toggle = (a: string) =>
     setChosen((now) => (now.includes(a) ? now.filter((x) => x !== a) : ROUND_APPROACHES.filter((x) => x === a || now.includes(x))));
@@ -1260,6 +1264,7 @@ function IdeaRow({
               {HOW_SHOULD_IT_CHANGE}
             </label>
             <textarea
+              {...noCorrection}
               id={`ni-change-${idea.id}`}
               ref={commentRef}
               className="ux-card-textarea"

@@ -36,8 +36,9 @@ assert.match(escapeRoute, /\[role="dialog"\]\[aria-modal="true"\]/);
 assert.match(escapeRoute, /\.ux-sheet-backdrop/);
 assert.match(escapeRoute, /details\[open\]/);
 assert.ok(
-  escapeRoute.indexOf("disclosure.open = false") <
-    escapeRoute.indexOf("ui.selectCard"),
+  escapeRoute.includes("disclosure.open = false") &&
+    escapeRoute.indexOf("disclosure.open = false") < escapeRoute.indexOf("openRowAround(target)") &&
+    escapeRoute.indexOf("openRowAround(target)") < escapeRoute.indexOf("closeCard("),
   "focused disclosures must close before the card returns to Board",
 );
 
@@ -67,7 +68,7 @@ assert.match(dialogFocus, /const dialogStack: DialogStackEntry\[\] = \[\]/);
 assert.match(dialogFocus, /topVisibleDialogToken\(\) !== token/);
 assert.match(dialogFocus, /details\[open\]/);
 assert.match(dialogFocus, /event\.key !== "Tab"/);
-assert.match(dialogFocus, /opener\?\.isConnected && isFocusVisible\(opener\)/);
+assert.match(dialogFocus, /before\?\.isConnected && before !== document\.body && isFocusVisible\(before\)/);
 
 // UX-10.1: every modal is a Sheet, which owns the dialog contract — the
 // shared focus stack, the dialog role, modal state and its bound name.

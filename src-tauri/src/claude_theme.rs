@@ -273,11 +273,18 @@ pub fn apply_settings(args: Vec<String>, theme: Option<&str>, cleanup_days: Opti
 /// `--settings {"cleanupPeriodDays":N}` in front. A `--settings` that names a
 /// file is left as it is (its file can't be changed here), and so is every
 /// argv when `days` is `None`.
-pub fn with_cleanup_days(mut args: Vec<String>, days: Option<u64>) -> Vec<String> {
-    let Some(days) = days else { return args };
+pub fn with_cleanup_days(args: Vec<String>, days: Option<u64>) -> Vec<String> {
+    match days {
+        Some(days) => with_setting(args, "cleanupPeriodDays", serde_json::json!(days)),
+        None => args,
+    }
+}
+
+/// One setting in every inline `--settings`, or in one of its own.
+pub(crate) fn with_setting(mut args: Vec<String>, key: &str, set: serde_json::Value) -> Vec<String> {
     let merged = |text: &str| -> Option<String> {
         let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
-        value.as_object_mut()?.insert("cleanupPeriodDays".into(), serde_json::json!(days));
+        value.as_object_mut()?.insert(key.into(), set.clone());
         Some(value.to_string())
     };
     let mut found = false;
@@ -302,7 +309,7 @@ pub fn with_cleanup_days(mut args: Vec<String>, days: Option<u64>) -> Vec<String
     if !found {
         let mut out = Vec::with_capacity(args.len() + 2);
         out.push("--settings".to_string());
-        out.push(serde_json::json!({ "cleanupPeriodDays": days }).to_string());
+        out.push(serde_json::json!({ key: set }).to_string());
         out.extend(args);
         return out;
     }

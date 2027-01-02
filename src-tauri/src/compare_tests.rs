@@ -340,6 +340,19 @@ fn a_codex_open_turn_keeps_the_last_answer_and_an_aborted_turn_has_none() {
     assert_eq!(p, Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, last_work_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None });
 }
 
+/// The Wall's first message goes on Codex's start screen only where nothing was
+/// ever sent: a name alone is no turn, a first message stopped is one.
+#[test]
+fn a_codex_conversation_with_only_a_name_has_no_turn_and_a_stopped_first_message_is_one() {
+    let meta = json!({"type":"session_meta","payload":{"id":"c1","source":"cli"}});
+    let named = json!({"type":"event_msg","payload":{"type":"thread_name_updated","thread_id":"c1","thread_name":"Second chat"}});
+    assert_eq!(codex_tail(codex_lines(&[meta.clone(), named.clone()]).as_bytes(), true).turn, TurnState::None);
+    let stopped = codex_tail(codex_lines(&[meta.clone(), started("t1"), codex_user("go"), aborted("t1")]).as_bytes(), true);
+    assert_eq!((stopped.turn, text_of(&stopped)), (TurnState::Done, None));
+    let going = codex_tail(codex_lines(&[meta, named, started("t1"), codex_user("go")]).as_bytes(), true);
+    assert_eq!(going.turn, TurnState::Open);
+}
+
 // ── Which conversation ───────────────────────────────────────────────────
 
 fn live(kind: SessionKind, id: Option<&str>, pid_names_it: Option<bool>) -> LiveConversation {
@@ -451,6 +464,39 @@ fn two_claude_tiles_on_different_accounts_are_each_read_from_their_own_folder() 
     assert_eq!(plans, Some(account_dir.join("plans")), "plan files too");
     crate::ai_accounts::test_root::set(None);
     reset_for_tests();
+}
+
+/// A card's Claude has no row: its answer is read from the conversation
+/// Claude's own file names, on its account, also after a `/clear`.
+#[test]
+fn a_cards_claude_is_read_from_the_conversation_its_own_file_names() {
+    let home = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(home.path().to_path_buf()), codex: None };
+    let cwd = std::path::Path::new("/w/copy");
+    let write = |id: &str, text: &str| {
+        let path = home.path().join(format!("projects/-w-copy/{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, lines(&[prompt("u1", None, json!("go on")), say("a1", "m1", text), turn_end("t1")])).unwrap();
+    };
+    write("s-first", "Of before.");
+    write("s-now", "Should the menu close by itself?");
+    let read = |pid: Option<u32>| tile_answer(builder_conversation(&homes, None, pid, cwd, None));
+    // No file of Claude's: which conversation isn't known, and none is guessed.
+    assert_eq!((read(Some(4303)).conversation, read(Some(4303)).answer), (ConversationLink::None, None));
+    let names = |id: &str| {
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/4303.json"), json!({"pid": 4303, "sessionId": id}).to_string()).unwrap();
+    };
+    names("s-first");
+    assert_eq!(read(Some(4303)).answer.as_deref(), Some("Of before."));
+    names("s-now");
+    let got = read(Some(4303));
+    assert_eq!((got.vendor, got.conversation, got.turn), (Some(Vendor::Claude), ConversationLink::Known, TurnState::Done));
+    assert_eq!(got.answer.as_deref(), Some("Should the menu close by itself?"));
+    assert_eq!(read(None).conversation, ConversationLink::None);
+    // Named but not written yet: known, with no answer.
+    names("s-new");
+    assert_eq!((read(Some(4303)).conversation, read(Some(4303)).answer), (ConversationLink::Known, None));
 }
 
 #[test]
@@ -847,7 +893,11 @@ fn plyloft_s_own_codex_intake_is_never_a_tile_s_conversation() {
     let t0 = started_ms(config.path(), &row);
     let read = || crate::terminal_sessions::live_conversation("pty-in", None, &homes).unwrap();
     // The intake, alone: never claimed, and the tile hasn't begun.
-    intake_rollout(codex.path(), "intake", &cwd, t0 + 1_000);
+    let started = |pty: &str, at: i64, file: &std::path::Path| {
+        crate::codex_started::began(pty, None, folder.path(), at);
+        crate::codex_started::wrote(pty, file);
+    };
+    started("pty-intake", t0 + 500, &intake_rollout(codex.path(), "intake", &cwd, t0 + 1_000));
     let got = read();
     assert_eq!(got.id, None, "codex_claim never takes the intake's");
     assert_eq!(tile_answer(Some(got)).conversation, ConversationLink::Unstarted);
@@ -860,6 +910,7 @@ fn plyloft_s_own_codex_intake_is_never_a_tile_s_conversation() {
     // An intake started after the tile's own and written later: still known.
     let later = intake_rollout(codex.path(), "intake-2", &cwd, t0 + 3_000);
     set_mtime(&later, t0 + 60_000);
+    started("pty-intake-2", t0 + 2_500, &later);
     assert_eq!(tile_answer(Some(read())).conversation, ConversationLink::Known);
     reset_for_tests();
 }

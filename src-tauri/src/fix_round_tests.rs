@@ -2,8 +2,7 @@ use super::*;
 use crate::kanban::{BuildSnapshot, KanbanColumnId};
 
 fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
-        .current_dir(dir)
+    let out = crate::platform::git_command(dir)
         .args(args)
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@t")

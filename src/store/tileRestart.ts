@@ -1,5 +1,5 @@
 import { ptyKill, terminalResumeCheck } from "../ipc";
-import { FOLDER_GONE, OPEN_ELSEWHERE } from "../lib/terminalConversations";
+import { FOLDER_GONE, ORCHESTRATOR_READ_ONLY, OPEN_ELSEWHERE } from "../lib/terminalConversations";
 import { ACCOUNT_REMOVED } from "../lib/claudeAccountNames";
 import { machineWords } from "../lib/platform";
 import { pushToast } from "./toastStore";
@@ -66,6 +66,9 @@ export async function restartSession(tile: Tile, how: RestartHow | "auto" = "aut
       return null;
     case "folderGone":
       pushToast({ kind: "error", title: "This session can't start again here", body: FOLDER_GONE });
+      return null;
+    case "orchestrator":
+      pushToast({ kind: "error", title: "This session can't start again here", body: ORCHESTRATOR_READ_ONLY });
       return null;
     case "accountRemoved":
       pushToast({ kind: "error", title: "This session can't start again here", body: ACCOUNT_REMOVED });

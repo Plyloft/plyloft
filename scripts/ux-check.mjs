@@ -11,6 +11,10 @@
 //   - the layer (src/components/ux/) uses such a className, or its CSS holds
 //     a colour literal, a spacing (margin, padding, gap) that is not a token,
 //     or declares a token of its own (tokens live in src/App.css);
+//   - one of the Wall's pieces (src/components/wall/) uses a className
+//     outside the catalogue or a colour literal; its wall-* classes and
+//     --wall-* tokens are its own. A stylesheet there reaches only wall-*
+//     classes, and has no colour outside the tokens, which only wall.css sets;
 //   - anywhere in src/, a toast's `body` is a raw error — `String(e)`,
 //     `rawError(e)`, a helper of its kind (`errorText(e)`, `errMsg(e)`),
 //     `String((e as Error)…)` or a template around `String(e)` (GH #297): the words go
@@ -56,10 +60,37 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const LAYER_DIR = "src/components/ux";
+/** The Wall's own pieces (card 1.5): a second layer, with its classes
+ *  (`wall-*`) and its tokens in its own wall.css, whose colours
+ *  src/lib/wallLook.test.ts holds. Only the files named here are pieces: any
+ *  other component in the folder is in the registry like the rest. */
+export const WALL_DIR = "src/components/wall";
+export const WALL_PIECES = [
+  "StateMark.tsx",
+  "WallButton.tsx",
+  "WallChoice.tsx",
+  "WallCrumbs.tsx",
+  "WallEmpty.tsx",
+  "WallFold.tsx",
+  "WallPlace.tsx",
+  "WallResults.tsx",
+  "WallRow.tsx",
+  "WallSheet.tsx",
+  "WallSurface.tsx",
+  "WallTabs.tsx",
+  "WallTile.tsx",
+];
+const isWallPiece = (rel) => WALL_PIECES.some((f) => rel === `${WALL_DIR}/${f}`);
+/** The Wall's page: components like any other, with a stylesheet of the Wall. */
+export const WALL_PAGE_DIR = "src/components/wallPage";
+/** Card 6.4: the Wall's Settings draw the app's own rows, so their stylesheet
+ *  reaches `ux-*` classes too, always from inside `.wall-settings`. */
+export const WALL_SETTINGS_CSS = "src/components/wallSettings/wallSettings.css";
+const isWallCss = (rel) => (rel.startsWith(`${WALL_DIR}/`) || rel.startsWith(`${WALL_PAGE_DIR}/`)) && rel.endsWith(".css");
 export const MIGRATED_FILE = "docs/ux-language/migrated.json";
 export const BASELINE_FILE = "docs/ux-language/ux-baseline.json";
 
-const CATALOGUE = /^(ux-|cbtn|cicon|cchip)/;
+const CATALOGUE = /^(ux-|cbtn|cicon|cchip|wall$|wall-)/;
 /** GH #274: the text glyphs the shared controls once drew — More, search,
  *  close, carets, back — each now a Lucide icon through `Icon`. */
 export const TEXT_GLYPH = /[⋯⌕✕×▾▴▸◂←]/g;
@@ -581,12 +612,12 @@ export function checkTsx(file, text, catalogue, { raw = true } = {}) {
     }
     for (const { word, prefix } of words) {
       if (!CATALOGUE.test(word)) {
-        errors.push(`${at}: className "${word}" is off the catalogue (ux-*, cbtn*, cicon*, cchip*)`);
-      } else if (word.startsWith("ux-")) {
+        errors.push(`${at}: className "${word}" is off the catalogue (ux-*, cbtn*, cicon*, cchip*, wall-*)`);
+      } else if (/^(ux-|wall)/.test(word)) {
         const known = prefix
           ? [...catalogue].some((c) => c.startsWith(word))
           : catalogue.has(word);
-        if (!known) errors.push(`${at}: className "${word}" is not defined by the ux layer's CSS`);
+        if (!known) errors.push(`${at}: className "${word}" is not defined by the ${word.startsWith("ux-") ? "ux layer" : "Wall"}'s CSS`);
       }
     }
   }
@@ -634,6 +665,35 @@ export function checkLayerCss(file, css) {
         errors.push(`${at}: content "${m[0]}" — a text glyph; draw an <Icon> (GH #274)`);
       }
     }
+  }
+  return errors;
+}
+
+/** A stylesheet of the Wall: every selector of every list is about a `wall-*`
+ *  class (never a plain element on the ground, `.wall p`), and colours are in
+ *  wall.css's own tokens only. */
+export function checkWallCss(file, css, { inside = null } = {}) {
+  const errors = [];
+  const text = stripComments(css, { line: false });
+  for (const rule of text.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    const at = `${file}:${lineOf(text, rule.index + rule[1].search(/\S/))}`;
+    for (const { text: part } of splitTop(rule[1], ",")) {
+      const selector = part.trim();
+      if (/^(from|to|[\d.]+%)$/.test(selector)) continue;
+      const classes = [...selector.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1]);
+      const own = inside
+        ? new RegExp(`^(\\.ux-surface)?\\.${inside}(?![a-z])`).test(selector) || new RegExp(`^\\.${inside}-`).test(selector)
+        : classes.length > 0 && classes.every((c) => c === "wall" || c.startsWith("wall-"));
+      const ground = classes.every((c) => c === "wall") && !/\.wall$/.test(selector);
+      if (!own || ground) errors.push(`${at}: "${selector}" reaches outside the Wall — name a wall-* class`);
+    }
+  }
+  for (const { prop, value, line } of declarations(css)) {
+    if (prop.startsWith("--wall-")) {
+      if (file !== `${WALL_DIR}/wall.css`) errors.push(`${file}:${line}: declares ${prop} — the Wall's tokens live in ${WALL_DIR}/wall.css`);
+      continue;
+    }
+    for (const lit of colourLiteralsIn(value)) errors.push(`${file}:${line}: colour literal "${lit}" in ${prop} — use a token`);
   }
   return errors;
 }
@@ -1995,7 +2055,7 @@ export function appCounts(root, exclude) {
 export function componentFiles(root) {
   return walk(join(root, "src/components"))
     .map((abs) => posix(relative(root, abs)))
-    .filter((rel) => rel.endsWith(".tsx") && !/\.test\.tsx$/.test(rel) && !rel.startsWith(`${LAYER_DIR}/`))
+    .filter((rel) => rel.endsWith(".tsx") && !/\.test\.tsx$/.test(rel) && !rel.startsWith(`${LAYER_DIR}/`) && !isWallPiece(rel))
     .sort();
 }
 
@@ -2096,7 +2156,18 @@ export function run(root, { writeBaseline = false, list = false } = {}) {
     definedClasses(css).forEach((c) => catalogue.add(c));
     errors.push(...checkLayerCss(f, css));
   }
-  for (const f of layerTsx) {
+  const wallFiles = [WALL_DIR, WALL_PAGE_DIR].flatMap((d) => walk(join(root, d))).map((p) => posix(relative(root, p)));
+  for (const f of wallFiles.filter(isWallCss)) {
+    const css = readFileSync(join(root, f), "utf8");
+    definedClasses(css).forEach((c) => catalogue.add(c));
+    errors.push(...checkWallCss(f, css));
+  }
+  if (existsSync(join(root, WALL_SETTINGS_CSS))) {
+    const css = readFileSync(join(root, WALL_SETTINGS_CSS), "utf8");
+    definedClasses(css).forEach((c) => c.startsWith("wall-") && catalogue.add(c));
+    errors.push(...checkWallCss(WALL_SETTINGS_CSS, css, { inside: "wall-settings" }));
+  }
+  for (const f of [...layerTsx, ...wallFiles.filter(isWallPiece)]) {
     errors.push(...checkTsx(f, readFileSync(join(root, f), "utf8"), catalogue, { raw: false }));
   }
   for (const f of migrated) {
@@ -2138,7 +2209,7 @@ export function run(root, { writeBaseline = false, list = false } = {}) {
   const held = new Set(migrated);
   const counts = appCounts(
     root,
-    (rel) => rel.startsWith(`${LAYER_DIR}/`) || held.has(rel),
+    (rel) => rel.startsWith(`${LAYER_DIR}/`) || isWallPiece(rel) || isWallCss(rel) || held.has(rel),
   );
   const copy = copyHits(root);
   for (const f of copy.missing) errors.push(`${TECHNICAL_FILE}: "${f}" does not exist`);

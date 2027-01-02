@@ -386,7 +386,7 @@ test("the first control whose line starts so", async () => {
 
 test("the words these scenarios press are still the app's", () => {
   const app = ["connect/Workspace.tsx", "connect/Orchestrator.tsx", "connect/Panel.tsx", "connect/Team.tsx", "connect/Graph.tsx", "KanbanBoard.tsx", "CardDetailPanel.tsx", "CardDeleteDialog.tsx"].map((f) => source(`src/components/${f}`)).join("\n");
-  for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", "Make orchestrator${makes}", "Takes tasks:", "Reported completed", "Listening", "Review", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
+  for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", '"Make orchestrator"}${makes}', "Takes tasks:", "Reported completed", "Listening", "Review", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
   assert.ok(source("src/store/kanbanStore.ts").includes("The card wasn't deleted"));
   assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length >= 3);
 });

@@ -64,6 +64,12 @@ touching live state; an implementation request does not authorize resetting it.
 - Render per-workspace hosts for **all warmed workspaces**. Hide inactive ones
   with `visibility: hidden; pointer-events: none`; do not unmount terminals or
   editors on workspace/tab switches. Unmounting disposes xterm and kills PTYs.
+- The Wall mounts no terminal of its own. It shows the ones `TileGrid` already
+  holds, one host per warmed workspace, and places them with CSS: a tile never
+  changes React parent and is keyed by its tile id alone, never by a Wall
+  item's id or `viewKey`. Only a chat open in front sets its terminal's size;
+  every other terminal keeps its last one, parked out of the window. A small
+  tile shows text, never a small terminal.
 - Keep the editor container div mounted unconditionally; overlay the empty state.
   Its one-time EditorView effect cannot attach to a conditionally absent ref.
 - Tiles name their own PTY id before the spawn (`pty_tile_id`); keep listening
@@ -84,7 +90,31 @@ touching live state; an implementation request does not authorize resetting it.
   conversation files, the member's edits and selections stay in memory: never
   logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
-  own words from the same in-memory read, never logged or persisted.
+  own words from the same in-memory read, never logged or persisted. (Owner,
+  2027-01-01, 1.193.0:) On the Wall (*Ask another AI*, `wallAsk.ts`), Compare
+  may also open a new chat on the person's press and write there, as its first
+  message, only the text `compare_prepare_paste` returned, once that chat's box
+  is proven empty and ready. Trust, sign-in and any question stay the person's.
+  The text waits in memory only.
+- The orchestrator (owner, 2027-01-01, 1.193.0). The orchestrator (one per
+  project, off by default) may read, only when the person asks it something,
+  the last finished answer of the chats of its own project, on the AIs and
+  accounts its consent names. A chat whose conversation Plyloft doesn't know is
+  left out, its name and state too. Plyloft hands them over through two tools
+  of its own, apart from Connect's, as untrusted data, never logs or saves
+  them; they remain in the orchestrator's own conversation. Once it is turned
+  off, Plyloft only shows that conversation in History and refuses to resume
+  it; what the person opens inside Claude Code is theirs. It may propose one
+  message for another chat. Plyloft types it only on the person's press,
+  exactly as the person saw or edited it, under Compare's guards, and only
+  while that chat is in the conversation the message was written for. Plyloft
+  opens it with no file, command or web tool, and answers no question of a CLI
+  for it. It may also propose one team at a time: a goal and up to five tasks,
+  each with the AI and account that would do it. Plyloft only fills the New
+  team page with them, as untrusted text the person reads and edits; the team
+  starts only on the person's press of *Start team*, with Connect's own
+  consent, and the orchestrator never chooses its place, limits, checks,
+  planner or reviewer.
 - The search in past chats (⌘⇧H; `conversation_search`, `ConversationHits`;
   owner, 2026-12-26) reads the CLIs' own conversation files at search time,
   read only, and copies nothing: no index, no cache file, no log line with the
@@ -92,13 +122,18 @@ touching live state; an implementation request does not authorize resetting it.
   in Plyloft's projects, excerpts are masked (`maskSecrets`), and the results
   are dropped when the search closes. Everything stays on the computer.
 - The one exception to "Plyloft answers no screen of an AI" (owner,
-  2026-12-25, 1.187.0, `inbox_questions`, off by default): it may hand Claude
-  the answer the person chose to Claude's own multiple-choice question
+  2026-12-25, 1.187.0, `inbox_questions`; on for everyone from 1.193.0, owner,
+  2027-01-01, turned off in Settings › AI): it may hand Claude the answer the
+  person chose to Claude's own multiple-choice question
   (`AskUserQuestion`), through Claude Code's documented hook, to the exact
   session and question that asked. Never a key pressed or the screen read for
   it, never a default, suggested or completed answer; permissions, plans,
   folder trust and sign-ins stay in the chat; in doubt, and as soon as the
-  person looks at that chat, the question goes back to it.
+  person looks at that chat, the question goes back to it. With the Wall on,
+  its tile takes the answer too, only for one question with one choice, with
+  no words of the person's own, and only while the question and every option
+  fit there (`wallQuestion.ts`). Seeing a tile isn't looking at the
+  chat: the chat open large is (`lookedAt.ts`).
 - Connect in Terminals keeps its graph and messages in memory, scoped to a
   workspace; links, tasks, proposals and the record of a run are saved on this
   computer. Keep Compare manual. Connect types into a chat only Plyloft's own
@@ -162,7 +197,10 @@ cargo test --workspace --lib
 
 ## Product boundaries
 
-- Tauri and the fixed layout are intentional: do not suggest Electron or dockview.
+- Tauri is intentional: do not suggest Electron. The layout is Plyloft's own
+  and placed with CSS: do not add dockview or another docking or window
+  library. The Wall (`behavior.wall`, off by default) may enlarge, move and
+  put side by side a project's chats within the UI invariants above.
 - Mac releases are signed with Developer ID and notarized by `scripts/release.sh`;
   Windows code signing is not set up yet. Persisting terminal processes across
   launches remains out of scope.

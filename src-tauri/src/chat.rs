@@ -58,7 +58,8 @@
 //! starting with `-` is no option then; a leading `&` (backgrounding, in
 //! newer Claude Code) is unmeasured and covered the same way. ESC and the
 //! other control characters but `\n` and `\t` are removed, so no text can end
-//! the bracketed paste or submit early. Stop is Esc (never Ctrl+C), sent
+//! the bracketed paste or submit early, and so are hidden characters
+//! ([`clean_text`]). Stop is Esc (never Ctrl+C), sent
 //! only while a turn runs.
 //!
 //! **Plyloft keeps its own copy** of every message (`chat_store`): Claude
@@ -1605,6 +1606,19 @@ impl ChatRegistry {
         Ok(())
     }
 
+    /// How many card chats of this project answer now.
+    pub(crate) fn answering_in(&self, workspace_id: &str) -> usize {
+        let working = |slot: &Arc<Mutex<Slot>>| matches!(slot.lock().status, ChatStatus::Working | ChatStatus::Starting);
+        self.slots_in(workspace_id).iter().filter(|slot| working(slot)).count()
+    }
+    /// Ends every card chat of the project, as [`Self::close`] does one.
+    pub(crate) fn close_in(&self, workspace_id: &str) {
+        self.slots_in(workspace_id).iter().for_each(|slot| self.close_slot(slot));
+    }
+    fn slots_in(&self, workspace_id: &str) -> Vec<Arc<Mutex<Slot>>> {
+        self.inner.slots.lock().map.iter().filter(|(key, _)| key.workspace_id == workspace_id).map(|(_, slot)| slot.clone()).collect()
+    }
+
     /// The card's Chat answers now (P3: an exchange waits for it).
     pub(crate) fn chat_answering(&self, workspace_id: &str, card_id: &str) -> bool {
         let slot = self.inner.slots.lock().map.get(&ChatKey::chat(workspace_id, card_id)).cloned();
@@ -1988,7 +2002,15 @@ impl ChatRegistry {
         let resumable = transcript.is_some();
         let account = match resumed_on {
             Some(account) if resumable => account,
-            _ => crate::ai_accounts::for_new_session(app, crate::coordination::Provider::Claude),
+            // A new session follows the card's account for its role. A Next
+            // improvement round has no card: where new sessions start.
+            _ => crate::card_accounts::for_session(
+                app,
+                &key.workspace_id,
+                Some(&key.card_id),
+                crate::coordination::Provider::Claude,
+                chat_lane_role(&key.lane),
+            )?,
         };
         let claude_config = self.inner.claude_config(account.as_deref());
         let session_id = match (&previous, resumable) {

@@ -21,7 +21,7 @@ const MAX_WORKSPACES: usize = 50;
 const MAX_AGE: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Finished tasks kept for one project, besides the open ones.
 const MAX_DONE: usize = 20;
-const MAX_PROPOSALS: usize = 10;
+const MAX_PROPOSALS: usize = 40;
 const MAX_TEXT: usize = 4000;
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 250 });
 /// How often what got too old is looked for while nothing changes.
@@ -200,7 +200,7 @@ impl Who {
 }
 
 impl Task {
-    fn open(&self) -> bool {
+    pub(super) fn open(&self) -> bool {
         matches!(self.state.as_str(), "sent" | "received" | "accepted")
     }
     fn at(&self) -> i64 {
@@ -786,7 +786,7 @@ impl Room {
         self.run.as_ref()?.slots.iter().find(|s| s.slot == *place && !s.closed)
     }
     /// Between the chats of the run, by conversation or by place.
-    fn of_run(&self, task: &Task) -> bool {
+    pub(super) fn of_run(&self, task: &Task) -> bool {
         let Some(run) = &self.run else { return false };
         let ours = |who: &Who| who.conversation.is_some() && run.slots.iter().any(|s| s.conversation == who.conversation);
         ours(&task.from) && (ours(&task.to) || self.place_of(task).is_some())

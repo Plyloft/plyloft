@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import type { Item } from "./connectIpc";
 import { formatElapsed } from "./playfulStatus";
+import { WOKEN } from "./teamRunWords";
 
 export type ReviewPhase = "pickup" | "review" | "decision" | "receipt" | "check";
-export type ExchangePhase = ReviewPhase | "message" | "task" | "work";
+export type ExchangePhase = ReviewPhase | "message" | "task" | "woken" | "work";
 
 export type ExchangeWait = {
   requestId: string;
@@ -11,6 +12,8 @@ export type ExchangeWait = {
   to: string;
   phase: ExchangePhase;
   created: number;
+  /** Between the chats of a team, which passes it on: never late. */
+  calm?: boolean;
 };
 
 // A receipt confirms pickup. The reviewer may be doing work or may simply
@@ -27,13 +30,13 @@ export function reviewPhase(item: Item, recipient: string): ReviewPhase | null {
 
 // Work on a task takes as long as it takes. It is shown, never chased.
 function taskPhase(item: Item): ExchangePhase | null {
-  if (item.status === "sent") return "task";
+  if (item.status === "sent") return item.woken ? "woken" : "task";
   return item.status === "received" || item.status === "accepted" ? "work" : null;
 }
 
 export const working = (item: Item) => item.status === "received" || item.status === "accepted";
 
-export function exchangeWaits(item: Item): ExchangeWait[] {
+export function exchangeWaits(item: Item, calm = false): ExchangeWait[] {
   return item.to.flatMap((to) => {
     const phase = item.kind === "task" ? taskPhase(item) :
       item.kind === "note" &&
@@ -49,6 +52,7 @@ export function exchangeWaits(item: Item): ExchangeWait[] {
             to,
             phase,
             created: item.created,
+            ...(calm && { calm }),
           },
         ]
       : [];
@@ -78,6 +82,7 @@ export function nextStep(item: Item, name: (id: string) => string) {
   if (first.phase === "receipt") return `Decision queued for ${from}`;
   const target = name(first.to) + (waits.length > 1 ? ` + ${waits.length - 1}` : "");
   if (first.phase === "task") return `Task queued for ${target}`;
+  if (first.phase === "woken") return `${target} was woken, not started yet`;
   if (first.phase === "work") return `${target} has a task from ${from}`;
   if (first.phase === "message") return `Message queued for ${target}`;
   if (waits.length > 1) return `${from} needs reviews from ${target}`;
@@ -92,6 +97,7 @@ const LABELS: Record<ExchangePhase, string> = {
   receipt: "Decision not yet received",
   message: "Message queued",
   task: "Task queued",
+  woken: WOKEN,
   work: "Task in progress",
 };
 const SHORT: Record<ExchangePhase, string> = {
@@ -102,6 +108,7 @@ const SHORT: Record<ExchangePhase, string> = {
   receipt: "undelivered decision",
   message: "message",
   task: "queued task",
+  woken: "unstarted task",
   work: "task",
 };
 
@@ -152,7 +159,7 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
     age,
     count,
     phases,
-    long: chased.length > 0 && now - oldest >= 10 * 60 * 1000,
+    long: chased.some((w) => !w.calm && now - w.created >= 10 * 60 * 1000),
   };
 }
 
@@ -192,6 +199,7 @@ export function activityDetail(
         receipt: `${name(w.from)} awaiting decision receipt`,
         message: `${name(w.to)} to receive message`,
         task: `${name(w.to)} to receive the task`,
+        woken: `${name(w.to)} was woken for the task`,
         work: `${name(w.to)} has the task`,
       }[w.phase];
       return `${name(w.from)} → ${name(w.to)} · ${action} · ${requestAge(w.created, now)} old`;

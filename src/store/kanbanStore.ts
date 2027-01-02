@@ -1,5 +1,7 @@
+import { isNotNow } from "../lib/notNow";
 import { create } from "zustand";
 import { pushToast } from "./toastStore";
+import { sayCardNotSaved } from "./cardNotSaved";
 import { machineWords } from "../lib/platform";
 import { teamAllowed, useAccount } from "./accountStore";
 import { showPlanRefusal } from "./planPrompts";
@@ -40,6 +42,7 @@ import {
   cardPrSetAutoMerge,
   kanbanCardSetBuilderVendorPref,
   kanbanCardSetBuilderPermissions,
+  kanbanCardSetAccount,
   kanbanCardSetModels,
   cardLineCommentAdd,
   cardLineCommentUpdate,
@@ -98,6 +101,8 @@ import { offerWorktreeEnvCopy } from "./worktreeSetupFlow";
 import { useAgents } from "./agentStore";
 import { useIntake } from "./intakeStore";
 import { useWorkspaces } from "./workspaceStore";
+import { withCardAccount } from "../lib/cardAccounts";
+import type { AgentRole, AgentVendor } from "../lib/roleModels";
 import type { WorkspaceModels } from "../lib/workspaceModels";
 import { useSwarms } from "./swarmStore";
 import { useIdentity } from "./identityStore";
@@ -371,6 +376,8 @@ interface KanbanStoreShape {
    *  both choice it may replace) is taken from the reply, as
    *  `setBuilderVendorPref` does. A refusal reloads and rejects. */
   setCardModels: (workspaceId: string, cardId: string, models: WorkspaceModels | null) => Promise<void>;
+  /** The account of the card's Builder or Reviewer; as `setCardModels`. */
+  setCardAccount: (workspaceId: string, cardId: string, vendor: AgentVendor, role: AgentRole, account: string | null) => Promise<void>;
   /** 1.171.0 (D1): how the card's Builder asks (null clears it back to the
    *  Settings default). Optimistic, as `setBuilderVendorPref`; a refusal
    *  reloads and rejects. */
@@ -1408,7 +1415,7 @@ export const useKanban = create<KanbanStoreShape>((set, get) => ({
       reconcileCard(workspaceId, updated);
     } catch (e) {
       console.error("kanban updateCard failed:", e);
-      pushErrorToast("The change to the card wasn't saved", e, { then: "The card shows what's saved. Make the change again." });
+      sayCardNotSaved(found.card, patch, e);
       // Resync from disk so the FE doesn't keep a rejected optimistic state.
       await get().loadFromDisk(workspaceId, true);
     }
@@ -1656,6 +1663,20 @@ export const useKanban = create<KanbanStoreShape>((set, get) => ({
     }
   },
 
+  setCardAccount: async (workspaceId, cardId, vendor, role, account) => {
+    const take = (accounts: KanbanCard["accounts"]) => {
+      const current = cardInWorkspace(get().byWorkspace, workspaceId, cardId);
+      if (current) reconcileCard(workspaceId, { ...current, accounts });
+    };
+    take(withCardAccount(cardInWorkspace(get().byWorkspace, workspaceId, cardId)?.accounts, vendor, role, account));
+    try {
+      take((await kanbanCardSetAccount(workspaceId, cardId, vendor, role, account)).accounts ?? null);
+    } catch (e) {
+      await get().loadFromDisk(workspaceId, true);
+      throw e;
+    }
+  },
+
   addLineComment: async (workspaceId, cardId, draft) => {
     takeLineComments(workspaceId, cardId, await cardLineCommentAdd(workspaceId, cardId, draft));
   },
@@ -1787,6 +1808,7 @@ export const useKanban = create<KanbanStoreShape>((set, get) => ({
         );
         reconcileCard(card.workspaceId, updated);
       } catch (e) {
+        if (isNotNow(e)) return;
         // A plan refusal (a Team gate): nothing moved and nothing may move
         // by hand either (no fallback below); it is said its own way.
         if (showPlanRefusal(e)) return;

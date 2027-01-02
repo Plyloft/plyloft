@@ -1378,7 +1378,7 @@ fn an_overlay_marker_from_before_hard_links_still_reads() {
     let old: OverlayMarker = serde_json::from_str(r#"{"real_home":"/Users/m/.codex"}"#).unwrap();
     assert_eq!(
         old,
-        OverlayMarker { real_home: PathBuf::from("/Users/m/.codex"), hard_links: Vec::new() }
+        OverlayMarker { real_home: PathBuf::from("/Users/m/.codex"), hard_links: Vec::new(), sandbox_at_start: None }
     );
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"real_home":"/Users/m/.codex"}"#);
     // And an overlay swept with an old marker is adopted as before.
@@ -1528,7 +1528,7 @@ fn std_remove_dir_all_does_not_follow_a_junction() {
 fn crashed_overlay(root: &Path, home: &Path, files: &[(&str, &str)]) -> PathBuf {
     let overlay = root.join("crashed");
     std::fs::create_dir_all(&overlay).unwrap();
-    write_marker(&overlay, home, &[]).unwrap();
+    write_marker(&overlay, home, &[], None).unwrap();
     for (name, contents) in files {
         write(&overlay.join(name), contents);
     }
@@ -1670,4 +1670,443 @@ fn the_windows_codex_gate_says_which_case_it_is() {
     assert!(unknown.contains("could not read this Codex's version"), "{unknown}");
     assert!(sqlite_home_gate(Some(Some("0.157.0"))).unwrap_err().contains("0.157.0"));
     assert_eq!(sqlite_home_gate(Some(Some("codex-cli 0.159.2"))), Ok(()));
+}
+
+// ── 1.193.0: the Windows sandbox the person chose ──
+
+/// What Codex 0.180.0 does after the answer: one key in `$CODEX_HOME`'s config.
+fn choose_sandbox(overlay: &Path, mode: &str) {
+    let path = overlay.join("config.toml");
+    let mut config: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    subtable(&mut config, "windows").unwrap().insert("sandbox".into(), mode.into());
+    std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+}
+
+/// Its administrator setup, in whatever home it is given.
+fn set_up_sandbox(home: &Path) {
+    write(&home.join(".sandbox").join("setup_marker.json"), "{}");
+    write(&home.join(".sandbox-secrets").join("sandbox_users.json"), "{}");
+}
+
+struct Sandboxed {
+    home: TempDir,
+    root: TempDir,
+    library: TempDir,
+}
+
+impl Sandboxed {
+    fn new() -> Self {
+        Self { home: windows_home(), root: TempDir::new().unwrap(), library: TempDir::new().unwrap() }
+    }
+    fn overlays(&self) -> PathBuf {
+        self.root.path().join("codex-home")
+    }
+    fn open_as(&self, style: LinkStyle) -> CodexHomeOverlay {
+        let market = marketplace(self.library.path());
+        build_all_styled(&self.overlays(), &self.root.path().join("recovered"), self.home.path(), &[&market], style).unwrap()
+    }
+    fn open(&self) -> CodexHomeOverlay {
+        self.open_as(LinkStyle::Windows)
+    }
+    fn ledger(&self) -> PathBuf {
+        self.root.path().join("codex-windows-sandbox.json")
+    }
+    fn theirs(&self) -> String {
+        std::fs::read_to_string(self.home.path().join("config.toml")).unwrap()
+    }
+}
+
+fn config_of(overlay: &CodexHomeOverlay) -> toml::Table {
+    toml::from_str(&std::fs::read_to_string(overlay.path().join("config.toml")).unwrap()).unwrap()
+}
+fn mode_of(overlay: &CodexHomeOverlay) -> Option<String> {
+    sandbox_in(&config_of(overlay)).map(str::to_owned)
+}
+
+#[test]
+fn the_sandbox_the_person_set_up_is_kept_for_the_next_chat_and_nothing_else_is() {
+    let it = Sandboxed::new();
+    let theirs = it.theirs();
+    let first = it.open();
+    assert_eq!(mode_of(&first), None);
+    set_up_sandbox(first.path());
+    choose_sandbox(first.path(), "elevated");
+    // Another key Codex wrote in the same session is its own.
+    let path = first.path().join("config.toml");
+    let mut config = config_of(&first);
+    config.insert("model".into(), "gpt-x".into());
+    subtable(&mut config, "windows").unwrap().insert("allow_mxc".into(), false.into());
+    std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+
+    // While it is open its setup isn't in the member's home yet.
+    let meanwhile = it.open();
+    assert_eq!(mode_of(&meanwhile), None, "no second administrator setup under an open chat");
+    drop(meanwhile);
+    drop(first);
+    assert!(sandbox_set_up(it.home.path()), "the setup went home with the session");
+
+    let next = it.open();
+    let config = config_of(&next);
+    assert_eq!(config["windows"].as_table().unwrap().len(), 1, "{config}");
+    assert_eq!(mode_of(&next).as_deref(), Some("elevated"));
+    assert!(!config.contains_key("model"));
+    assert_eq!(it.theirs(), theirs, "their own file is never written");
+    // Carried, not answered again; and another home has its own.
+    drop(next);
+    assert_eq!(read_sandbox_ledger(&it.ledger()).homes.len(), 1);
+    let market = marketplace(it.library.path());
+    let other = windows_home();
+    let there = build_all_styled(&it.overlays(), &it.root.path().join("recovered"), other.path(), &[&market], LinkStyle::Windows).unwrap();
+    assert_eq!(mode_of(&there), None);
+}
+
+#[test]
+fn the_sandbox_without_an_administrator_reaches_the_next_chat_at_once() {
+    let it = Sandboxed::new();
+    let first = it.open();
+    choose_sandbox(first.path(), "unelevated");
+    assert_eq!(mode_of(&it.open()).as_deref(), Some("unelevated"));
+    // Set up as an administrator later: that one holds, and no chat lowers it.
+    choose_sandbox(first.path(), "elevated");
+    set_up_sandbox(it.home.path());
+    let second = it.open();
+    assert_eq!(mode_of(&second).as_deref(), Some("elevated"));
+    choose_sandbox(second.path(), "unelevated");
+    drop(second);
+    drop(first);
+    assert_eq!(mode_of(&it.open()).as_deref(), Some("elevated"));
+}
+
+#[test]
+fn the_members_own_sandbox_always_wins() {
+    for own in [
+        "[windows]\nsandbox = \"elevated\"\n",
+        "[windows]\nsandbox = \"mxc\"\n",
+        "[features]\nelevated_windows_sandbox = true\n",
+        "[features]\nenable_experimental_windows_sandbox = true\n",
+    ] {
+        let it = Sandboxed::new();
+        let first = it.open();
+        choose_sandbox(first.path(), "unelevated");
+        drop(first);
+        assert!(it.ledger().exists());
+        std::fs::write(it.home.path().join("config.toml"), own).unwrap();
+        let before: toml::Table = toml::from_str(own).unwrap();
+        let next = it.open();
+        let config = config_of(&next);
+        assert_eq!(config.get("windows"), before.get("windows"), "{own}");
+        assert_eq!(config.get("features"), before.get("features"), "{own}");
+        // A weaker one chosen in a chat is that chat's.
+        std::fs::remove_file(it.ledger()).unwrap();
+        choose_sandbox(next.path(), "unelevated");
+        drop(next);
+        assert!(!it.ledger().exists(), "{own}");
+    }
+}
+
+#[test]
+fn what_codex_did_not_write_as_an_answer_is_not_kept() {
+    // Theirs when the chat opened, and taken out of their file meanwhile.
+    let it = Sandboxed::new();
+    std::fs::write(it.home.path().join("config.toml"), "[windows]\nsandbox = \"elevated\"\n").unwrap();
+    let open = it.open();
+    std::fs::write(it.home.path().join("config.toml"), "").unwrap();
+    drop(open);
+    assert!(!it.ledger().exists());
+    // Values that are no answer, and a file caught half-written.
+    for text in ["[windows]\nsandbox = \"mxc\"\n", "[windows]\nsandbox = \"off\"\n", "[windows]\nsandbox = true\n", "[windows]\nsandbox = \"elev"] {
+        let open = it.open();
+        std::fs::write(open.path().join("config.toml"), text).unwrap();
+        drop(open);
+        assert!(!it.ledger().exists(), "{text}");
+    }
+    // Their file can't be read: it may say something.
+    let open = it.open();
+    choose_sandbox(open.path(), "elevated");
+    std::fs::write(it.home.path().join("config.toml"), "not [ toml").unwrap();
+    drop(open);
+    assert!(!it.ledger().exists());
+}
+
+// Its overlay is made of symlinks, which Windows refuses without a privilege.
+#[cfg(unix)]
+#[test]
+fn a_mac_keeps_and_carries_no_windows_sandbox() {
+    let it = Sandboxed::new();
+    set_up_sandbox(it.home.path());
+    let mac = it.open_as(LinkStyle::Symlink);
+    assert!(!std::fs::read_to_string(mac.path().join(MARKER)).unwrap().contains("sandbox_at_start"));
+    choose_sandbox(mac.path(), "elevated");
+    drop(mac);
+    assert!(!it.ledger().exists());
+    let homes = [(it.home.path().to_string_lossy().into_owned(), ELEVATED.to_string())].into();
+    crate::atomic::write_atomic_json(&it.ledger(), &SandboxLedger { homes }).unwrap();
+    assert_eq!(mode_of(&it.open_as(LinkStyle::Symlink)), None);
+    assert_eq!(mode_of(&it.open()).as_deref(), Some("elevated"));
+}
+
+/// New persisted state: whatever is there loads, a crash loses no choice, and
+/// a value no Codex of today writes is carried nowhere.
+#[test]
+fn the_sandbox_ledger_loads_whatever_is_on_disk() {
+    let it = Sandboxed::new();
+    for text in ["", "not json", "{}", r#"{"homes":{},"later":1}"#, r#"{"homes":[]}"#] {
+        std::fs::write(it.ledger(), text).unwrap();
+        assert_eq!(read_sandbox_ledger(&it.ledger()), SandboxLedger::default(), "{text}");
+    }
+    set_up_sandbox(it.home.path());
+    let homes = [(it.home.path().to_string_lossy().into_owned(), "danger".to_string())].into();
+    crate::atomic::write_atomic_json(&it.ledger(), &SandboxLedger { homes }).unwrap();
+    assert_eq!(mode_of(&it.open()), None);
+    std::fs::remove_file(it.ledger()).unwrap();
+
+    let crashed = it.open();
+    choose_sandbox(crashed.path(), "elevated");
+    std::mem::forget(crashed);
+    sweep(&it.overlays(), &it.root.path().join("recovered"));
+    assert_eq!(mode_of(&it.open()).as_deref(), Some("elevated"));
+}
+
+// ── 1.193.0: a conversation's path resolves after every quit ──
+
+/// What Codex writes in a session, by the path its index keeps.
+fn converse(overlay: &Path, name: &str) -> PathBuf {
+    let file = overlay.join("sessions").join(name);
+    std::fs::write(&file, name).unwrap();
+    file
+}
+fn names_in(root: &Path) -> Vec<String> {
+    std::fs::read_dir(root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+}
+fn aside_of(overlay: &Path) -> PathBuf {
+    overlay.with_file_name(format!("{ENDED_PREFIX}{}", overlay.file_name().unwrap().to_string_lossy()))
+}
+
+/// A part of the overlay that can't be removed: the process ends there.
+#[cfg(unix)]
+fn stuck(overlay: &Path, on: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = overlay.join("zz-stuck");
+    if on {
+        write(&dir.join("file"), "");
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if on { 0o555 } else { 0o755 })).unwrap();
+}
+
+#[test]
+fn open_close_and_open_again_keeps_every_conversation() {
+    let it = Sandboxed::new();
+    let mut said = Vec::new();
+    for n in 0..8 {
+        let open = it.open();
+        said.push(converse(open.path(), &format!("conversation-{n}")));
+        drop(open);
+        for file in &said {
+            assert!(file.is_file(), "after close {n}");
+        }
+        sweep(&it.overlays(), &it.root.path().join("recovered"));
+        for file in &said {
+            assert!(file.is_file(), "after start {n}");
+        }
+    }
+    assert_eq!(names_in(&it.overlays()).len(), 8, "a link each, and nothing left beside them");
+}
+
+/// Wherever a removal stops, and a folder lists its names in any order, the
+/// marker is still there.
+#[cfg(unix)]
+#[test]
+fn the_marker_goes_last_wherever_the_removal_stops() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = real_home();
+    let root = TempDir::new().unwrap();
+    for n in 0..24 {
+        let overlay = root.path().join(format!("overlay-{n}"));
+        let part = overlay.join(format!("part-{n}"));
+        write(&part.join("file"), "");
+        write_marker(&overlay, home.path(), &[], None).unwrap();
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(remove_overlay_dir(&overlay).is_err());
+        assert!(overlay.join(MARKER).is_file(), "{n}");
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).unwrap();
+        remove_overlay_dir(&overlay).unwrap();
+        assert!(overlay.symlink_metadata().is_err());
+    }
+}
+
+/// The process ends while the folder is being removed: the link is there
+/// already, and the next start takes the rest away.
+#[cfg(unix)]
+#[test]
+fn a_removal_cut_short_has_left_the_link_already() {
+    for style in [LinkStyle::Windows, LinkStyle::Symlink] {
+        let it = Sandboxed::new();
+        let root = it.overlays();
+        let overlay = root.join("11111111-1111-4111-8111-111111111111");
+        let open = it.open_as(style);
+        let file = converse(open.path(), "one");
+        let marker = std::fs::read(open.path().join(MARKER)).unwrap();
+        drop(open);
+        assert!(file.is_file());
+        // The same, with a part that stays in the way.
+        std::fs::create_dir(&overlay).unwrap();
+        std::fs::write(overlay.join(MARKER), marker).unwrap();
+        crate::platform::link(&it.home.path().join("sessions"), &overlay.join("sessions")).unwrap();
+        let file = converse(&overlay, "two");
+        stuck(&overlay, true);
+        assert!(retire(&overlay, it.home.path(), &it.root.path().join("recovered")).is_err());
+        assert!(overlay.symlink_metadata().unwrap().file_type().is_symlink() && file.is_file());
+        assert!(aside_of(&overlay).join(MARKER).is_file(), "the marker is the last to go");
+        stuck(&aside_of(&overlay), false);
+        sweep(&root, &it.root.path().join("recovered"));
+        assert!(file.is_file());
+        assert_eq!(names_in(&root).len(), 2);
+    }
+}
+
+/// The process can end between any two steps.
+#[cfg(unix)]
+#[test]
+fn a_quit_at_any_step_of_the_way_out_loses_no_link() {
+    let recovered = TempDir::new().unwrap();
+    // It had stepped aside, and the link wasn't there yet.
+    let it = Sandboxed::new();
+    let open = it.open();
+    let overlay = open.path().to_path_buf();
+    let file = converse(&overlay, "one");
+    std::mem::forget(open);
+    std::fs::rename(&overlay, aside_of(&overlay)).unwrap();
+    sweep(&it.overlays(), recovered.path());
+    assert!(file.is_file() && aside_of(&overlay).symlink_metadata().is_err());
+
+    // It couldn't step aside, and the removal in place was cut short.
+    let it = Sandboxed::new();
+    let open = it.open();
+    let overlay = open.path().to_path_buf();
+    let file = converse(&overlay, "two");
+    std::mem::forget(open);
+    write(&aside_of(&overlay).join("in the way"), "");
+    stuck(&overlay, true);
+    assert!(retire(&overlay, it.home.path(), &it.root.path().join("recovered")).is_err());
+    assert!(!file.exists() && overlay.join(MARKER).is_file(), "the marker is the last to go");
+    stuck(&overlay, false);
+    sweep(&it.overlays(), recovered.path());
+    sweep(&it.overlays(), recovered.path());
+    assert!(file.is_file());
+    assert_eq!(names_in(&it.overlays()).len(), 1);
+
+    // No quit at all: the power went.
+    let it = Sandboxed::new();
+    let open = it.open();
+    let file = converse(open.path(), "three");
+    std::mem::forget(open);
+    sweep(&it.overlays(), recovered.path());
+    assert!(file.is_file());
+}
+
+/// A program still ending wrote after its state was given back.
+#[test]
+fn what_is_written_while_the_folder_goes_is_given_back_too() {
+    let home = real_home();
+    let (root, kept) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let recovered = kept.path().join("recovered");
+    let overlay_named = |name: &str| {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        write_marker(&dir, home.path(), &[], None).unwrap();
+        dir
+    };
+    // At the close: a file of its own goes home, and one that is there already
+    // is no second copy.
+    write(&home.path().join("copied.json"), "the same");
+    write(&home.path().join("taken.json"), "theirs");
+    let overlay = overlay_named("one");
+    write(&overlay.join("late.json"), "the last words");
+    write(&overlay.join("copied.json"), "the same");
+    retire(&overlay, home.path(), &recovered).unwrap();
+    assert_eq!(std::fs::read_to_string(home.path().join("late.json")).unwrap(), "the last words");
+    assert!(!recovered.exists(), "no second copy");
+    // Caught by the quit: at the next start. One that says something else than
+    // the member's is never written over it.
+    let ended = overlay_named(".ended-two");
+    write(&ended.join("later.json"), "the very last");
+    write(&ended.join("taken.json"), "the session's");
+    sweep(root.path(), &recovered);
+    assert_eq!(std::fs::read_to_string(home.path().join("later.json")).unwrap(), "the very last");
+    assert_eq!(std::fs::read_to_string(home.path().join("taken.json")).unwrap(), "theirs");
+    let copies: Vec<PathBuf> = std::fs::read_dir(&recovered).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(std::fs::read_to_string(copies[0].join("taken.json")).unwrap(), "the session's");
+    let mut names = names_in(root.path());
+    names.sort();
+    assert_eq!(names, ["one", "two"]);
+}
+
+/// Nowhere to put it: it stays where it is, and the conversation still opens.
+#[test]
+fn what_cannot_be_given_back_stays_beside_the_link() {
+    let home = real_home();
+    let root = TempDir::new().unwrap();
+    let overlay = root.path().join("one");
+    std::fs::create_dir(&overlay).unwrap();
+    write_marker(&overlay, home.path(), &[], None).unwrap();
+    write(&home.path().join("taken.json"), "theirs");
+    write(&overlay.join("taken.json"), "the session's");
+    // A file where the folder of recovered ones should be.
+    let blocked = root.path().join("blocked");
+    write(&blocked, "");
+    assert!(retire(&overlay, home.path(), &blocked).is_err());
+    assert!(overlay.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(aside_of(&overlay).join("taken.json")).unwrap(), "the session's");
+}
+
+/// What stands at the path of an ended one stays. One whose home is gone gets
+/// no link and is kept, as any overlay is.
+#[test]
+fn ending_an_old_overlay_puts_nothing_over_what_is_there() {
+    let home = real_home();
+    let root = TempDir::new().unwrap();
+    let recovered = TempDir::new().unwrap();
+    let ended = |name: &str, home: &Path| {
+        let dir = root.path().join(format!("{ENDED_PREFIX}{name}"));
+        std::fs::create_dir(&dir).unwrap();
+        write_marker(&dir, home, &[], None).unwrap();
+    };
+    let elsewhere = TempDir::new().unwrap();
+    ended("linked", home.path());
+    crate::platform::link(elsewhere.path(), &root.path().join("linked")).unwrap();
+    ended("orphan", &root.path().join("no such home"));
+    sweep(root.path(), recovered.path());
+    let mut names = names_in(root.path());
+    names.sort();
+    assert_eq!(names, [".ended-orphan", "linked"]);
+    let leads = std::fs::canonicalize(root.path().join("linked")).unwrap();
+    assert_eq!(leads, std::fs::canonicalize(elsewhere.path()).unwrap());
+    assert!(home.path().join("auth.json").is_file());
+}
+
+#[test]
+fn a_quit_waits_for_the_way_out_and_no_longer_than_its_limit() {
+    use std::time::{Duration, Instant};
+    let it = Sandboxed::new();
+    assert_eq!(wait_until_out(&it.overlays(), Duration::from_secs(5)), 0);
+    let (one, two) = (it.open(), it.open());
+    let file = converse(one.path(), "one");
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(one);
+    });
+    let from = Instant::now();
+    assert_eq!(wait_until_out(&it.overlays(), Duration::from_millis(900)), 1, "one is still open");
+    assert!(from.elapsed() >= Duration::from_millis(900) && from.elapsed() < Duration::from_secs(5));
+    ends.join().unwrap();
+    assert!(file.is_file());
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(two);
+    });
+    let from = Instant::now();
+    assert_eq!(wait_until_out(&it.overlays(), Duration::from_secs(20)), 0);
+    assert!(from.elapsed() < Duration::from_secs(15), "as soon as the last is out");
+    ends.join().unwrap();
 }

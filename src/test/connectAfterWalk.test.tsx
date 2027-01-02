@@ -233,6 +233,14 @@ describe("the layout", () => {
   it("gives all that is said above the canvas one part of the height", () => {
     expect(rule("components/ux/connectWorkspace.css", ".ux-connect-notices")).toMatch(/max-height: 40%/);
   });
+  it("gives them all the height they need on the Wall, where the page scrolls", () => {
+    // A part of a height that isn't given squeezed Open the card and Stop to a line.
+    const own = rule("components/ux/connectWorkspace.css", ".wall-sheet .ux-connect-notices");
+    expect(own).toMatch(/max-height: none/);
+    expect(own).toMatch(/overflow: visible/);
+    // The linked chats' page has nothing else that scrolls.
+    expect(rule("components/wallPage/teamMap.css", ".wall-map:has(> .wall-map-pairs)")).toMatch(/overflow: auto/);
+  });
   it("keeps what a scrolled panel holds inside it, and the window still", () => {
     for (const [file, box] of [["connectWorkspace", ".ux-connect-inspector"], ["connectWorkspace", ".ux-connect-notices"], ["connectRestore", ".ux-connect-restore"]]) {
       expect(rule(`components/ux/${file}.css`, box), box).toMatch(/position: relative/);

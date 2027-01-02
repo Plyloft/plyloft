@@ -40,6 +40,7 @@
 //! field for field ([`from_legacy`]) into the cache; `workspace.json` wins when
 //! both exist. A repo with neither is left alone: nothing changes.
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -1181,9 +1182,8 @@ pub struct GitRepo {
 
 impl GitRepo {
     fn git(&self, args: &[&str]) -> Option<Vec<u8>> {
-        let out = crate::platform::git_command()
-            .args(args)
-            .current_dir(&self.cwd)
+        let out = crate::platform::git_command(&self.cwd)
+            .git_args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(std::process::Stdio::null())
             .output()
@@ -1193,9 +1193,8 @@ impl GitRepo {
 
     fn git_with_stdin(&self, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
         use std::io::Write;
-        let mut child = crate::platform::git_command()
-            .args(args)
-            .current_dir(&self.cwd)
+        let mut child = crate::platform::git_command(&self.cwd)
+            .git_args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1310,8 +1309,8 @@ impl RepoSource for GitRepo {
         // Bounded, like the fetches: a history walk on a large repository
         // must not hold a refresh.
         let bounded = |args: &[&str]| -> Option<String> {
-            let mut cmd = crate::platform::git_command();
-            cmd.args(args).current_dir(&self.cwd).env("GIT_TERMINAL_PROMPT", "0");
+            let mut cmd = crate::platform::git_command(&self.cwd);
+            cmd.git_args(args).env("GIT_TERMINAL_PROMPT", "0");
             crate::worktrees::run_bounded(&mut cmd, "git history of the shared setup", HISTORY_TIMEOUT).ok()
         };
         let Some(tip) = self.tip_ref(branch).and_then(|tip| bounded(&["rev-parse", &tip])) else {

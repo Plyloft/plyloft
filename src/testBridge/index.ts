@@ -9,6 +9,7 @@ import { emit } from "@tauri-apps/api/event";
 import { buildTree, clean, elementForRef, flatten, renderTree, resolve, type Node, type Query } from "./tree";
 import { domClick, domKey, domType, hitMark, hitsSince, installHits, parseChord, terminalSequence } from "./input";
 import { perf } from "./perf";
+import { wall } from "./wall";
 import { chatAttachmentAdd } from "../ipc";
 import { seenBuildersNow } from "../store/sessionStates";
 import { slowPdf } from "./slowPdf";
@@ -148,11 +149,25 @@ function type(params: Params) {
 
 const SUBMIT_PAUSE_MS = 600;
 
+/** What has the focus. With nothing focused the page itself would hold every
+ *  terminal, and the key went into the first one (walk 2027-01-01). */
+function focused(): Element {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) {
+    throw new Error("nothing has the focus: say which control the key is for (name or ref)");
+  }
+  return el;
+}
+
 function key(params: Params) {
   const keys = typeof params.keys === "string" ? params.keys : "";
-  const target = params.ref || params.name ? find(params).el : document.activeElement ?? document.body;
+  const named = params.ref || params.name ? find(params).el : null;
+  const target = named ?? focused();
   const chord = parseChord(keys);
-  const term = termWithin(target);
+  // Nobody named a terminal: only the one that has the focus itself, never
+  // the first one inside a page that has it.
+  const near = termWithin(target);
+  const term = named || near?.element?.contains(target) ? near : null;
   if (term) {
     term.focus();
     term.input(terminalSequence(chord), true);
@@ -259,6 +274,8 @@ export async function dispatch(method: string, params: Params): Promise<unknown>
       return { sent: true };
     case "ui.perf":
       return perf(params);
+    case "ui.wall":
+      return wall(params);
     case "ui.toasts":
       return toasts();
     default:

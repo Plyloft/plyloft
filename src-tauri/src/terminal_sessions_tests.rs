@@ -28,6 +28,9 @@ fn row(id: &str, started_at: i64) -> SessionRow {
         awaiting_name: false,
         open_at_quit: None,
         account: None,
+        paused: None,
+        moved_to: None,
+        team_name: None,
         extra: Default::default(),
     }
 }
@@ -58,6 +61,8 @@ fn a_file_without_the_later_fields_loads_and_unknown_keys_survive() {
     assert!(!r.awaiting_name);
     assert!(serde_json::to_value(r).unwrap().get("awaitingName").is_none());
     assert_eq!(r.passed_name, None, "Reviewer round 2's field defaults");
+    assert_eq!(r.moved_to, None);
+    assert!(serde_json::to_value(r).unwrap().get("movedTo").is_none());
     assert_eq!(r.open_at_quit, None, "QoL 1.168's field defaults");
     // Round trip keeps the unknown keys.
     let back = serde_json::to_value(&loaded.file).unwrap();
@@ -380,9 +385,16 @@ fn a_message_plyloft_wrote_names_no_claude_chat() {
 
 #[test]
 fn the_messages_plyloft_wrote_are_the_ones_connect_copies() {
-    let app = concat!(include_str!("../../src/lib/connectTeam.ts"), include_str!("../../src/lib/connectWaking.ts"), include_str!("../../src/lib/teamRunWords.ts"), include_str!("../../src/components/connect/Panel.tsx"));
+    let app = [
+        include_str!("../../src/lib/connectTeam.ts"),
+        include_str!("../../src/lib/connectWaking.ts"),
+        include_str!("../../src/lib/connectListening.ts"),
+        include_str!("../../src/lib/teamRunWords.ts"),
+        include_str!("../../src/components/connect/Panel.tsx"),
+    ];
     for (opens, ends) in crate::session_titles::PLYLOFT_MESSAGES {
-        assert!(app.contains(opens) && app.contains(ends), "{opens}");
+        // The same file holds the whole message: its opening, then its ending.
+        assert!(app.iter().any(|f| f.find(opens).is_some_and(|i| f[i..].contains(ends))), "{opens}");
     }
     // A run's messages are found by the same openings and endings.
     let run = include_str!("../../src/lib/teamRunWords.ts");
@@ -1289,6 +1301,14 @@ enum Mtimes {
     StayAtCreation,
 }
 
+impl Mtimes {
+    /// This test goes by the rules of the computer whose files do this.
+    fn rules(self) -> Self {
+        FILE_TIME_FOLLOWS.with(|f| f.set(matches!(self, Mtimes::Advance)));
+        self
+    }
+}
+
 /// Codex appends a line dated `at` to session `id`'s rollout, the file's
 /// mtime moving as `mtimes` says.
 fn codex_append(home: &std::path::Path, id: &str, at: i64, mtimes: Mtimes) {
@@ -1356,6 +1376,7 @@ fn a_codex_tile_keeps_its_session_after_a_later_tile_in_its_folder_closed() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let s = a_sister_tile_opens_claims_and_closes(mtimes);
         let own = codex_file(s.codex.path(), "a-own");
         // B wrote after A's last line: until A's next turn, B's could still
@@ -1378,7 +1399,7 @@ fn a_codex_tile_keeps_its_session_after_a_later_tile_in_its_folder_closed() {
 fn a_closed_tile_s_rollout_whose_last_line_has_no_time_still_counts() {
     let _serial = serial();
     reset_for_tests();
-    let s = a_sister_tile_opens_claims_and_closes(Mtimes::StayAtCreation);
+    let s = a_sister_tile_opens_claims_and_closes(Mtimes::StayAtCreation.rules());
     codex_append(s.codex.path(), "a-own", s.b_ended + 1_000, Mtimes::StayAtCreation);
     assert!(!live_conversation("pty-a", None, &s.homes).unwrap().newer_elsewhere);
     // A last line without a time: when B's rollout was last written is unknown.
@@ -1455,6 +1476,7 @@ fn a_fresh_codex_tile_that_resumed_an_older_session_is_in_it() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         a_tile(&w, "pty-old", Some("older"));
         record_end("pty-old");
@@ -1479,6 +1501,7 @@ fn a_resumed_session_is_the_tile_s_only_after_its_own_enter() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         let tr = a_tile(&w, "pty-r", None);
         assert_eq!(live_conversation("pty-r", None, &w.homes).unwrap().id, None);
@@ -1507,6 +1530,7 @@ fn a_fresh_codex_tile_beside_a_running_one_never_takes_a_resumed_session() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         let tu = a_tile(&w, "pty-u", None);
         codex_turn(w.codex.path(), "u-own", &w.cwd, tu + 1_000, "the other tile's work");
@@ -1529,6 +1553,7 @@ fn a_resumed_session_with_two_codex_tiles_waiting_in_its_folder_is_claimed_by_ne
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         a_tile(&w, "pty-x", None);
         let ty = a_tile(&w, "pty-y", None);
@@ -1553,6 +1578,7 @@ fn a_closing_tile_s_last_lines_are_not_taken_by_a_fresh_one() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         a_tile(&w, "pty-h", Some("older"));
         let tr = a_tile(&w, "pty-r", None);
@@ -1574,6 +1600,7 @@ fn a_session_first_seen_already_grown_is_taken_only_at_its_next_growth() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let w = an_older_session(mtimes);
         let tr = a_tile(&w, "pty-r", None);
         note_input("pty-r", b"\r");
@@ -1592,7 +1619,7 @@ fn a_grown_intake_or_non_cli_session_is_never_a_resumed_one() {
     let _serial = serial();
     for kind in ["intake", "exec"] {
         reset_for_tests();
-        let w = an_older_session(Mtimes::StayAtCreation);
+        let w = an_older_session(Mtimes::StayAtCreation.rules());
         let hours_ago = chrono::Utc::now().timestamp_millis() - 3 * 60 * 60 * 1000;
         let ts = chrono::DateTime::from_timestamp_millis(hours_ago).unwrap().to_rfc3339();
         if kind == "intake" {
@@ -1618,6 +1645,7 @@ fn a_codex_tile_whose_own_codex_started_a_newer_session_is_ambiguous() {
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let config = tempfile::tempdir().unwrap();
         let codex = tempfile::tempdir().unwrap();
         let homes = CliHomes { claude: None, codex: Some(codex.path().to_path_buf()) };
@@ -1643,6 +1671,7 @@ fn after_a_sister_tile_closed_a_session_no_tile_claimed_still_makes_a_codex_tile
     let _serial = serial();
     for mtimes in [Mtimes::Advance, Mtimes::StayAtCreation] {
         reset_for_tests();
+        mtimes.rules();
         let s = a_sister_tile_opens_claims_and_closes(mtimes);
         codex_append(s.codex.path(), "a-own", s.b_ended + 1_000, mtimes);
         assert!(!live_conversation("pty-a", None, &s.homes).unwrap().newer_elsewhere, "{mtimes:?}");
@@ -1654,6 +1683,155 @@ fn after_a_sister_tile_closed_a_session_no_tile_claimed_still_makes_a_codex_tile
         assert!(got.newer_elsewhere, "{mtimes:?}: only a closed tile's own session is set aside");
         assert!(s.a_started < s.b_started);
         reset_for_tests();
+    }
+}
+
+// ── Card 3.2a: of the others, at most the first line (Mac) ──────────────
+
+/// A tile's row in a folder of its own, by the Mac's rules.
+fn a_waiting_tile(pty: &str) -> (Resumable, i64) {
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance.rules());
+    let at = a_tile(&w, pty, None);
+    (w, at)
+}
+
+/// What the tile is: its conversation, and whether another may be its.
+fn seen(w: &Resumable, pty: &str) -> (Option<String>, bool) {
+    let got = live_conversation(pty, None, &w.homes).unwrap();
+    (got.id, got.newer_elsewhere)
+}
+
+#[test]
+fn another_conversation_s_messages_say_nothing_about_a_tile() {
+    let _serial = serial();
+    let (w, t) = a_waiting_tile("pty-m");
+    codex_turn(w.codex.path(), "own", &w.cwd, t + 1_000, "the tile's work");
+    assert_eq!(seen(&w, "pty-m"), (Some("own".into()), false));
+    // Plyloft's own words in a conversation it didn't start: not read, so
+    // that one counts like any other.
+    let words = format!("x\n\n{}", crate::intake::codex_intake_marker("intake-1"));
+    codex_turn(w.codex.path(), "other", &w.cwd, t + 2_000, &words);
+    assert_eq!(seen(&w, "pty-m"), (Some("own".into()), true), "can't tell");
+    reset_for_tests();
+}
+
+/// The second terminal, closed a while ago: the date of its file is enough,
+/// whatever its last line says.
+#[test]
+fn a_closed_second_tile_is_set_aside_by_its_file_s_date_alone() {
+    let _serial = serial();
+    reset_for_tests();
+    let s = a_sister_tile_opens_claims_and_closes(Mtimes::Advance.rules());
+    codex_append(s.codex.path(), "a-own", s.b_ended + 1_000, Mtimes::Advance);
+    for last in ["{\"type\":\"event_msg\",\"payload\":{}}\n", "{\"timestamp\":\"2999-01-01T00:00:00Z\"}\n", "not json"] {
+        let b = codex_file(s.codex.path(), "b-own");
+        let text = std::fs::read_to_string(&b).unwrap() + last;
+        std::fs::write(&b, text).unwrap();
+        set_mtime_ms(&b, s.b_ended - 1);
+        let got = live_conversation("pty-a", None, &s.homes).unwrap();
+        assert_eq!((got.id.as_deref(), got.newer_elsewhere), (Some("a-own"), false), "{last}");
+    }
+    // Written after it closed: the first tile may have gone on with it.
+    set_mtime_ms(&codex_file(s.codex.path(), "b-own"), s.b_ended + 2_000);
+    assert!(live_conversation("pty-a", None, &s.homes).unwrap().newer_elsewhere);
+    reset_for_tests();
+}
+
+#[test]
+fn a_planning_plyloft_marked_is_never_a_tile_s() {
+    let _serial = serial();
+    let (w, t) = a_waiting_tile("pty-p");
+    let plan = codex_file(w.codex.path(), "plan");
+    crate::codex_started::began("pty-plan", None, std::path::Path::new(&w.cwd), t + 500);
+    codex_turn(w.codex.path(), "plan", &w.cwd, t + 1_000, "no word of Plyloft's here");
+    crate::codex_started::wrote("pty-plan", &plan);
+    assert_eq!(seen(&w, "pty-p"), (None, false), "the tile hasn't begun");
+    codex_turn(w.codex.path(), "own", &w.cwd, t + 2_000, "the tile's work");
+    assert_eq!(seen(&w, "pty-p"), (Some("own".into()), false));
+    // It goes on, and ends: still Plyloft's.
+    set_mtime_ms(&plan, t + 600_000);
+    assert_eq!(seen(&w, "pty-p"), (Some("own".into()), false));
+    crate::codex_started::ended("pty-plan", t + 600_000);
+    assert_eq!(seen(&w, "pty-p"), (Some("own".into()), false));
+    // Written again once it had ended: somebody went on with it.
+    set_mtime_ms(&plan, t + 700_000);
+    assert_eq!(seen(&w, "pty-p"), (Some("own".into()), true));
+    reset_for_tests();
+}
+
+/// Plyloft started a Codex in the folder and doesn't know yet which
+/// conversation is its: one begun meanwhile is neither's for sure.
+#[test]
+fn a_planning_not_matched_yet_leaves_a_waiting_tile_untold() {
+    let _serial = serial();
+    let (w, t) = a_waiting_tile("pty-w");
+    let folder = std::path::Path::new(&w.cwd);
+    crate::codex_started::began("pty-plan", None, folder, t + 500);
+    codex_turn(w.codex.path(), "plan", &w.cwd, t + 1_000, "planning");
+    assert_eq!(seen(&w, "pty-w"), (None, true), "never a guess");
+    crate::codex_started::ended("pty-plan", t + 5_000);
+    assert_eq!(seen(&w, "pty-w"), (None, true), "nor once it ended");
+    // Matched: the one left is the tile's.
+    crate::codex_started::wrote("pty-plan", &codex_file(w.codex.path(), "plan"));
+    codex_turn(w.codex.path(), "own", &w.cwd, t + 2_000, "the tile's work");
+    set_mtime_ms(&codex_file(w.codex.path(), "plan"), t + 4_000);
+    assert_eq!(seen(&w, "pty-w"), (Some("own".into()), false));
+    reset_for_tests();
+}
+
+/// One begun before or after it ran, or in another folder, is the tile's.
+#[test]
+fn a_planning_not_matched_yet_stops_only_what_began_while_it_ran() {
+    let _serial = serial();
+    let (w, t) = a_waiting_tile("pty-e");
+    crate::codex_started::began("pty-else", None, w.config.path(), t);
+    crate::codex_started::began("pty-plan", None, std::path::Path::new(&w.cwd), t + 1);
+    crate::codex_started::ended("pty-plan", t + 500);
+    codex_turn(w.codex.path(), "own", &w.cwd, t + 1_000, "the tile's work");
+    assert_eq!(seen(&w, "pty-e"), (Some("own".into()), false));
+    reset_for_tests();
+}
+
+/// The same for an older conversation that got new lines while it ran.
+#[test]
+fn an_older_conversation_that_grew_while_a_planning_ran_is_not_taken() {
+    let _serial = serial();
+    let (w, t) = a_waiting_tile("pty-g");
+    assert_eq!(seen(&w, "pty-g"), (None, false));
+    crate::codex_started::began("pty-plan", None, std::path::Path::new(&w.cwd), t);
+    note_input("pty-g", b"\r");
+    codex_append(w.codex.path(), "older", t + 1_000, Mtimes::Advance);
+    assert_eq!(seen(&w, "pty-g"), (None, true));
+    reset_for_tests();
+}
+
+/// On Windows, where the file's date can stand still, the planning's own
+/// words are still looked for, as before.
+#[test]
+fn by_the_windows_rules_a_planning_is_still_known_by_its_words() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::StayAtCreation.rules());
+    let t = a_tile(&w, "pty-v", None);
+    let words = format!("x\n\n{}", crate::intake::codex_intake_marker("intake-1"));
+    codex_turn(w.codex.path(), "plan", &w.cwd, t + 1_000, &words);
+    assert_eq!(seen(&w, "pty-v"), (None, false));
+    reset_for_tests();
+}
+
+/// The two Codex sessions Plyloft starts by itself go through one door, and
+/// that door marks them.
+#[test]
+fn every_codex_plyloft_starts_itself_is_marked() {
+    let pty = include_str!("pty.rs").replace("\r\n", "\n");
+    let at = pty.find("    pub fn spawn_with_capture(").unwrap();
+    let body = &pty[at..at + pty[at..].find("\n    }\n").unwrap()];
+    let began = body.find("crate::codex_started::began(").expect("marked");
+    let ended = body.find("crate::codex_started::ended(").expect("its end");
+    assert!(body.find("pty_folder::start(").unwrap() < began && began < ended);
+    for (name, file) in [("intake.rs", include_str!("intake.rs")), ("builder.rs", include_str!("builder.rs"))] {
+        assert!(file.contains(".spawn_with_capture("), "{name}");
     }
 }
 
@@ -1701,6 +1879,19 @@ fn two_accounts() -> TwoAccounts {
     std::fs::create_dir_all(&account_dir).unwrap();
     let homes = CliHomes { claude: Some(main.path().to_path_buf()), codex: None };
     TwoAccounts { config, _main: main, _project: project, homes, folder, cwd, account_dir }
+}
+
+/// The orchestrator's consent names Main by its id: that account is there too.
+#[test]
+fn main_named_by_its_id_is_no_removed_account() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    write(&t._main.path().join(format!("projects/{key}/s-main.jsonl")), &[claude_line(&t.cwd, "what happened")]);
+    let on = |account: Option<&str>| resume_check(&t.homes, SessionKind::Claude, "s-main", &t.folder, account);
+    assert_eq!((on(None), on(Some("main"))), (ResumeCheck::Ready, ResumeCheck::Ready));
+    assert_eq!(on(Some(ACCOUNT)), ResumeCheck::ConversationGone);
 }
 
 /// A conversation kept in an account's folder is found for a row recorded
@@ -1977,6 +2168,54 @@ fn a_link_whose_key_differs_only_in_case_is_one_conversation() {
     reset_for_tests();
 }
 
+/// 1.193.0: a paused team's chat moved to another account and not opened yet.
+/// Its record says so, for Resume team, Reopen all and History alike, also
+/// where another workspace on the folder has the newer row.
+#[test]
+fn a_moved_conversation_is_opened_where_it_was_moved_from_every_list() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    for dir in [t.homes.claude.as_ref().unwrap(), &t.account_dir] {
+        write(&dir.join(format!("projects/{key}/s-1.jsonl")), &[claude_line(&t.cwd, "tidy the footer")]);
+    }
+    let config = t.config.path();
+    let start = |ws: &str, pty: &str, account: Option<&str>| {
+        record_start_on(config, ws, pty, SessionKind::Claude, &t.cwd, Some("s-1".into()), account.map(str::to_owned)).unwrap();
+    };
+    start("ws", "pty-1", None);
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    start("ws2", "pty-2", None);
+    assert!(moved(config, "s-1", Some(ACCOUNT)).is_err(), "it is open");
+    mark_quit(config);
+    reset_for_tests();
+    let on = || history_all(config, &["ws".to_string(), "ws2".to_string()], &t.homes).sessions;
+    let resumes = |account: Option<&str>| {
+        let account = account.map(str::to_owned);
+        assert!(on().iter().all(|s| s.session.resume_account == Some(account.clone()) && s.session.resume_last_ran_on == Some(true)));
+        assert_eq!(account_of_conversation(config, "ws", &t.homes, &t.folder, "s-1"), account);
+        for ws in ["ws", "ws2"] {
+            let offer = reopen_offer_resumable(config, ws, &t.homes);
+            assert_eq!(offer.iter().map(|s| s.resume_account.clone()).collect::<Vec<_>>(), [Some(account.clone())]);
+        }
+    };
+    resumes(None);
+    moved(config, "s-1", Some(ACCOUNT)).unwrap();
+    resumes(Some(ACCOUNT));
+    // Both rows still say where they ran.
+    assert!(on().iter().all(|s| s.session.row.account.is_none()));
+    moved(config, "s-1", None).unwrap();
+    resumes(None);
+    assert!(moved(config, "nobody", None).is_err());
+    // 1.193.0: an orchestrator was in it, in whatever project: read, not resumed.
+    crate::orchestrator::note(config, "s-1").unwrap();
+    assert!(on().iter().all(|s| !s.resumable && s.gone == Some(Gone::Orchestrator)));
+    assert!(["ws", "ws2"].iter().all(|ws| reopen_offer_resumable(config, ws, &t.homes).is_empty()));
+    crate::ai_accounts::test_root::set(None);
+    reset_for_tests();
+}
+
 /// Item 5 of the E3 review: two workspaces on the same folder agree on
 /// where a conversation last ran — the newest row of any workspace's record
 /// wins, in Resume…, History and a tile asked for no account.
@@ -2095,6 +2334,52 @@ fn a_tile_that_follows_claude_s_copy_of_its_conversation_keeps_its_title_whateve
     ]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
     assert_eq!((v.title.as_deref(), v.title_source), (Some("Lark PPC, phase 2"), Some(TitleSource::User)));
+    reset_for_tests();
+}
+
+/// What a team called a chat is for that conversation, and never a title.
+#[test]
+fn a_team_s_name_stays_with_its_conversation_and_is_never_the_member_s() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let projects = claude.path().join("projects/-p");
+    let now_in = |id: &str| write(&claude.path().join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": id})]);
+    let of = |id: &str| list(config.path(), "ws").into_iter().find(|s| s.row.cli_session_id.as_deref() == Some(id)).unwrap().row;
+    let name = Some("Worker 1 · ALPHA.md");
+
+    record_start(config.path(), "ws", "pty-t", SessionKind::Claude, "/p", Some("t-1".into())).unwrap();
+    write(&projects.join("t-1.jsonl"), &[claude_line("/p", "write the file")]);
+    assert!(name_from_team(config.path(), "ws", Some("pty-t"), None, name.unwrap()).unwrap());
+    let v = refresh_title("pty-t", Some(4242), &homes).unwrap();
+    assert_eq!((v.team_name.as_deref(), v.title.as_deref(), v.title_source), (name, Some("Write the file"), Some(TitleSource::FirstMessage)));
+    assert!(!of("t-1").awaiting_name);
+    // Claude's copy goes on with it; a /clear doesn't.
+    now_in("t-2");
+    write(&projects.join("t-2.jsonl"), &[summary_line("/p")]);
+    let v = refresh_title("pty-t", Some(4242), &homes).unwrap();
+    assert!(v.continued && v.team_name.as_deref() == name);
+    now_in("t-3");
+    write(&projects.join("t-3.jsonl"), &[claude_line("/p", "something else")]);
+    let v = refresh_title("pty-t", Some(4242), &homes).unwrap();
+    assert!(v.followed && !v.continued && v.team_name.is_none());
+    assert_eq!(of("t-2").team_name.as_deref(), name, "the old one keeps it");
+    // Resumed, it has it again; and a closed one is found by its conversation.
+    record_start(config.path(), "ws", "pty-u", SessionKind::Claude, "/p", Some("t-2".into())).unwrap();
+    assert_eq!(list(config.path(), "ws").iter().find(|s| s.row.pty_id.as_deref() == Some("pty-u")).unwrap().row.team_name.as_deref(), name);
+    assert!(name_from_team(config.path(), "ws", None, Some("t-1"), "Reviewer").unwrap());
+    assert_eq!(of("t-1").team_name.as_deref(), Some("Reviewer"));
+    assert!(!name_from_team(config.path(), "ws", None, Some("nobody"), "Reviewer").unwrap());
+    // Written before it was there, by an older Plyloft, or wrongly: it loads.
+    let old = json!({"id": "a", "kind": "claude", "cwd": "/p", "startedAt": 1});
+    let read = |v: serde_json::Value| serde_json::from_value::<SessionRow>(v).unwrap();
+    assert!(read(old.clone()).team_name.is_none());
+    assert_eq!(serde_json::to_value(read(old.clone())).unwrap().get("teamName"), None, "and isn't written without one");
+    let mut odd = old;
+    odd["teamName"] = json!(7);
+    assert!(read(odd).team_name.is_none());
     reset_for_tests();
 }
 
@@ -2381,17 +2666,10 @@ fn a_tile_never_follows_a_stale_session_file_left_under_its_pid() {
     reset_for_tests();
 }
 
-/// The whole way on the Mac: a tile whose Claude runs under a shell that
-/// didn't `exec` it follows a `/clear` from Claude's own file.
+/// A shell that leads its own session, its pid, and the one of its `sleep`.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_its_child() {
+fn a_session_with_a_child() -> (std::process::Child, u32, u32) {
     use std::os::unix::process::CommandExt;
-    let _serial = serial();
-    reset_for_tests();
-    let config = tempfile::tempdir().unwrap();
-    let claude = tempfile::tempdir().unwrap();
-    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
     // The PTY's child leads its own session, as portable-pty's does.
     let mut command = crate::platform::new_command("/bin/sh");
     command.args(["-c", "sleep 60 & wait"]);
@@ -2402,7 +2680,7 @@ fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_i
             Ok(())
         });
     }
-    let mut child = command.spawn().unwrap();
+    let child = command.spawn().unwrap();
     let root = child.id();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let under = loop {
@@ -2412,6 +2690,74 @@ fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_i
         assert!(std::time::Instant::now() < deadline, "the sleep never showed in the child's session");
         std::thread::sleep(std::time::Duration::from_millis(25));
     };
+    (child, root, under)
+}
+
+/// Its own Claude's file is there but can't be read just then, and a script's
+/// `claude -p` runs under it in the same folder: neither a terminal nor a
+/// Builder is taken there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_claude_of_a_script_is_never_taken_for_the_one_whose_file_cannot_be_read() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let (mut child, root, under) = a_session_with_a_child();
+    record_start(config.path(), "ws", "pty-r", SessionKind::Claude, "/p", Some("r-mine".into())).unwrap();
+    for (id, text) in [("r-mine", "fix the footer"), ("r-script", "a script's question")] {
+        write(&claude.path().join(format!("projects/-p/{id}.jsonl")), &[claude_line("/p", text)]);
+    }
+    let started = chrono::Utc::now().timestamp_millis();
+    let file = |pid: u32, id: &str| {
+        write(&claude.path().join(format!("sessions/{pid}.json")), &[json!({"pid": pid, "sessionId": id, "cwd": "/p", "startedAt": started})])
+    };
+    let own = claude.path().join(format!("sessions/{root}.json"));
+    let builder = crate::builder::LiveClaude {
+        key: "c1".into(),
+        workspace_id: "ws".into(),
+        pty_id: "pty-c1".into(),
+        account: None,
+        conversation: Some("r-mine".into()),
+        started,
+    };
+    let builder_in = || crate::builder_conversation::now_in(&homes, &builder, Some(root), "/p");
+    file(under, "r-script");
+    // Half written, then not readable at all.
+    std::fs::write(&own, "{\"pid\": ").unwrap();
+    assert_eq!(builder_in(), None);
+    assert!(!refresh_title("pty-r", Some(root), &homes).unwrap().followed);
+    std::fs::remove_file(&own).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    assert_eq!(builder_in(), None);
+    let v = refresh_title("pty-r", Some(root), &homes).unwrap();
+    assert_eq!((v.followed, v.cli_session_id.as_deref()), (false, Some("r-mine")));
+    std::fs::remove_dir(&own).unwrap();
+    // Read again: its own. With no file of its own, the one under it.
+    file(root, "r-mine");
+    assert_eq!(builder_in().as_deref(), Some("r-mine"));
+    std::fs::remove_file(&own).unwrap();
+    assert_eq!(builder_in().as_deref(), Some("r-script"));
+    // SAFETY: the session this test started.
+    unsafe {
+        libc::killpg(root as i32, libc::SIGKILL);
+    }
+    let _ = child.wait();
+    reset_for_tests();
+}
+
+/// The whole way on the Mac: a tile whose Claude runs under a shell that
+/// didn't `exec` it follows a `/clear` from Claude's own file.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_its_child() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let (mut child, root, under) = a_session_with_a_child();
     record_start(config.path(), "ws", "pty-u", SessionKind::Claude, "/p", Some("u-old".into())).unwrap();
     write(&claude.path().join("projects/-p/u-old.jsonl"), &[claude_line("/p", "fix the footer")]);
     let started = chrono::Utc::now().timestamp_millis();
@@ -2742,4 +3088,57 @@ fn resume_only_groups_an_unchanged_source_with_a_proven_account_copy() {
     assert!(grouped().is_empty());
     reset_for_tests();
     crate::ai_accounts::test_root::set(None);
+}
+
+/// A team's chat moved to another account while closed, then resumed there:
+/// Claude forks the conversation as after any other move, and the old one is
+/// still known as its earlier copy. The old row keeps where it ran.
+#[test]
+fn a_conversation_moved_before_its_resume_is_still_grouped_with_the_copy_claude_made_of_it() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let cfg = t.config.path();
+    let key = claude_project_key(&t.cwd);
+    let main = t.homes.claude.as_ref().unwrap().join("projects").join(&key);
+    let (parent, child) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let line = |session: &str, from: &str| json!({
+        "type":"user", "cwd":t.cwd, "sessionId":session, "forkedFrom":{"sessionId":from},
+        "message":{"role":"user","content":"Review"}
+    });
+    let old = main.join(format!("{parent}.jsonl"));
+    write(&old, &[line(&parent, "")]);
+    set_mtime_ms(&old, now_ms() - 60_000);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    crate::platform::link(&main, &t.account_dir.join("projects").join(&key)).unwrap();
+    record_start(cfg, "ws", "original", SessionKind::Claude, &t.cwd, Some(parent.clone())).unwrap();
+    rename("original", "Review").unwrap();
+    record_end("original");
+    moved(cfg, &parent, Some(ACCOUNT)).unwrap();
+    record_start_on(cfg, "ws", "moved", SessionKind::Claude, &t.cwd, Some(parent.clone()), Some(ACCOUNT.into())).unwrap();
+    write(&t.account_dir.join("sessions/4242.json"), &[json!({"pid":4242,"sessionId":child})]);
+    write(&main.join(format!("{child}.jsonl")), &[line(&child, &parent)]);
+    assert!(refresh_title("moved", Some(4242), &t.homes).unwrap().followed);
+    let options = conversations(cfg, "ws", &t.folder, &t.homes);
+    assert_eq!(options.len(), 2);
+    let earlier: Vec<_> = options.into_iter().filter(|c| c.earlier_account_copy).map(|c| c.cli_session_id).collect();
+    assert_eq!(earlier, [parent]);
+    reset_for_tests();
+    crate::ai_accounts::test_root::set(None);
+}
+
+/// A file a newer Plyloft wrote is left as it is, and the caller can tell it
+/// from one that may be written at the next try.
+#[test]
+fn a_move_is_not_written_in_a_newer_plyloft_s_file() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_for(dir.path(), "ws");
+    let theirs = json!({ "version": VERSION + 1, "sessions": [{ "id": "r1", "kind": "claude", "cwd": "/p", "startedAt": 5, "cliSessionId": "s-1" }] });
+    write(&path, &[theirs]);
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(moved(dir.path(), "s-1", Some(ACCOUNT)), Err(NEWER_FILE.to_string()));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    reset_for_tests();
 }

@@ -3,12 +3,13 @@
 // the Challenger's comparison, the pick (which then runs the normal Build
 // done), a lane held by its setup, and stopping.
 import { useEffect } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CardDetailPanel } from "../components/CardDetailPanel";
 import { readFileSync } from "node:fs";
 import type { BuildBoth, BuildLane, DoctorReport, KanbanCard, LaneDiff, ToolStatus } from "../ipc";
 import type { Workspace } from "../store/workspaceStore";
 import { useBuilder } from "../store/builderStore";
+import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { useDoctor } from "../store/doctorStore";
 import { useAccount } from "../store/accountStore";
 import { FREE_GATES, setPlanGates } from "./planGates";
@@ -17,6 +18,7 @@ import { useUi } from "../store/uiStore";
 import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { act } from "@testing-library/react";
 import { laneKey } from "../lib/buildBoth";
+import { FOLDER_TRUST_REFUSAL } from "../lib/claudeReviewTrust";
 import { useSettingUp } from "../lib/autoSetUp";
 import { useBuildBoth } from "../store/buildBothStore";
 import { nextFrame, renderUi, screen, waitFor, within } from "./render";
@@ -108,6 +110,12 @@ function bothCard(bb: Partial<BuildBoth>, a: Partial<BuildLane> = {}, b: Partial
 
 const finished = { startedAt: 2, ptyId: null, done: { sha: "s", at: 3 }, verify: { status: "passed", sha: "s", summary: "all 2 step(s) passed", at: 4 } };
 
+const nowBox = () => screen.getByRole("region", { name: "Now" });
+const pickBoth = async (user: ReturnType<typeof open>["user"], name = "Build with both") => {
+  await user.click(within(nowBox()).getByRole("button", { name: "Other ways: Start build" }));
+  await user.click(screen.getByRole("menuitem", { name }));
+};
+
 describe("1.174.3: Resume of one build", () => {
   it("marks that build's session, under its lane key", async () => {
     const before = bothCard({}, { ptyId: null });
@@ -167,12 +175,7 @@ describe("Build with both on a card not built yet", () => {
   // nothing opens it, so the offer must be on the visible surface — the Now
   // box beside Start build, and the card's ⋯. No `hidden: true` here: a
   // button only in the closed run section fails these.
-  const nowBox = () => screen.getByRole("region", { name: "Now" });
   // 1.172.0 (C1; CP-11, CF B4): Build with both is Start build ▾'s other way.
-  const pickBoth = async (user: ReturnType<typeof open>["user"], name = "Build with both") => {
-    await user.click(within(nowBox()).getByRole("button", { name: "Other ways: Start build" }));
-    await user.click(screen.getByRole("menuitem", { name }));
-  };
 
   it("(1.172.0 C1) before the build, Now has Start build ▾ and Plan it first ▾ — two presses, no third", async () => {
     useDoctor.setState({ report: report(true) });
@@ -221,6 +224,30 @@ describe("Build with both on a card not built yet", () => {
       models: { claude: { model: null, reasoning: null }, codex: { model: null, reasoning: null } },
     });
     expect(tauri.callsOf("builder_start")).toHaveLength(0);
+  });
+
+  // `run_compare`: the AI that isn't the card's Builder first, then its own.
+  it.each([["claude", "OpenAI", "Anthropic", "Codex"], ["codex", "Anthropic", "OpenAI", "Claude"]] as const)("says who reads the two builds, on a card %s builds", async (vendor, first, then, ai) => {
+    useDoctor.setState({ report: report(true) });
+    const { user } = open(boardCard("c1", { notes: "Add dark mode", builderVendorPref: vendor }));
+    await pickBoth(user);
+    const sheet = await screen.findByRole("dialog", { name: "Build with both" });
+    // Above what scrolls, so always in sight.
+    expect(sheet.querySelector(".ux-sheet-head")!.textContent).toContain(`${first} receives both builds, to compare them; ${then} does if ${ai} can’t. With no comparison, you read them yourself.`);
+  });
+
+  it("says that a check that is a Claude command reads both builds, and nothing of it without one", async () => {
+    useDoctor.setState({ report: report(true) });
+    for (const claude of [true, false]) {
+      const view = { checks: { needsOk: false, firstTime: false, approved: [], current: [{ claude, text: "/test" }], hash: "h", who: null, changedAt: null }, install: null };
+      const { user, unmount } = open(boardCard("c1", { notes: "Add dark mode" }), {}, { checks_consent_view: () => view });
+      await pickBoth(user);
+      const sheet = await screen.findByRole("dialog", { name: "Build with both" });
+      const says = "With no comparison, you read them yourself. " + (claude ? "Anthropic receives what /test reads in both builds: that check is a Claude session. " : "") + "Choose each build";
+      await waitFor(() => expect(sheet.textContent).toContain(says));
+      await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+      unmount();
+    }
   });
 
   it("asks each build's model first, prefilled from the Builder rows, and starts on the models chosen (CL-8)", async () => {
@@ -517,6 +544,15 @@ describe("a card built by both", () => {
     expect(within(run).getByText("The comparison didn't finish")).toBeTruthy();
     await user.click(within(run).getByRole("button", { name: "Compare again", hidden: true }));
     await waitFor(() => expect(tauri.callsOf("build_both_compare_again")).toHaveLength(1));
+  });
+
+  it("a comparison Claude's trust question stopped opens the step on the Reviewer's account", async () => {
+    useDoctor.setState({ report: report(true) });
+    const stopped = { status: "failed", provider: "claude", error: `The comparison failed: ${FOLDER_TRUST_REFUSAL}` } as const;
+    const card = { ...bothCard({ compare: stopped }, finished, finished), accounts: { claude: { challenger: "aaaa1111" } } };
+    const { tauri } = open(card, {}, { claude_review_trust_status: { folder: "/cfg/claude-sessions", trusted: false } });
+    expect(await within(builds()).findByText(/Claude needs to trust Plyloft's review folder/)).toBeTruthy();
+    expect(tauri.callsOf("claude_review_trust_status").slice(-1)[0]?.args).toEqual({ account: "aaaa1111" });
   });
 
   it("a Codex build whose own conversation can't be found says so and offers Start fresh (walk J1)", async () => {
@@ -922,5 +958,171 @@ describe("the two builds side by side, round 2 (CL-8)", () => {
     await user.click(openA);
     const sheet = await screen.findByRole("dialog", { name: "Claude's build — its changes" });
     expect(sheet.textContent).toContain("longer than 4 MiB, so big.txt shows no lines here");
+  });
+});
+
+describe("the Claude account of Claude's build", () => {
+  const account = (id: string | null, name: string, extra: object = {}) => ({ id, name, signedIn: "yes", isCurrent: false, folder: null, continueOnExplained: true, ...extra });
+  const main = account(null, "Main", { isCurrent: true });
+  const work = account("aaaa1111", "Work");
+  const C = "0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b13";
+  const ended = (a: Partial<BuildLane> = {}) => bothCard({}, { startedAt: 2, ptyId: null, sessionLost: true, claudeSessionId: C, ...a }, { startedAt: 2, ptyId: "pb" });
+  const checked = { conversationId: C, firstTime: false, from: "aaaa1111" };
+  const show = async (card: KanbanCard, rows: object[], fixtures: Record<string, unknown> = {}) => {
+    useDoctor.setState({ report: report(true) });
+    useClaudeAccounts.setState({ rows: null });
+    const r = open(card, {}, {
+      ai_accounts_list: () => rows, build_both_start: () => bothCard({}), build_both_lane_resume: () => card, build_both_lane_start_fresh: () => card,
+      continue_on_check: checked, continue_on_close: checked, continue_on_link: null, ...fixtures,
+    });
+    await waitFor(() => expect(useClaudeAccounts.getState().rows).toHaveLength(rows.length));
+    return r;
+  };
+  const sheetOf = async (r: Awaited<ReturnType<typeof show>>) => {
+    await pickBoth(r.user);
+    return within(await screen.findByRole("dialog", { name: "Build with both" }));
+  };
+  const laneA = () => within(runSection().querySelector<HTMLElement>('[data-ply-build-both-lane="a"]')!);
+  const button = (name: string) => laneA().getByRole<HTMLButtonElement>("button", { name, hidden: true });
+  afterEach(() => {
+    act(() => { useBuildBoth.getState().cancelStart(); useClaudeAccounts.setState({ rows: null }); useBuilder.getState().setSessionBlocks({}); });
+  });
+
+  it("is chosen before the start, and the one new sessions start on is the first choice", async () => {
+    const r = await show(boardCard("c1", { notes: "x" }), [main, work]);
+    const sheet = await sheetOf(r);
+    const pick = sheet.getByRole<HTMLSelectElement>("combobox", { name: "Account (Claude)" });
+    expect(pick.value).toBe("main");
+    await r.user.selectOptions(pick, "aaaa1111");
+    await r.user.click(sheet.getByRole("button", { name: "Start both builds" }));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_start")).toHaveLength(1));
+    expect(r.tauri.callsOf("build_both_start")[0].args.account).toBe("aaaa1111");
+  });
+
+  it("starts from the one chosen for the card's Builder", async () => {
+    const r = await show(boardCard("c1", { notes: "x", accounts: { claude: { builder: "aaaa1111" } } }), [main, work]);
+    const sheet = await sheetOf(r);
+    expect(sheet.getByRole<HTMLSelectElement>("combobox", { name: "Account (Claude)" }).value).toBe("aaaa1111");
+  });
+
+  it("with one account shows no choice and sends none", async () => {
+    const r = await show(boardCard("c1", { notes: "x" }), [main]);
+    const sheet = await sheetOf(r);
+    expect(sheet.queryByText(/Account/)).toBeNull();
+    await r.user.click(sheet.getByRole("button", { name: "Start both builds" }));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_start")).toHaveLength(1));
+    expect(r.tauri.callsOf("build_both_start")[0].args).not.toHaveProperty("account");
+  });
+
+  it("doesn't start before the account can be named", async () => {
+    let read!: (rows: object[]) => void;
+    const rows = new Promise<object[]>((done) => { read = done; });
+    useDoctor.setState({ report: report(true) });
+    useClaudeAccounts.setState({ rows: null });
+    const r = open(boardCard("c1", { notes: "x" }), {}, { ai_accounts_list: () => rows, build_both_start: () => bothCard({}) });
+    const sheet = await sheetOf(r as Awaited<ReturnType<typeof show>>);
+    const start = sheet.getByRole<HTMLButtonElement>("button", { name: "Start both builds" });
+    expect([start.disabled, start.title]).toEqual([true, "Reading your Claude accounts…"]);
+    await act(async () => read([main, work]));
+    await waitFor(() => expect(start.disabled).toBe(false));
+    expect(sheet.getByRole<HTMLSelectElement>("combobox", { name: "Account (Claude)" }).value).toBe("main");
+  });
+
+  it("starts all the same when the accounts can't be read", async () => {
+    useDoctor.setState({ report: report(true) });
+    useClaudeAccounts.setState({ rows: null });
+    const r = open(boardCard("c1", { notes: "x" }), {}, { ai_accounts_list: () => { throw "no"; }, build_both_start: () => bothCard({}) });
+    const sheet = await sheetOf(r as Awaited<ReturnType<typeof show>>);
+    await waitFor(() => expect(sheet.getByRole<HTMLButtonElement>("button", { name: "Start both builds" }).disabled).toBe(false), { timeout: 1000 });
+  });
+
+  it("says before the start that one isn't signed in, or that either AI is at its limit", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 20, 14, 0).getTime());
+    const r = await show(boardCard("c1", { notes: "x" }), [main, { ...work, signedIn: "no" }]);
+    act(() => useBuilder.getState().setSessionBlocks({ other: { workspaceId: "w", vendor: "codex", kind: "usageLimit", resetsAt: "3pm" } }));
+    const sheet = await sheetOf(r);
+    const start = sheet.getByRole<HTMLButtonElement>("button", { name: "Start both builds" });
+    expect(sheet.getByText("Codex’s build runs on Codex, which is at its usage limit until 3pm.")).toBeTruthy();
+    expect(start.disabled).toBe(true);
+    await r.user.click(sheet.getByRole("button", { name: "Use it anyway" }));
+    expect(start.disabled).toBe(false);
+    await r.user.selectOptions(sheet.getByRole("combobox", { name: "Account (Claude)" }), "aaaa1111");
+    expect(sheet.getByText("Work isn’t signed in. Sign in to it in Settings, or choose another account for Claude’s build.")).toBeTruthy();
+    expect(start.disabled).toBe(true);
+    await r.user.click(sheet.getByRole("button", { name: "Open Settings" }));
+    expect(useUi.getState().settingsRow).toBe("Work");
+    now.mockRestore();
+  });
+
+  it("is named on the build, and Resume goes on with it", async () => {
+    const r = await show(ended({ account: "aaaa1111" }), [main, work]);
+    expect(laneA().getByText("Builds on Claude (Work)")).toBeTruthy();
+    expect(laneA().getByRole<HTMLSelectElement>("combobox", { name: "Account of Claude’s build", hidden: true }).value).toBe("aaaa1111");
+    expect(laneA().queryByRole("button", { name: "Start fresh", hidden: true })).toBeNull();
+    await r.user.click(button("Resume"));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_lane_resume")).toHaveLength(1));
+    expect(r.tauri.callsOf("build_both_lane_resume")[0].args).not.toHaveProperty("account");
+    expect(r.tauri.callsOf("continue_on_check")).toHaveLength(0);
+  });
+
+  it("another one chosen at Resume takes the conversation along first, and Start fresh doesn't", async () => {
+    const r = await show(ended({ account: "aaaa1111" }), [main, work]);
+    const pick = laneA().getByRole("combobox", { name: "Account of Claude’s build", hidden: true });
+    await r.user.selectOptions(pick, "main");
+    await r.user.click(button("Resume"));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_lane_resume")).toHaveLength(1));
+    const link = r.tauri.callsOf("continue_on_link")[0].args.request;
+    expect(link).toMatchObject({ workspaceId: BOARD_WS, conversationId: C, from: "aaaa1111", to: "main" });
+    // The card says where a build is, not Terminals' record.
+    expect(link).not.toHaveProperty("record");
+    expect(r.tauri.callsOf("build_both_lane_resume")[0].args.account).toBe("main");
+    await r.user.click(button("Start fresh"));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_lane_start_fresh")).toHaveLength(1));
+    expect(r.tauri.callsOf("build_both_lane_start_fresh")[0].args.account).toBe("main");
+    expect(r.tauri.callsOf("continue_on_link")).toHaveLength(1);
+  });
+
+  it("starts nothing when the conversation can't be moved, and says why", async () => {
+    const r = await show(ended({ account: "aaaa1111" }), [main, work], { continue_on_check: () => { throw "This conversation is open in another session. Close it there first."; } });
+    await r.user.selectOptions(laneA().getByRole("combobox", { name: "Account of Claude’s build", hidden: true }), "main");
+    await r.user.click(button("Resume"));
+    expect(await screen.findByText(/open in another session/)).toBeTruthy();
+    expect(r.tauri.callsOf("build_both_lane_resume")).toHaveLength(0);
+  });
+
+  it("never says that a build that worked has no conversation yet", async () => {
+    const r = await show(ended({ account: "aaaa1111" }), [main, work], { continue_on_check: () => { throw "This session has no conversation yet."; } });
+    await r.user.selectOptions(laneA().getByRole("combobox", { name: "Account of Claude’s build", hidden: true }), "main");
+    await r.user.click(button("Resume"));
+    expect(await screen.findByText(/couldn’t find this build’s conversation/)).toBeTruthy();
+    expect(screen.queryByText(/no conversation yet/)).toBeNull();
+  });
+
+  it("starts on another one when its account was removed while it waited for its setup", async () => {
+    const waiting = (a: Partial<BuildLane>) => bothCard({}, a, { startedAt: 2, ptyId: "pb" });
+    const r = await show(waiting({ account: "gone0000" }), [main, work], { build_both_start_lanes: () => waiting({}) });
+    expect(laneA().getByText("The account of Claude’s build was removed from Plyloft. Choose another one.")).toBeTruthy();
+    expect(button("Start this build").disabled).toBe(true);
+    await r.user.selectOptions(laneA().getByRole("combobox", { name: "Account of Claude’s build", hidden: true }), "aaaa1111");
+    await r.user.click(button("Start this build"));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_start_lanes")).toHaveLength(1));
+    expect(r.tauri.callsOf("build_both_start_lanes")[0].args.account).toBe("aaaa1111");
+  });
+
+  it("asks for another one when its account was removed, also with one left", async () => {
+    const r = await show(ended({ account: "gone0000" }), [main]);
+    expect(laneA().getByText("The account of Claude’s build was removed from Plyloft. Choose another one.")).toBeTruthy();
+    expect(button("Resume").disabled).toBe(true);
+    await r.user.selectOptions(laneA().getByRole("combobox", { name: "Account of Claude’s build", hidden: true }), "main");
+    expect(button("Resume").disabled).toBe(false);
+    await r.user.click(button("Start fresh"));
+    await waitFor(() => expect(r.tauri.callsOf("build_both_lane_start_fresh")).toHaveLength(1));
+  });
+
+  it("with one account an ended build is as before", async () => {
+    await show(ended(), [main]);
+    expect(laneA().queryByRole("combobox", { hidden: true })).toBeNull();
+    expect(button("Resume").disabled).toBe(false);
+    expect(laneA().getByText("Claude builds")).toBeTruthy();
   });
 });

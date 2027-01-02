@@ -1,4 +1,10 @@
+import { KeepVersionsFirst } from "./KeepVersionsFirst";
+import { useWallOpen, wallChatIn } from "../store/wallOpen";
 import { useConnect } from "./connect/Workspace";
+import { useWallPanel } from "../store/chatFiles";
+import { useWallFront } from "../hooks/useWallPlace";
+import { isUnder, placeIn } from "../lib/wallPlace";
+import { openCenterMode } from "../store/uiStore";
 import { observeContinueLaunch } from "../store/continueOnActions";
 import { useClaudeChatReadiness } from "../lib/claudeChatReadiness";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,7 +54,7 @@ import { copyMadeToastWords } from "../lib/sameFolder";
 import { listenForFolderChanges } from "../store/folderChanges";
 import { pushToast } from "../store/toastStore";
 import { COPIES_TITLE, NEW_COPY_MENU, NEW_COPY_MENU_HINT } from "../lib/copyWords";
-import { listenForCopies, useCopies, useWorkspaceCopies } from "../store/copiesStore";
+import { listenForCopies, onViewAsked, useCopies, useWorkspaceCopies } from "../store/copiesStore";
 import { teamOpened } from "../store/teamRunStore";
 import { weeklyHint } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccountRows, useWeeklyUsage } from "../store/claudeAccountsStore";
@@ -245,6 +251,7 @@ export function TileGrid({ env, workspace }: Props) {
     window.addEventListener(TILE_SHOWN_EVENT, onShown);
     return () => window.removeEventListener(TILE_SHOWN_EVENT, onShown);
   }, [ws.id, backToGrid]);
+  useEffect(() => onViewAsked(ws.id, (asked) => { setView(asked); backToGrid(); }), [ws.id, backToGrid]);
   // A4's contract: every warmed workspace mounts its own Terminals, and only
   // the one asked answers.
   useEffect(
@@ -338,6 +345,13 @@ export function TileGrid({ env, workspace }: Props) {
 
   const newCopySheet =
     newCopy !== null ? (
+      <KeepVersionsFirst
+        workspaceId={ws.id}
+        onLeft={() => {
+          setNewCopy(null);
+          setNewCopyFrom(null);
+        }}
+      >
       <NewCopySheet
         workspaceId={ws.id}
         env={env}
@@ -364,6 +378,7 @@ export function TileGrid({ env, workspace }: Props) {
           }
         }}
       />
+      </KeepVersionsFirst>
     ) : null;
   const copiesView = (
     <CopiesView workspaceId={ws.id} env={env} onShowTerminals={() => setView("tiles")} />
@@ -634,8 +649,14 @@ export function TileGrid({ env, workspace }: Props) {
     if (showingCopies || expandedTileId) backToGrid();
   }, [showingCopies, expandedTileId, backToGrid]);
   const focusTiles = expandedTileId ? [] : connect.focusTiles;
-  const behind = showingCopies || connect.visible;
-  const canMove = tiles.length > 1 && !behind && !focusTiles.length && !expandedTileId &&
+  // Card 2.2: on the Wall only the terminals are drawn, one in front. All the
+  // rest of this page waits for Terminals, at its place in the tree.
+  const front = useWallFront(ws.id);
+  const onWall = front !== null;
+  const lastChat = useWallOpen((s) => wallChatIn(s, ws.id));
+  const { place: panel } = useWallPanel(ws.id, front, lastChat);
+  const behind = !onWall && (showingCopies || connect.visible);
+  const canMove = tiles.length > 1 && !onWall && !behind && !focusTiles.length && !expandedTileId &&
     !pairOrder && !tiles.some((t) => t.pendingClose);
   const reorder = useTileReorder(ws.id, canMove ? ordered.map((t) => t.id) : [], cols);
   const header = (
@@ -686,6 +707,17 @@ export function TileGrid({ env, workspace }: Props) {
       }
     />
   );
+
+  if (tiles.length === 0 && onWall) {
+    return (
+      <main className="tile-grid-wrap">
+        {layoutPicker}
+        {resumeSheet}
+        {newCopySheet}
+        {connect.sheet}
+      </main>
+    );
+  }
 
   if (tiles.length === 0) {
     // GH #292: an empty Terminals page is one line and two quiet ways to
@@ -768,22 +800,23 @@ export function TileGrid({ env, workspace }: Props) {
 
   return (
     <main className="tile-grid-wrap">
-      {header}
-      {!showingCopies && connect.teamLine}
-      <ReopenSessionsOffer workspaceId={ws.id} variant="bar" offer={reopenOffer} />
-      {!showingCopies && connect.focusBar}
+      {!onWall && header}
+      {!onWall && !showingCopies && connect.teamLine}
+      {!onWall && <ReopenSessionsOffer workspaceId={ws.id} variant="bar" offer={reopenOffer} />}
+      {!onWall && !showingCopies && connect.focusBar}
       {/* 1.180.1: a file a tile's link opened sits on the right of the
           tiles; the body below is always the split's first child, so no
           terminal is ever remounted by it. */}
-      <ReadingSplit workspaceId={ws.id} cwd={ws.cwd}>
+      <ReadingSplit workspaceId={ws.id} cwd={ws.cwd} chats={front} front={onWall ? lastChat : null}>
       <div className="tile-grid-body">
       {/* 1.173.0 A3: Copies is drawn over the grid, which stays mounted and
           only hidden — a terminal is never unmounted to show it. */}
       <div
         onPointerDown={reorder.onPointerDown}
         onKeyDown={reorder.onKeyDown}
-        className={`tile-grid${expandedTileId ? " expanded-mode" : ""}${behind ? " tile-grid--behind" : ""}`}
-        style={focusTiles.length ? { gridTemplateRows: "1fr", gridTemplateColumns: `repeat(${focusTiles.length}, minmax(0, 1fr))` } : gridStyle}
+        className={`tile-grid${expandedTileId ? " expanded-mode" : ""}${behind ? " tile-grid--behind" : ""}${onWall ? " tile-grid--wall" : ""}`}
+        data-front={front?.length}
+        style={onWall ? undefined : focusTiles.length ? { gridTemplateRows: "1fr", gridTemplateColumns: `repeat(${focusTiles.length}, minmax(0, 1fr))` } : gridStyle}
         aria-hidden={behind || undefined}
         inert={behind}
       >
@@ -808,22 +841,28 @@ export function TileGrid({ env, workspace }: Props) {
               position={canMove ? { index: visualOrder?.get(tile.id) ?? index, count: tiles.length } : undefined}
               connectBadge={connect.badges.get(tile.id)}
               claudeReadiness={claudeReadiness.get(tile.id)}
-              onConnect={() => connect.selectTile(tile.id)}
+              onConnect={() => {
+                if (onWall) openCenterMode(ws.id, "terminals");
+                connect.selectTile(tile.id);
+              }}
+              place={placeIn(front, tile.id)}
+              under={isUnder(front, panel, tile.id)}
               hidden={focusTiles.length ? !focusTiles.includes(tile.id) : Boolean(expandedTileId) && tile.id !== expandedTileId}
               span={!focusTiles.length && tile.id === lastShown ? span : undefined}
               comparePair={pairMarkOf(tile.id)}
               comparePartnerId={comparePartnerOf(tile.id)}
-              order={focusTiles.length ? focusTiles.indexOf(tile.id) : visualOrder?.get(tile.id)}
+              current={(front?.length ?? 0) > 1 && tile.id === lastChat}
+              order={front ? Math.max(0, front.indexOf(tile.id)) : focusTiles.length ? focusTiles.indexOf(tile.id) : visualOrder?.get(tile.id)}
             />
           </CentreErrorBoundary>
         ))}
       </div>
-      {connect.overlay}
-      {showingCopies && copiesView}
+      {!onWall && connect.overlay}
+      {!onWall && showingCopies && copiesView}
       {/* 1.177.0 Compare: one line under the tiles, inside the same host, so
           nothing is unmounted; the grid refits by its own ResizeObserver. */}
       {/* 1.179.0: with two pairs, one bar each, stacked here. */}
-      {!showingCopies && (
+      {!onWall && !showingCopies && (
         <CompareBars workspaceId={ws.id} projectName={ws.name} expandedTileId={expandedTileId} onPairHover={setHoverSlot} />
       )}
       </div>

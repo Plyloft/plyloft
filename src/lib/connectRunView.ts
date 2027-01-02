@@ -1,11 +1,13 @@
+import { accountWords, type AccountRows } from "./connectAccounts";
 import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunPick, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
+import { FIX_ROUND_CAP } from "./fixRoundCheck";
 import { modelWords, samePick } from "./connectModels";
 import { FALLBACK_CATALOG, type ModelCatalog } from "./modelCatalog";
 import { STILL_WORDS } from "./connectStill";
 import { waitsForPerson } from "./connectWaking";
-import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
+import { TAKEN_AS_IS, CHECKS_LEFT_OUT, checksLeftOut, checksWords, RUN_LOOK, asksChecksWords, asksToRun, RUN_PAUSED, SLOT_WAITS, stepWoken, WOKEN } from "./teamRunWords";
 
 // What a team's state says to the person, in words. Nothing here decides
 // anything: the backend says what the state is.
@@ -46,7 +48,7 @@ export const moreWords = (more: { wakes: number; hours: number }) =>
   [more.wakes && n(more.wakes, "turn"), more.hours && n(more.hours, "hour")].filter(Boolean).join(" and ");
 
 /** Its own copy is still being made ready: nothing for the person to do. */
-const preparing = (s: RunSlot) => s.state === "toOpen" || s.state === "opening" ||
+export const preparing = (s: RunSlot) => s.state === "toOpen" || s.state === "opening" ||
   (s.state === "held" && s.why === "settingUp") || ((s.state === "toMessage" || s.state === "messaging") && !s.chat);
 
 export type RunTone = "work" | "ok" | "look" | "off";
@@ -85,6 +87,7 @@ const planWaits = (run: TeamRun, now: OnScreen) => {
 
 /** Over, and not done: nobody finished it. */
 const UNDONE: readonly RunLook["what"][] = ["noAnswer", "lost", "blocked", "declined"];
+export const tasksDone = (run: TeamRun) => run.after.filter((a) => a.stage === "done" && !run.look.some((l) => l.task === a.task && UNDONE.includes(l.what))).length;
 /** No task is in anybody's hand, and a place waits for the person: the
  *  backend doesn't call that finished, and it isn't work either. */
 const stands = (run: TeamRun, now: OnScreen) => {
@@ -125,9 +128,13 @@ export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
     return { tone: run.why === "person" || run.why === "pausedAll" || run.why === "quit" ? "off" : "look", head: run.why ? RUN_PAUSED[run.why] : "Paused", detail: parts.join(" ") };
   }
   if (run.ready) {
+    // Green says that something was looked at and went well.
+    const taken = run.after.filter((a) => a.taken).length;
+    const looked = !taken && run.after.some((a) => a.checks === "passed" || a.review === "approve");
+    const chosen = run.after.some((a) => a.stage === "done" && checksLeftOut(run, a)) && `${CHECKS_LEFT_OUT}.`;
     return run.look.length
-      ? { tone: "look", head: `Finished, with ${n(run.look.length, "thing")} to look at`, detail: "" }
-      : { tone: "ok", head: "Ready for you", detail: "Plyloft can’t tell whether the work is right, so have a look." };
+      ? { tone: "look", head: `Finished, with ${n(run.look.length, "thing")} to look at`, detail: chosen || "" }
+      : { tone: looked ? "ok" : "off", head: "Ready for you", detail: ["Plyloft can’t tell whether the work is right, so have a look.", taken && `${n(taken, "task")} taken as ${taken === 1 ? "it is" : "they are"}, not approved.`, chosen].filter(Boolean).join(" ") };
   }
   // Three turns or fewer: worth knowing before it stops by itself.
   const detail = [left <= 3 && `${n(left, "turn")} left.`, run.until && `Stops by itself at ${clock(run.until)}.`].filter(Boolean).join(" ");
@@ -137,18 +144,66 @@ export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
     return { tone: "work", head: `Opening the chats: ${of - opening.length} of ${of}`, detail };
   }
   if (planWaits(run, now) || (allWait(run, now) && !tasksIn(run, now))) return { tone: "look", head: "Waiting for you", detail };
-  const done = run.after.filter((a) => a.stage === "done" && !run.look.some((l) => l.task === a.task && UNDONE.includes(l.what))).length;
+  const done = tasksDone(run);
   const all = tasksIn(run, now);
   if (stands(run, now) || allWait(run, now)) return { tone: "look", head: `Waiting for you: ${done} of ${n(all, "task")} done`, detail };
   return { tone: "work", head: all ? `Working: ${done} of ${n(all, "task")} done` : "Planning the work", detail };
 }
 export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) || stands(run, now) || allWait(run, now) ? "waits" : "working";
 
+/** The chat that has the next step of a task (the work, its review, a fix) was
+ *  only woken for it so far. */
+export const wokenOnly = (items: Item[], task: string | undefined, after?: RunAfter) => {
+  const at = after?.now ?? task;
+  return items.some((i) => i.id === at && i.status === "sent" && i.woken === true);
+};
+
+/** What a chat of a team has in hand: the item it works on, or whose work
+ *  Plyloft looks at, then the next, and the task that belongs to. */
+export function inHand(run: TeamRun, state: Pick<ConnectState, "items" | "before">, slot: string): { item: string; task: string } | null {
+  const place = run.slots.find((s) => s.slot === slot);
+  const mine = (id: string | null | undefined) => !!place?.chat && state.items.some((i) => i.id === id && i.to[0] === place.chat);
+  if (!place || place.part === "lead") return null;
+  if (place.part === "reviewer") {
+    const a = run.after.find((x) => x.stage === "reviewing" && mine(x.now));
+    return a ? { item: a.now!, task: a.task } : null;
+  }
+  // One work at a time: the one not over, then the next.
+  const going = run.after.find((a) => a.slot === slot && a.stage !== "done");
+  if (going) return { item: mine(going.now) ? going.now! : going.task, task: going.task };
+  const next = givenTasks(run, state.items).filter((i) => ["sent", "received", "accepted"].includes(i.status) && i.to[0] === place.chat).pop()?.id ??
+    keptTasks(run, state.before).find((t) => t.slot === slot)?.id;
+  return next ? { item: next, task: next } : null;
+}
+
+/** What a chat of a stopped team does, whatever it had in hand. Null: the team
+ *  goes on. */
+export const pausedWords = (run: TeamRun, chat: string | null | undefined): string | null =>
+  run.state !== "paused" ? null : chat && run.finishing.includes(chat) ? "Finishing its turn" : "Paused";
+
+/** A wake is tried a second time only in a team that works to the end, so only
+ *  there the word for the first one is true until it is over. */
+export function ownWakes(state: ConnectState): ConnectState {
+  const lead = state.run?.slots.find((s) => s.part === "lead")?.chat;
+  const own = (i: Item) => !!lead && (i.kind === "task" ? i.from : i.to[0]) === lead;
+  return state.items.some((i) => i.woken && !own(i)) ? { ...state, items: state.items.map((i) => (i.woken && !own(i) ? { ...i, woken: false } : i)) } : state;
+}
+/** It goes between the chats of a team, and is the team's to pass on. */
+export const inTeam = (run: TeamRun | null | undefined, item: Pick<Item, "status" | "from" | "to">) =>
+  !!run && item.status !== "manual" && [item.from, ...item.to].every((id) => run.slots.some((s) => s.chat === id));
+
 /** Where one task is, in a word or two, and its colour: the only place that
  *  decides them. Green says that all the person asked for was done and went
- *  well. With nothing asked there is nothing to call right: no colour. */
-export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task: string, status: Item["status"] | undefined, after: RunAfter | undefined, waits = false): { words: string; tone: RunTone } {
+ *  well. With nothing asked there is nothing to call right: no colour.
+ *  `waits`: what its chat needs the person for. `woken`: `wokenOnly`. */
+export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task: string, status: Item["status"] | undefined, after: RunAfter | undefined, waits: string | null = null, woken = false): { words: string; tone: RunTone } {
   const looks = run.look.filter((l) => l.task === task).map((l) => l.what);
+  const look = (words: string) => ({ words, tone: "look" as const });
+  const at = taskState(run, looks, status, after, waits, woken);
+  // Its colour is never the person's over words that say all is well.
+  return looks.length && at.tone !== "look" ? look(RUN_LOOK[looks[0]].split(". ")[0]) : at;
+}
+function taskState(run: Pick<TeamRun, "checks" | "slots">, looks: RunLook["what"][], status: Item["status"] | undefined, after: RunAfter | undefined, waits: string | null, woken: boolean): { words: string; tone: RunTone } {
   const look = (words: string) => ({ words, tone: "look" as const });
   if (looks.includes("noAnswer")) return look("No answer");
   if (looks.includes("lost")) return look("Maybe half done");
@@ -158,15 +213,17 @@ export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task:
   if (status === "cancelled" && after && after.stage !== "done") status = undefined;
   if (status === "cancelled") return { words: "Cancelled", tone: "off" };
   if (status === "expired") return look("No answer");
-  if (waits || after?.stage === "asksChecks") return look("Waits for you");
+  if (waits) return look(waits);
+  if (after?.stage === "asksChecks") return look(asksChecksWords(after));
   if (looks.includes("chatEnded")) return look("Its chat ended");
   switch (after?.stage) {
     case "reported": case "checking": return { words: "Being checked", tone: "work" };
-    case "reviewing": return { words: "Being reviewed", tone: "work" };
-    case "fixing": return { words: "Being fixed", tone: "work" };
+    case "reviewing": return woken ? { words: stepWoken("reviewing"), tone: "off" } : { words: "Being reviewed", tone: "work" };
+    case "fixing": return woken ? { words: stepWoken("fixing"), tone: "off" } : { words: "Being fixed", tone: "work" };
   }
   if (after?.stage !== "done" && status !== "completed")
-    return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
+    return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: woken ? WOKEN : "Up next", tone: "off" };
+  if (after?.taken) return { words: TAKEN_AS_IS, tone: "off" };
   if (after?.checks === "failed") return look("Checks failed");
   if (after?.review === "changes") return look("Review found problems");
   const checked = after?.checks === "passed", reviewed = after?.review === "approve";
@@ -176,7 +233,7 @@ export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task:
     : reviewed ? (noCheck ? "Reviewed, not checked" : "Reviewed")
     : noReview ? (noCheck ? "Not checked or reviewed" : "Not reviewed") : "Done, not checked";
   if (looks.includes("noChange")) return look("No changes made");
-  return { words, tone: noCheck || noReview || looks.length ? "look" : checked || reviewed ? "ok" : "off" };
+  return { words, tone: noCheck || noReview ? "look" : checked || reviewed ? "ok" : "off" };
 }
 
 /** Tasks of the team that aren't over: also one reported and still being
@@ -207,6 +264,14 @@ export function placeName(run: TeamRun, slot: RunSlot): string {
   if (slot.part !== "worker") return `${slot.provider}, ${slot.part === "lead" ? "planner" : "reviewer"}`;
   // "Claude 2" would read as another terminal's own name.
   return `${slot.provider}, worker ${run.slots.filter((s) => s.part === "worker").indexOf(slot) + 1}`;
+}
+/** The person's name for a chat, else its place: what it is called where it has no task: on its row, on its tile
+ *  on the Map and, with the Wall on, everywhere else (`store/teamNames.ts`). */
+export function mapName(run: TeamRun, slot: RunSlot): string {
+  if (slot.called) return slot.called;
+  if (slot.part !== "worker") return slot.part === "lead" ? "Planner" : "Reviewer";
+  const workers = run.slots.filter((s) => s.part === "worker");
+  return workers.length > 1 ? `Worker ${workers.indexOf(slot) + 1}` : "Worker";
 }
 export function placeWords(slot: RunSlot): string {
   switch (slot.state) {
@@ -250,8 +315,13 @@ const AGAIN = { do: "again", label: "Try again" } as const;
 
 const HIDDEN = "Its terminal isn’t shown since Plyloft’s window was loaded again. Opening it again ends the turn it is in";
 
-/** Everything in a team that goes on only with the person, once each. */
-export function runNeeds(run: TeamRun): RunNeed[] {
+/** Everything in a team that goes on only with the person, once each.
+ *  `accounts`: to name the one that needs a sign-in, where there are several. */
+export function runNeeds(run: TeamRun, accounts: AccountRows = null): RunNeed[] {
+  const waits = (s: RunSlot, why: SlotWhy) => {
+    const name = why === "signIn" && s.provider === "Claude" && s.account ? accountWords(accounts, s) : null;
+    return SLOT_WAITS[why] + (name ? ` to ${name}` : "");
+  };
   const rows: RunNeed[] = [];
   const row = (key: string, slot: string | null, task: string | null, what: string, press: RunNeed["press"], inTerminal = false) =>
     rows.push({ key, slot, task, what, press, inTerminal });
@@ -263,7 +333,7 @@ export function runNeeds(run: TeamRun): RunNeed[] {
       const key = "place-" + s.slot;
       if (s.state === "gone" && s.why && LOST.includes(s.why) && !s.chat) row(key, s.slot, null, SLOT_WAITS[s.why], [{ do: "again", label: "Open again" }, ...skip]);
       if (s.state !== "held" || !s.why || BY_ITSELF.includes(s.why)) continue;
-      if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN], true);
+      if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, waits(s, s.why), [OPEN], true);
       else if (s.why === "text" || s.why === "sentence" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
       // Plyloft looks again by itself: a press of the same adds nothing.
       else if (s.why === "unclear") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, ...skip]);
@@ -279,6 +349,11 @@ export function runNeeds(run: TeamRun): RunNeed[] {
   }
   for (const a of run.after) {
     if (a.stage !== "asksChecks") continue;
+    const own = asksToRun(a);
+    if (own) {
+      row("checks-" + a.task, a.slot, a.task, `${own.head} ${own.rest}`, [{ do: "runChecks", label: own.yes }, { do: "skipChecks", label: "Don’t run" }]);
+      continue;
+    }
     row("checks-" + a.task, a.slot, a.task, "This task changed the project’s checks. Look at them first: they run on this computer, without the chat’s own prompts",
       [{ do: "runChecks", label: "Run them" }, { do: "skipChecks", label: "Don’t run" }]);
   }
@@ -287,12 +362,12 @@ export function runNeeds(run: TeamRun): RunNeed[] {
   }
   run.look.forEach((l, i) => {
     const after = l.task ? run.after.find((a) => a.task === l.task) : undefined;
-    row(`look-${i}-${l.what}-${l.task ?? l.slot}`, l.slot, l.task, lookWords(l, after), [l.task ? { do: "read", label: "Read" } : OPEN]);
+    row(`look-${i}-${l.what}-${l.task ?? l.slot}`, l.slot, l.task, lookWords(l, after, run), [l.task ? { do: "read", label: "Read" } : OPEN]);
   });
   return rows;
 }
-function lookWords(look: RunLook, after: RunAfter | undefined): string {
-  if (look.what === "checksNotRun" && after?.checks) return checksWords(after);
+function lookWords(look: RunLook, after: RunAfter | undefined, run: TeamRun): string {
+  if (look.what === "checksNotRun" && after?.checks) return checksWords(after, run);
   if ((look.what === "findings" || look.what === "checksFailed") && after?.round) return `${RUN_LOOK[look.what]} after ${n(after.round, "fix", "fixes")}`;
   return RUN_LOOK[look.what];
 }
@@ -310,13 +385,18 @@ export function runNews(run: TeamRun): string | null {
 export const runNewsShort = (run: TeamRun) => !runNews(run) ? ""
   : run.state === "paused" ? "Team paused" : run.look.length ? `Team: ${run.look.length} to look at` : "Team ready";
 
+/** Why an AI that is here can't be in a team, or null. */
+export const launcherWords = (tools: RunTools | null, provider: Provider) => tools?.[provider].state !== "launcher" ? null
+  : `${PROGRAM[provider]} starts from a script here, so a team can’t use it. Reinstall ${PROGRAM[provider]}, then try again.`;
+export const LAUNCHER_TIP = "Plyloft can’t tell which version runs.";
+
 /** The versions Resume or Start has to ask about, and can't do anything with. */
 export function trialsToAsk(tools: RunTools | null, providers: readonly Provider[], given: RunTrials = {}) {
   const ask: { provider: Provider; version: string }[] = [];
   const no: Provider[] = [];
   for (const provider of new Set(providers)) {
     const tool = tools?.[provider];
-    if (tool?.state === "no" || tool?.state === "missing") no.push(provider);
+    if (tool && ["no", "missing", "launcher"].includes(tool.state)) no.push(provider);
     if (tool?.state === "trial" && tool.version && !given[provider]?.newer && given[provider]?.version !== tool.version) ask.push({ provider, version: tool.version });
   }
   return { ask, no };
@@ -356,11 +436,13 @@ export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T,
 }
 
 const listed = (all: string[]) => (all.length > 2 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all.join(" and "));
-/** Who does what, as one says it. A model is named only where one was chosen. */
-export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string, catalog: ModelCatalog = FALLBACK_CATALOG): string {
+/** Who does what, as one says it. A model is named only where one was chosen,
+ *  and the accounts where the chats aren’t all on the one new chats use. */
+export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string, catalog: ModelCatalog = FALLBACK_CATALOG, rows: AccountRows = null): string {
+  const mixed = [c.lead, ...c.workers, ...(c.reviewer ? [c.reviewer] : [])].some((p) => p.account);
   const on = (pick: RunPick) => {
-    const model = modelWords(catalog, pick);
-    return model ? ` (${model})` : "";
+    const words = [mixed && accountWords(rows, pick), modelWords(catalog, pick)].filter(Boolean).join(", ");
+    return words ? ` (${words})` : "";
   };
   const kinds = c.workers.filter((w, i) => c.workers.findIndex((o) => samePick(o, w)) === i);
   const chats = listed(kinds.map((k) => n(c.workers.filter((w) => samePick(w, k)).length, `${k.provider} chat`) + on(k)));
@@ -370,19 +452,148 @@ export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer"
   const extra = c.limits.extra ? ` Up to ${n(c.limits.extra, "more chat")} can join.` : "";
   return `${who}${extra} ${c.place === "copies" ? `Each works in its own copy of the project${branch ? `, made from ${branch}` : ""}.` : "They all work in the project folder."}`;
 }
+/** What no list of texts says, after who receives them. */
+const alsoReads = (one: boolean, who: string) => (one ? `It also receives what the ${who} read in the project.` : `Each also receives what its ${who} read in the project.`);
+/** Who receives what, one sentence for each company, in the order of the work.
+ *  A chat that joins later is on an AI that is here already (`open_chats`),
+ *  and Resume keeps each chat's AI, so this stays true while the team runs. */
+function receiveWords({ lead, workers, reviewer }: Pick<RunConsent, "lead" | "workers" | "reviewer">): string[] {
+  const all = [lead, ...workers, ...(reviewer ? [reviewer] : [])].map((p) => p.provider);
+  return [
+    ...all.filter((p, i) => all.indexOf(p) === i).map((p) => {
+      const plans = p === lead.provider, reviews = p === reviewer?.provider;
+      const what = plans && reviews ? "the goal, every task with its changes, and every report" : plans ? "the goal, every task and every report" : reviews ? "every task and its changes, to review" : `the tasks of its chats${reviewer ? " and what the reviewer found in them" : ""}`;
+      return `${COMPANY[p]} receives ${what}.`;
+    }),
+    alsoReads(all.every((p) => p === all[0]), "chats"),
+  ];
+}
+type Checks = readonly { claude: boolean; text: string }[] | null;
+const claudeChecks = (checks: Checks) => (checks ?? []).filter((c) => c.claude).map((c) => c.text);
+/** A check that is a Claude command is a Claude session, whatever AI builds
+ *  (`verify.rs`); a team leaves those out. `checks`: null while they can't be
+ *  read. "" without one. */
+export function claudeChecksWords(where: string, checks: Checks): string {
+  if (!checks) return `If a check is a Claude command, ${COMPANY.Claude} receives what it reads in ${where}.`;
+  const own = claudeChecks(checks);
+  if (!own.length) return "";
+  return `${COMPANY.Claude} receives what ${own.join(" and ")} ${own.length === 1 ? "reads" : "read"} in ${where}: ${own.length === 1 ? "that check is a Claude session" : "those checks are Claude sessions"}.`;
+}
+/** A company, or both, and all it receives: a row each, never behind Details. */
+export type Receives = { who: string; what: string };
+const row = (who: string, what: (string | false)[]): Receives => ({ who, what: what.filter(Boolean).join(", ") });
+const companiesOf = (all: Provider[]) => all.filter((p, i) => all.indexOf(p) === i);
+const LAST_LINES = "the last lines of a failed check";
+
+/** Cards started together: who builds and who reviews each one. */
+export type CardSides = { builds: Provider; reviews: Provider };
+export function cardsReceive(cards: readonly CardSides[], checks: Checks): Receives[] {
+  const companies = companiesOf(cards.flatMap((c) => [c.builds, c.reviews])), two = companies.length > 1;
+  const own = claudeChecks(checks);
+  const where = cards.length === 1 ? "the card’s copy" : "each card’s copy";
+  const reads = !checks ? "what a check reads, if it is a Claude command" : own.length > 0 && `what ${listed(own)} ${own.length === 1 ? "reads" : "read"} in ${where}`;
+  // Who builds gets a failed check's last lines (`checksDelivery.ts`), and
+  // who reviews that work too (`review_context.rs`).
+  const common = [`what ${two ? "their" : "its"} chats read in the project`, (!checks || checks.length > 0) && LAST_LINES];
+  const rows = companies.map((p) => {
+    const has = cards.filter((c) => c.builds === p || c.reviews === p).length, reviewed = cards.filter((c) => c.reviews === p).length;
+    const texts = `the text of ${n(has, "card")}`, its = has === 1 ? "its" : "their";
+    const mine = !reviewed ? [texts, `${its} review`]
+      : reviewed === has ? [`${texts} and ${its} changes`]
+      : [texts, `the changes of ${reviewed}`, `the review of the other${has - reviewed === 1 ? "" : ` ${has - reviewed}`}`];
+    return row(COMPANY[p], [...mine, ...(two ? [] : common), p === "Claude" && reads]);
+  });
+  if (two) rows.push(row("Both", common));
+  if (reads && !companies.includes("Claude")) rows.push(row(COMPANY.Claude, [reads]));
+  return rows;
+}
+/** Who reviews them, when the card's own AI may be the only one here. */
+function reviewerOf(cards: readonly CardSides[]): string {
+  const reviewers = companiesOf(cards.map((c) => c.reviews)), [one] = reviewers;
+  if (!cards.some((c) => c.builds === c.reviews)) return reviewers.length === 1 ? one : "the other AI";
+  return companiesOf(cards.flatMap((c) => [c.builds, c.reviews])).length === 1 ? `another ${one} chat` : "another chat";
+}
+/** What Create and start opens, in one line. */
+export function cardsStartWords(cards: readonly CardSides[], atOnce: number): string {
+  const many = cards.length, by = companiesOf(cards.map((c) => c.builds));
+  const chats = listed(by.map((p) => n(cards.filter((c) => c.builds === p).length, `${p} chat`)));
+  const pace = atOnce >= many ? " now" : atOnce === 1 ? ", one at a time," : `, ${atOnce} at a time,`;
+  return `${chats} ${many === 1 ? "builds it" : "build them"}${pace} and ${reviewerOf(cards)} reviews ${many === 1 ? "it" : "them"}, with your plans. Nothing is shipped.`;
+}
+/** The rest of what Create and start does, for who wants to read it. */
+export function cardsMoreWords(cards: readonly CardSides[], checks: Checks, byItself: boolean): string[] {
+  const own = claudeChecks(checks), any = !checks || checks.length > 0;
+  return [
+    `When a chat finishes, Plyloft presses Finish and check once: ${any ? "your checks run and " : ""}${reviewerOf(cards)} reviews the changes.`,
+    byItself ? `If the review asks for changes, the chat gets up to ${FIX_ROUND_CAP} more rounds, each with another review.` : "If the review asks for changes, the card waits for you, as you set.",
+    any && "If a check fails, the end of what it printed goes to the chat that built the card, and to the one that reviews it if it reviews that work.",
+    !checks ? "A check that is a Claude command runs as a Claude chat." : own.length > 0 && `${listed(own)} ${own.length === 1 ? "runs as a Claude chat" : "run as Claude chats"}.`,
+    "Claude and Codex still ask you for permissions.",
+  ].filter((w) => w !== false);
+}
+
+/** Build with both: who reads the two builds. `run_compare` asks the AI that
+ *  isn't the card's Builder, then the Builder's own; when neither can, or one
+ *  build has no result, the person is left with them. */
+export function bothReceiveWords(builder: Provider): string {
+  const first: Provider = builder === "Codex" ? "Claude" : "Codex";
+  return `${COMPANY[first]} receives both builds, to compare them; ${COMPANY[builder]} does if ${first} can’t. With no comparison, you read them yourself.`;
+}
+
+/** Both texts below say it, in sight, before Start. */
+const codexCommits = (c: Pick<RunConsent, "workers" | "place">) => c.place === "copies" && c.workers.some((w) => w.provider === "Codex");
+const CODEX_WRITES = "without asking, so it can write to the project’s Git data and to every branch Plyloft made here, your cards’ too, but not to your own branches.";
+
+/** What a page adds to its Start, from the words it has on screen. Without it
+ *  Codex asks before it commits: `codexCommits` is never set from the team. */
+export const readOn = (shown: string): Pick<RunConsent, "codexCommits"> => (shown.includes(CODEX_WRITES) ? { codexCommits: true } : {});
+
 /** What the person agrees to with Start, and nothing that isn't the case. */
 export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks" | "place">): string {
   const all = [c.lead, ...c.workers, ...(c.reviewer ? [c.reviewer] : [])];
-  const others = c.reviewer && ![c.lead, ...c.workers].some((w) => w.provider === c.reviewer?.provider);
   return [
     "Uses your plan.",
     c.place === "copies" && "Each chat commits its work in its own copy.",
-    c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
-    c.reviewer && others && `${COMPANY[c.reviewer.provider]} receives the changes to review.`,
+    codexCommits(c) && `Codex can commit there ${CODEX_WRITES}`,
+    c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. If one fails, the end of what it printed goes to the chat that did the task.",
+    ...receiveWords(c),
     "Claude and Codex still ask you for permissions.",
     all.some((w) => w.provider === "Claude") && "Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens.",
     "Nothing is merged or published.",
   ].filter(Boolean).join(" ");
+}
+/** The same, apart: what stays in sight, who receives what, and the rest. */
+export function agreeParts(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks" | "place">): { says: string[]; receives: Receives[]; more: string[] } {
+  const { lead, workers, reviewer } = c;
+  const all = [lead, ...workers, ...(reviewer ? [reviewer] : [])].map((p) => p.provider);
+  const companies = companiesOf(all), two = companies.length > 1, claude = companies.includes("Claude");
+  // Every chat of a team reads its messages, on any AI.
+  const common = ["the team’s messages", `what ${two ? "their" : "its"} chats read in the project`];
+  const receives = companies.map((p) => {
+    const plans = p === lead.provider, reviews = p === reviewer?.provider, works = workers.some((w) => w.provider === p);
+    return row(COMPANY[p], [
+      ...(plans && reviews ? ["the goal", "every task with its changes", "every report"] : plans ? ["the goal", "every task", "every report"]
+        : reviews ? ["every task and its changes"] : ["the tasks of its chats", !!reviewer && "what the review found in them"]),
+      works && c.checks && LAST_LINES,
+      ...(two ? [] : common),
+    ]);
+  });
+  if (two) receives.push(row("Both", common));
+  return {
+    says: [
+      "Uses your plans. Nothing is merged or published.",
+      c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
+      codexCommits(c) && `Codex can commit in its copy ${CODEX_WRITES}`,
+      claude && "Claude uses Plyloft’s tools for the team without asking.",
+    ].filter((w) => w !== false),
+    receives,
+    more: [
+      c.place === "copies" && "Each chat commits its work in its own copy.",
+      c.checks && "If a check fails, the end of what it printed goes to the chat that did the task.",
+      "Claude and Codex still ask you for permissions.",
+      claude && "With Plyloft’s tools Claude reads the team’s messages, reports and gives tasks, in the chats this team opens.",
+    ].filter((w) => w !== false),
+  };
 }
 /** What a number of turns is good for. */
 export function wakesWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {

@@ -6,7 +6,13 @@ import { CHECKS_UNFINISHED_SENTENCE, CHECKS_UNFINISHED_WORD, RUN_CHECKS_LABEL, R
 import { useWorkspaces } from "../store/workspaceStore";
 import { MEMORY_WAIT_SENTENCE, queuedWords } from "../lib/checkQueue";
 import { CheckStartAnyway } from "./CheckStartAnyway";
+import { checksPick } from "../lib/cardAccounts";
+import { accountWords } from "../lib/connectAccounts";
+import { accountNamesShown } from "../lib/claudeAccountNames";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { CardAccountAsk, useCardAccounts } from "./CardAccountAsk";
 import {
+  projectConfigGet,
   verifyRevealLog,
   type KanbanCard,
   type VerifyStepResult,
@@ -49,6 +55,27 @@ const STATUS_WORD: Record<string, { word: string; dot: RunState }> = {
   skipped: { word: "Skipped", dot: "empty" },
   legacy: { word: "Not recorded", dot: "empty" },
 };
+
+/** A choice on the card wouldn't move the Builder that is there. */
+const CHECKS_ON_BUILDERS = "The checks use the account the Builder is on. Another one is chosen where you continue the Builder or start it fresh.";
+
+/** Whether one of the project's checks is Claude's: it runs on the account of
+ *  the card's Builder. Read only where there are several accounts. */
+function useClaudeStep(workspaceId: string): boolean {
+  const several = accountNamesShown(useClaudeAccountRows());
+  const [found, setFound] = useState<string | null>(null);
+  useEffect(() => {
+    if (!several) return;
+    let live = true;
+    void projectConfigGet(workspaceId)
+      .then((config) => live && setFound(config?.verifyPipeline?.some((step) => step.kind === "slash_command") ? workspaceId : null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [workspaceId, several]);
+  return several && found === workspaceId;
+}
 
 /**
  * v1.10.x (Phase B): inline verify pipeline view inside CardDetailPanel.
@@ -99,6 +126,12 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
     verifyStatus !== "running" &&
     verifyStatus !== "legacy" &&
     card.shipStatus !== "shipped";
+
+  const claudeStep = useClaudeStep(card.workspaceId);
+  const { pick, ofBuilder } = checksPick(card);
+  const accounts = useCardAccounts(card, [{ role: "builder", vendor: "claude", pick, elsewhere: ofBuilder ? CHECKS_ON_BUILDERS : undefined }], claudeStep && canStart);
+  const ask = accounts.question;
+  const claudeOn = claudeStep && pick.account ? accountWords(accounts.rows, pick) : null;
 
   const lastEntry = card.verifyHistory?.[card.verifyHistory.length - 1] ?? null;
   // The live/recent run when the registry has one; after a relaunch, the
@@ -153,8 +186,8 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
           <CBtn
             tone="quiet"
             onClick={onVerify}
-            disabled={!canStart}
-            title={RUN_CHECKS_TITLE}
+            disabled={!canStart || ask !== null}
+            title={claudeOn ? `${RUN_CHECKS_TITLE}. Claude's step runs on ${claudeOn}.` : RUN_CHECKS_TITLE}
             reason={card.shipStatus === "shipped" ? "This card shipped; its checks are done." : null}
           >
             {verifyStatus === "failed" ? "Run the checks again" : RUN_CHECKS_LABEL}
@@ -175,6 +208,8 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
           </CBtn>
         )}
       </div>
+
+      {ask && <CardAccountAsk card={card} question={ask} />}
 
       {/* Skills hub H5 (R12 AC): a skill whose one copy the Builder edited had
           the other brought in line before the checks ran on this tree. */}

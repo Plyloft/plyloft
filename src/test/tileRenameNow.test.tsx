@@ -273,6 +273,37 @@ describe("a box under which something always changes", () => {
   }, 20_000);
 });
 
+it("what a new Claude draws counts as an answer once something was sent to it from elsewhere, not before", async () => {
+  const rule = "─".repeat(60);
+  const box = [rule, "❯", rule, "  ? for shortcuts"];
+  termRows = 6;
+  screenRows = ["Welcome back", "", ...box];
+  act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+  const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" screenTileId="t1" />, {
+    fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null },
+  });
+  view.tauri.allowUnhandled();
+  await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
+  const at = () => useTiles.getState().getTileByPtyId("pty-1")!.readiness!.lastOutputAt;
+  const draws = async (row: string) => {
+    act(() => {
+      screenRows = [row, "", ...box];
+      view.tauri.emit("pty://data", { id: "pty-1", data: bytes(row) });
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 1_200)));
+  };
+  await draws("Welcome back");
+  const first = at();
+  await draws("Welcome back *");
+  expect(at()).toBe(first);
+  act(() => useTiles.getState().markSubmitted("pty-1"));
+  const sentAt = useTiles.getState().getTileByPtyId("pty-1")!.submittedAt!;
+  // Its answer never comes in the same millisecond.
+  await new Promise((r) => setTimeout(r, 5));
+  await draws("⏺ Blue.");
+  expect(at()).toBeGreaterThan(sentAt);
+}, 15_000);
+
 describe("a member's tile name reaches the CLI", () => {
   it("is typed at an idle, empty prompt right away, with no output in between", async () => {
     screenRows = IDLE;

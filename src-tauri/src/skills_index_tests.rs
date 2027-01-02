@@ -21,10 +21,9 @@ fn twin_skill(base: &Path, name: &str, description: &str) {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(["-c", "core.autocrlf=false", "-c", "user.email=t@e", "-c", "user.name=t"])
         .args(args)
-        .current_dir(cwd)
         .output()
         .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -161,9 +160,8 @@ fn tree_ids_follow_the_repositorys_attributes_and_autocrlf() {
     std::fs::write(dir.join("i.dat"), [b"\x01".as_slice(), &b"\r\n".repeat(200)].concat()).unwrap();
     // A DOS end-of-file byte isn't held against a text file.
     std::fs::write(dir.join("j.txt2"), [b"\x01".as_slice(), &b"x".repeat(130), b"\r\n\x1a"].concat()).unwrap();
-    let add = crate::platform::git_command()
+    let add = crate::platform::git_command(repo)
         .args(["-c", "core.autocrlf=true", "-c", "core.safecrlf=false", "add", "-A"])
-        .current_dir(repo)
         .output()
         .unwrap();
     assert!(add.status.success(), "{}", String::from_utf8_lossy(&add.stderr));

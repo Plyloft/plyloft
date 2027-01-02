@@ -153,12 +153,11 @@ pub fn put_back_locked(
         let dir = crate::build_both::variant_dir(card_id);
         // N16: the lane's own record of its folder, never a lookup by name.
         let path = crate::worktrees::recorded_worktree_path(ws_cwd, &dir, Some(&lane_b.worktree_path));
-        if path.is_dir() {
-            let _ = crate::worktrees::commit_pending_in_worktree(
-                &path,
-                &crate::commit_message::set_aside_subject("Codex", &card.title),
-            );
-        }
+        let saved = if path.is_dir() {
+            crate::worktrees::save_before_trash(&path, &crate::commit_message::set_aside_subject("Codex", &card.title))
+        } else {
+            Ok(())
+        };
         // Try it (TI-2): the set-aside build's preview stops with it.
         crate::try_session::stop_card_try_sessions(
             workspace_id,
@@ -166,7 +165,7 @@ pub fn put_back_locked(
             Some(crate::build_both::LANE_B),
             crate::try_session::TryStopReason::Discard,
         );
-        crate::build_both::archived_lane(&lane_b, crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths))
+        crate::build_both::archived_lane(&lane_b, saved.and_then(|_| crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths)))
     });
     // Challenger P3-1: whatever the card says, a conversation still live
     // for it in this process is ended.

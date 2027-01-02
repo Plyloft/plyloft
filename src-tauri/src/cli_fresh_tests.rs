@@ -325,3 +325,17 @@ fn a_tiles_quick_exit_is_a_failure_only_on_a_certain_answer() {
     // A cached file that is gone from disk certainly doesn't start.
     assert_eq!(start_verdict(Cli::Claude, &starts, disk(&[]), false), StartVerdict::Fails);
 }
+
+/// What a team asks about before Start is the program its chats then open.
+#[test]
+fn the_question_before_a_team_finds_the_program_as_its_chats_do() {
+    let fresh = include_str!("cli_fresh.rs");
+    let body = |source: &'static str, name: &str| {
+        let from = &source[source.find(name).unwrap_or_else(|| panic!("{name}"))..];
+        from[..from.find("\n}\n").unwrap()].to_owned()
+    };
+    assert!(body(fresh, "pub(crate) fn tile_program(").contains("program_now(cli, TILE_SPAWN)?"));
+    assert!(body(fresh, "pub async fn cli_fresh_check(").contains("program_now(cli, TILE_CHECK)?"));
+    let asked = body(include_str!("connect/run/commands.rs"), "pub(crate) fn connect_run_tools(");
+    assert!(asked.contains("waiting(|| program_now(cli, TILE_CHECK))") && !asked.contains("shell_env::"), "{asked}");
+}

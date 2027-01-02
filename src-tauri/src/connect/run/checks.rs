@@ -195,7 +195,11 @@ fn looks(r: &Room) -> Vec<String> {
 
 /// A run that is on over two chats of a test room, for the tests of others.
 pub(in crate::connect) fn team_of(r: &mut Room, lead: &str, worker: &str) {
-    r.control(Action::StartRun { consent: consent(|v| v["workers"] = workers(0, 1)) }).unwrap();
+    let read = consent(|v| {
+        v["workers"] = workers(0, 1);
+        v["codexCommits"] = json!(true);
+    });
+    r.control(Action::StartRun { consent: read }).unwrap();
     for (part, chat) in [(Part::Lead, lead), (Part::Worker, worker)] {
         let pty = r.peer(chat).unwrap().pty.clone();
         let place = r.run.as_mut().unwrap().slots.iter_mut().find(|s| s.part == part).unwrap();
@@ -1162,6 +1166,387 @@ fn a_runs_file_from_1_191_0_still_opens() {
     hub.shutdown();
 }
 
+/// Every chat at its prompt, long enough to say that the team is ready.
+fn rests(r: &mut Room) {
+    beat(r, ChatState::YourTurn);
+    r.expire(now());
+    if let Some(at) = &mut r.run.as_mut().unwrap().moment.lead_free {
+        *at -= 61_000;
+    }
+    r.expire(now());
+}
+/// A team whose one task went well, was reviewed and was read.
+fn finished(r: &mut Room) -> String {
+    start(r, |v| v["reviewer"] = chosen("Codex"));
+    go(r);
+    let worker = of(r, Part::Worker);
+    let key = give(r, &worker, "Fix it").unwrap();
+    take(r, &key);
+    done(r, &key, None).unwrap();
+    let a = r.after_of(&key).unwrap();
+    (a.stage, a.checks, a.review) = (Stage::Done, Some(Checks::Passed), Some(Verdict::Approve));
+    read(r);
+    rests(r);
+    r.changed();
+    key
+}
+/// Plyloft is closed and opened again.
+fn reopened(dir: &TempDir, hub_: Hub) -> (Hub, Room) {
+    hub_.shutdown();
+    let hub = hub(dir);
+    let seen = hub.apply(WS, Action::View, None).unwrap();
+    (hub, seen)
+}
+
+#[test]
+fn a_finished_team_is_still_finished_after_a_restart_and_nothing_of_it_starts() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    let key = within(&one, finished);
+    let before = within(&one, |r| view(r).clone());
+    assert!(before.ready && before.look.is_empty());
+    let (two, seen) = reopened(&dir, one);
+    let after = view(&seen);
+    assert_eq!((after.state, &after.why, after.ready), ("finished", &None, true));
+    assert_eq!((&after.look, &after.after, after.used.wakes), (&before.look, &before.after, before.used.wakes));
+    assert!(after.todo.is_empty() && after.blocks.is_empty() && after.until.is_none());
+    // Its task keeps its words, and its chats can still be opened again.
+    assert!(seen.before.iter().any(|k| k.id == key && k.state == "completed"));
+    assert!(after.slots.iter().filter(|s| !s.closed).all(|s| s.conversation.is_some()));
+    // No beat, page or window takes a step of it.
+    assert!(!two.goes_on() && !two.going_on(WS));
+    within(&two, |r| {
+        for _ in 0..3 {
+            rests(r);
+            assert!(view(r).todo.is_empty() && r.nodes.is_empty() && run(r).used.wakes == before.used.wakes);
+        }
+        assert!(r.control(claim(&slot(r, Part::Lead).slot)).is_err());
+    });
+    // And once more.
+    let (three, seen) = reopened(&dir, two);
+    assert!(view(&seen).state == "finished" && view(&seen).ready);
+    three.shutdown();
+}
+
+#[test]
+fn what_was_left_to_look_at_is_still_there_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, |r| {
+        let key = finished(r);
+        r.after_of(&key).unwrap().checks = Some(Checks::Failed);
+        r.run.as_mut().unwrap().note("blocked", Some(key), None);
+        rests(r);
+        r.changed();
+    });
+    let before = within(&one, |r| view(r).clone());
+    assert!(before.ready && before.look.len() == 2);
+    let (two, seen) = reopened(&dir, one);
+    assert_eq!((view(&seen).state, view(&seen).ready, &view(&seen).look), ("finished", true, &before.look));
+    two.shutdown();
+}
+
+#[test]
+fn a_finished_team_goes_on_only_with_the_persons_press_and_is_then_like_any_other() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, finished);
+    let (two, _) = reopened(&dir, one);
+    two.apply(WS, resume(0, 0), None).unwrap();
+    within(&two, |r| {
+        r.expire(now());
+        assert_eq!(next(r).map(|n| n.1), Some("reopen"));
+        assert!(view(r).state == "on" && !view(r).ready);
+    });
+    // Closed half way, it isn't the finished one of before.
+    let (three, seen) = reopened(&dir, two);
+    assert_eq!((view(&seen).state, view(&seen).why.as_deref(), view(&seen).ready), ("paused", Some("quit"), false));
+    three.shutdown();
+}
+
+#[test]
+fn a_team_that_wasnt_finished_is_paused_after_a_restart_as_before() {
+    type Change = fn(&mut Room);
+    let cases: [(&str, Change, &str); 6] = [
+        ("who plans works", |r| beat(r, ChatState::Working), "quit"),
+        ("a task is out", |r| { let w = of(r, Part::Worker); give(r, &w, "More").unwrap(); }, "quit"),
+        ("a report nobody read", |r| r.run.as_mut().unwrap().after[0].told = false, "quit"),
+        ("its checks ask the person", |r| r.run.as_mut().unwrap().after[0].stage = Stage::AsksChecks, "quit"),
+        ("a place waits for the person", |r| r.run.as_mut().unwrap().slots[1].state = SlotState::Held, "quit"),
+        ("the person stopped it", |r| r.pause_run("person"), "person"),
+    ];
+    for (name, change, why) in cases {
+        let dir = TempDir::new().unwrap();
+        let one = hub(&dir);
+        within(&one, |r| {
+            finished(r);
+            change(r);
+            r.expire(now());
+            r.changed();
+        });
+        let (two, seen) = reopened(&dir, one);
+        assert_eq!((view(&seen).state, view(&seen).why.as_deref(), view(&seen).ready), ("paused", Some(why), false), "{name}");
+        two.shutdown();
+    }
+}
+
+/// Cards on the way, each at `steps`.
+fn with_cards(r: &mut Room, steps: &[cards::CardStep]) {
+    let cards: Vec<_> = steps.iter().map(|step| cards::OneCard { id: id(), step: *step }).collect();
+    r.card_run = Some(serde_json::from_value(json!({"proposal": id(), "cards": cards, "atOnce": 1, "afterMerge": false, "hours": 1})).unwrap());
+    r.expire(now());
+    r.changed();
+}
+fn cards_now(r: &Room) -> (Option<String>, Vec<cards::CardStep>) {
+    let run = r.card_run.as_ref().unwrap();
+    (run.why.clone(), run.cards.iter().map(|c| c.step).collect())
+}
+
+/// The team's tasks and the cards started from its proposal are apart: no card
+/// is a task of it, and nothing of a card comes back to its chats.
+#[test]
+fn a_finished_team_and_cards_still_to_do_are_each_as_they_were_after_a_restart() {
+    use cards::CardStep::*;
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, |r| {
+        finished(r);
+        with_cards(r, &[Ready, Working, Waiting]);
+    });
+    assert!(within(&one, |r| view(r).ready));
+    let (two, seen) = reopened(&dir, one);
+    assert_eq!((view(&seen).state, &view(&seen).why, view(&seen).ready), ("finished", &None, true));
+    // Not one of them is lost or taken for done, and none goes on by itself.
+    assert_eq!(cards_now(&seen), (Some("quit".into()), vec![Ready, NeedsYou, Waiting]));
+    assert!(!two.goes_on() && !two.going_on(WS));
+    // And once more, with nothing pressed.
+    let (three, seen) = reopened(&dir, two);
+    assert_eq!((view(&seen).state, cards_now(&seen)), ("finished", (Some("quit".into()), vec![Ready, NeedsYou, Waiting])));
+    // The cards go on by their own press: no chat of the team opens for it.
+    let seen = three.apply(WS, Action::ResumeCards { hours: None }, None).unwrap();
+    assert_eq!((cards_now(&seen).0, view(&seen).state), (None, "finished"));
+    within(&three, |r| {
+        let next = r.card_run.as_ref().unwrap().cards[2].id.clone();
+        r.control(Action::CardStep { id: next, step: Starting }).unwrap();
+        rests(r);
+        assert!(view(r).todo.is_empty() && r.nodes.is_empty());
+    });
+    let (four, seen) = reopened(&dir, three);
+    assert_eq!((view(&seen).state, cards_now(&seen).1), ("finished", vec![Ready, NeedsYou, NeedsYou]));
+    // The project put away and back.
+    four.put_down(WS);
+    let seen = four.apply(WS, Action::View, None).unwrap();
+    assert_eq!((view(&seen).state, cards_now(&seen).1), ("finished", vec![Ready, NeedsYou, NeedsYou]));
+    four.shutdown();
+}
+
+#[test]
+fn a_team_half_way_is_paused_after_a_restart_also_where_its_cards_are_over() {
+    use cards::CardStep::*;
+    for steps in [[Working, Waiting], [Ready, Merged]] {
+        let dir = TempDir::new().unwrap();
+        let one = hub(&dir);
+        within(&one, |r| {
+            finished(r);
+            let w = of(r, Part::Worker);
+            give(r, &w, "More").unwrap();
+            with_cards(r, &steps);
+        });
+        let (two, seen) = reopened(&dir, one);
+        assert_eq!((view(&seen).state, view(&seen).why.as_deref(), view(&seen).ready), ("paused", Some("quit"), false));
+        two.shutdown();
+    }
+}
+
+/// Ready by today's rules, as its place is empty: the task is still to be done.
+#[test]
+fn a_task_left_half_way_by_a_chat_that_ended_is_never_finished_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, |r| {
+        finished(r);
+        let worker = of(r, Part::Worker);
+        let key = give(r, &worker, "More").unwrap();
+        take(r, &key);
+        r.set_aside(&worker);
+        r.expire(now());
+        read(r);
+        rests(r);
+        assert!(view(r).ready && looks(r).contains(&"chatEnded".to_string()));
+        r.changed();
+    });
+    let (two, seen) = reopened(&dir, one);
+    assert_eq!((view(&seen).state, view(&seen).why.as_deref(), view(&seen).ready), ("paused", Some("quit"), false));
+    two.shutdown();
+}
+
+#[test]
+fn a_task_given_right_before_the_quit_is_not_forgotten() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, |r| {
+        finished(r);
+        let worker = of(r, Part::Worker);
+        // No beat comes between the two.
+        give(r, &worker, "More").unwrap();
+        r.changed();
+    });
+    let (two, seen) = reopened(&dir, one);
+    assert_eq!((view(&seen).state, view(&seen).why.as_deref()), ("paused", Some("quit")));
+    two.shutdown();
+}
+
+#[test]
+fn a_chat_the_person_closed_stays_out_of_a_finished_team() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, |r| {
+        finished(r);
+        r.run.as_mut().unwrap().slots.iter_mut().filter(|s| s.part == Part::Reviewer).for_each(|s| {
+            s.leave("closed");
+            s.closed = true;
+        });
+        rests(r);
+        r.changed();
+    });
+    let (two, seen) = reopened(&dir, one);
+    assert_eq!(view(&seen).state, "finished");
+    assert!(view(&seen).slots.iter().all(|s| (s.state == SlotState::Gone) == (s.part == Part::Reviewer)));
+    two.shutdown();
+}
+
+#[test]
+fn a_project_put_away_with_its_team_finished_comes_back_finished() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, finished);
+    one.put_down(WS);
+    let seen = one.apply(WS, Action::View, None).unwrap();
+    assert_eq!((view(&seen).state, &view(&seen).why), ("finished", &None));
+    one.shutdown();
+}
+
+/// The file of 1.192.0: nothing in it says whether the team was finished.
+/// `why` is "quit" where that version opened it once more after the end.
+const OVER: &str = r#"{"version":1,"workspaces":{"proj-1":{"savedAt":SAVED,"cards":null,"team":{
+  "id":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b11","goal":"Fix the footer","startedAt":1,"why":WHY,
+  "limits":{"extra":2,"wakes":20,"hours":4,"rounds":2},"used":{"extra":0,"wakes":9,"ms":60000},"place":"copies","checks":false,
+  "chats":[{"slot":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b12","provider":"Claude","part":"lead","conversation":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b13","told":true},
+           {"slot":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b14","provider":"Claude","part":"worker","conversation":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b19","told":true},
+           {"slot":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b1a","provider":"Codex","part":"reviewer","conversation":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b1b","told":true}],
+  "after":[{"task":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b15","slot":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b14","round":1,"stage":"done","now":null,"base":"abc","commit":"def","checks":"notRun","review":"approve","told":true}],
+  "look":[],"given":1}}}}"#;
+
+#[test]
+fn a_team_an_older_version_saved_is_finished_only_when_its_file_leaves_no_doubt() {
+    let read = |file: &str| {
+        let dir = TempDir::new().unwrap();
+        write(&dir, file);
+        let hub = hub(&dir);
+        let seen = hub.apply(WS, Action::View, None).unwrap();
+        assert!(seen.run_trouble.is_none());
+        hub.shutdown();
+        (view(&seen).state, view(&seen).why.clone())
+    };
+    let over = OVER.replace("SAVED", &now().to_string());
+    for why in ["null", "\"quit\""] {
+        assert_eq!(read(&over.replace("WHY", why)), ("finished", None), "{why}");
+    }
+    let over = over.replace("WHY", "null");
+    // Its cards are another thing.
+    let cards = r#""cards":{"proposal":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b16","cards":[{"id":"0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b17","step":"working"}],"atOnce":2,"afterMerge":false,"hours":4}"#;
+    assert!(over.contains(r#""cards":null"#));
+    assert_eq!(read(&over.replace(r#""cards":null"#, cards)), ("finished", None));
+    for (was, is) in [
+        (r#""told":true}],
+  "look""#, r#""told":false}],
+  "look""#),
+        (r#""stage":"done""#, r#""stage":"fixing""#),
+        (r#""stage":"done""#, r#""stage":"reviewing""#),
+        (r#""review":"approve""#, r#""review":"changes""#),
+        (r#""review":"approve""#, r#""review":"notDone""#),
+        (r#""review":"approve""#, r#""review":null"#),
+        (r#""checks":"notRun""#, r#""checks":"failed""#),
+        (r#""checks":false"#, r#""checks":true"#),
+        (r#""look":[]"#, r#""look":[{"what":"blocked","task":null,"slot":null}]"#),
+        (r#""given":1"#, r#""given":2"#),
+        (r#""given":1"#, r#""given":0"#),
+    ] {
+        assert!(over.contains(was), "{was}");
+        assert_eq!(read(&over.replace(was, is)), ("paused", Some("quit".into())), "{is}");
+    }
+    assert_eq!(read(&over.replace(r#""why":null"#, r#""why":"person""#)), ("paused", Some("person".into())));
+    // This version said that it wasn't.
+    assert_eq!(read(&over.replace(r#""given":1"#, r#""given":1,"finished":false"#)), ("paused", Some("quit".into())));
+}
+
+/// What 1.192.0 knows of a team: it reads the new file, and writes it again
+/// without what it doesn't know.
+#[test]
+fn an_older_version_reads_a_finished_team_and_gives_it_back() {
+    let dir = TempDir::new().unwrap();
+    let one = hub(&dir);
+    within(&one, finished);
+    one.shutdown();
+    let mut file: Value = serde_json::from_str(&saved(&dir)).unwrap();
+    assert_eq!(file["version"], json!(1), "a higher one is left alone by 1.192.0, and the team with it");
+    let team = file["workspaces"][WS]["team"].as_object_mut().unwrap();
+    assert_eq!((&team["finished"], &team["why"]), (&json!(true), &Value::Null));
+    team.remove("finished");
+    team.insert("why".into(), json!("quit"));
+    write(&dir, &file.to_string());
+    let two = hub(&dir);
+    let seen = two.apply(WS, Action::View, None).unwrap();
+    assert!(seen.run_trouble.is_none() && view(&seen).state == "finished");
+    two.shutdown();
+}
+
+/// 1.193.0 added the person's answers about a task that stopped.
+#[test]
+fn a_task_of_an_older_file_was_never_taken_and_one_taken_stays_so() {
+    let dir = TempDir::new().unwrap();
+    let over = FIRST.replace("SAVED", &now().to_string()).replace(r#""stage":"fixing""#, r#""stage":"done","review":"changes""#);
+    write(&dir, &over);
+    let one = hub(&dir);
+    let seen = one.apply(WS, Action::View, None).unwrap();
+    let a = &run(&seen).after[0];
+    assert_eq!((a.stage, a.taken, a.more, a.open, &a.found), (Stage::Done, false, 0, false, &None));
+    within(&one, |r| {
+        let a = &mut r.run.as_mut().unwrap().after[0];
+        (a.taken, a.more, a.open, a.found) = (true, 2, true, Some("b.txt is missing".into()));
+        r.changed();
+    });
+    one.shutdown();
+    assert!(!saved(&dir).contains("b.txt is missing"));
+    let again = hub(&dir);
+    let seen = again.apply(WS, Action::View, None).unwrap();
+    let a = &run(&seen).after[0];
+    assert_eq!((a.taken, a.more, a.open, a.review), (true, 2, true, Some(Verdict::Changes)));
+    again.shutdown();
+}
+
+/// 1.192.0 added the model and the effort. The accounts come after it, and
+/// stay across a restart like them.
+#[test]
+fn a_runs_file_from_1_192_0_still_opens_and_the_accounts_chosen_since_stay() {
+    let dir = TempDir::new().unwrap();
+    let old = FIRST.replace("SAVED", &now().to_string()).replace(r#""part":"lead","#, r#""part":"lead","model":"claude-opus-5-6","effort":"high","#);
+    write(&dir, &old);
+    let one = hub(&dir);
+    let seen = one.apply(WS, Action::View, None).unwrap();
+    let lead = &run(&seen).slots[0];
+    assert_eq!((lead.model.as_deref(), lead.effort.as_deref(), &lead.account), (Some("claude-opus-5-6"), Some("high"), &None));
+    let chosen = json!({"op": "resumeRun", "chosen": {lead.slot.clone(): {"provider": "Claude", "account": "aaaa1111"}}});
+    one.apply(WS, serde_json::from_value(chosen).unwrap(), None).unwrap();
+    one.shutdown();
+    assert!(saved(&dir).replace(": ", ":").contains(r#""account":"aaaa1111""#));
+    let again = hub(&dir);
+    let seen = again.apply(WS, Action::View, None).unwrap();
+    let slots = &run(&seen).slots;
+    assert_eq!((slots[0].account.as_deref(), &slots[1].account), (Some("aaaa1111"), &None));
+    again.shutdown();
+}
+
 #[test]
 fn a_chat_the_person_closed_is_still_said_to_be_after_a_restart() {
     let dir = TempDir::new().unwrap();
@@ -1596,6 +1981,50 @@ fn a_task_lost_between_the_two_files_is_said() {
     assert_eq!(run(&back).moment.failures, 0, "no chat failed");
 }
 
+/// The Map shows the cards a team proposed as long as the team is there.
+#[test]
+fn the_cards_of_a_team_stay_with_it_while_the_chat_that_plans_is_away() {
+    let mut r = team(|_| ());
+    let lead = of(&r, Part::Lead);
+    r.propose_cards(&lead, &json!([{"title": "One", "text": "Do it"}])).unwrap();
+    r.proposals[0].cards[0].created = true;
+    r.proposals[0].stage = super::super::proposals::Stage::Decided;
+    let key = r.proposals[0].id.clone();
+    let its = |r: &mut Room| {
+        r.expire(now());
+        view(r).proposals.clone()
+    };
+    assert_eq!(its(&mut r), [key.clone()]);
+    // It can't be verified for a while.
+    let at = |r: &Room| r.nodes.iter().position(|n| n.id == lead).unwrap();
+    let i = at(&r);
+    r.nodes[i].capable = false;
+    r.changed();
+    assert_eq!(its(&mut r), [key.clone()]);
+    r.nodes[i].capable = true;
+    // Plyloft closed and opened again: no chat is here yet.
+    act(&mut r, Action::PauseRun).unwrap();
+    let saved = r.run_now(now()).unwrap();
+    let p = r.proposals[0].clone();
+    let who = r.nodes[i].who();
+    let mut back = Room::default();
+    back.load_run(super::store::kept(&saved));
+    back.proposals.push(super::super::proposals::Proposal::kept(p.id, who, p.at, p.stage, false, p.cards));
+    assert!(back.nodes.is_empty());
+    assert_eq!(its(&mut back), [key.clone()]);
+    // Back at work, and then closed by the person.
+    act(&mut back, resume(0, 0)).unwrap();
+    go(&mut back);
+    assert_eq!(its(&mut back), [key.clone()]);
+    let lead = of(&back, Part::Lead);
+    assert!(back.proposals[0].from == lead && back.proposals[0].who.is_none(), "followed by its chat again");
+    back.remove(&lead);
+    assert_eq!(its(&mut back), [key]);
+    // Another chat's are never this team's.
+    back.proposals[0].who.as_mut().unwrap().conversation = Some(id());
+    assert!(its(&mut back).is_empty());
+}
+
 #[test]
 fn forget_takes_a_paused_line_of_cards_too() {
     let mut r = fixture();
@@ -1679,4 +2108,99 @@ fn a_team_whose_orchestrator_left_something_running_is_ready_later_and_not_never
     *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= 5 * 60_000;
     r.expire(now());
     assert!(view(&r).ready);
+}
+
+/// A real team, quit while its review waited for a Codex that couldn't be
+/// woken. Resume brings the same review to it, also when Codex asks about the
+/// folder again and the person answers.
+#[test]
+fn a_review_nobody_could_bring_reaches_its_chat_after_resume() {
+    let key = |n: u8| format!("0f8b5a52-0c0b-4a3e-9a53-0d6a4c1f3b{n:02}");
+    let [lead, worker, reviewer, task, review] = [11, 12, 13, 14, 15].map(key);
+    let [plans, works, reads] = [21, 22, 23].map(key);
+    let place = |slot: &str, part: &str, provider: &str, talk: &str, copy: Option<&str>| {
+        json!({"slot": slot, "part": part, "provider": provider, "conversation": talk, "copyId": copy, "base": null, "role": null, "byLead": false, "told": true, "closed": false})
+    };
+    let chat = |talk: &str, provider: &str| json!({"conversation": talk, "provider": provider, "name": null});
+    let teams = json!({"version": 1, "workspaces": {WS: {"savedAt": now(), "cards": null, "team": {
+        "id": key(10), "goal": "Two files", "startedAt": 1, "why": null, "place": "copies", "checks": false, "checksOk": [], "given": 1, "look": [], "trials": {},
+        "limits": {"extra": 0, "wakes": 10, "hours": 2, "rounds": 2}, "used": {"extra": 0, "wakes": 5, "ms": 3_623_675},
+        "chats": [place(&lead, "lead", "Claude", &plans, None), place(&worker, "worker", "Claude", &works, Some("copy-1")), place(&reviewer, "reviewer", "Codex", &reads, Some("copy-2"))],
+        "after": [{"task": task, "slot": worker, "round": 0, "stage": "reviewing", "now": review, "base": "a".repeat(40), "commit": "b".repeat(40), "checks": "notRun",
+            "notRun": [], "checksOk": null, "review": null, "asked": null, "late": false, "resumed": false, "told": false}]}}}});
+    let work = json!({"version": 1, "workspaces": {WS: {"savedAt": now(), "hushed": false, "proposals": [], "tasks": [
+        {"id": review, "from": chat(&plans, "Claude"), "to": chat(&reads, "Codex"), "text": "Review it", "state": "sent", "created": now() - OLD, "receivedAt": null, "reports": [], "facts": null, "place": reviewer},
+        {"id": task, "from": chat(&plans, "Claude"), "to": chat(&works, "Claude"), "text": "One", "state": "completed", "created": now() - 2 * OLD, "receivedAt": now() - OLD,
+            "reports": [{"stage": "completed", "text": "Done", "at": now() - OLD}], "facts": null, "place": worker}]}}});
+    for asks in [false, true] {
+        let dir = TempDir::new().unwrap();
+        write(&dir, &teams.to_string());
+        std::fs::write(dir.path().join("connect-work.json"), work.to_string()).unwrap();
+        let hub = hub(&dir);
+        hub.apply(WS, resume(0, 0), None).unwrap();
+        within(&hub, |r| {
+            r.expire(now());
+            go(r);
+            let codex = of(r, Part::Reviewer);
+            let sent = |answered, ago| super::super::Enter { at: now() - ago, answered, ..super::super::Enter::new() };
+            if asks {
+                r.entered(&codex, &sent(true, 14_000));
+            }
+            let first = sent(false, 10_000);
+            r.entered(&codex, &first);
+            let turn = super::super::typed::Turn { started: first.at + 7, user: true };
+            r.typed_checked(&codex, Some(&turn));
+            *r.enters.get_mut(&codex).unwrap() -= 10_000;
+            beat(r, ChatState::YourTurn);
+            r.expire(now());
+            let mine: Vec<_> = r.items.iter().filter(|x| x.to == [codex.clone()] && x.open()).map(|x| x.id.clone()).collect();
+            assert_eq!(mine, [review.clone()], "the same review, once");
+            // It counts as waiting from when it came back.
+            age(r, &review);
+            let held: Vec<_> = r.wake_next(now()).into_iter().map(|n| (n.to, n.held)).collect();
+            assert_eq!(held, [(codex.clone(), None)], "asks: {asks}");
+            take(r, &review);
+        });
+        hub.shutdown();
+    }
+}
+
+/// Its terminal opened, and its tools didn't come with it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chat_without_tools_says_so_and_only_an_unproved_version_asks_for_a_yes() {
+    for (version, why) in [(Some("2.1.358"), "noTools"), (Some("2.1.999"), "trial"), (None, "noTools")] {
+        let mut r = Room::default();
+        start(&mut r, |_| ());
+        let key = slot(&r, Part::Lead).slot;
+        act(&mut r, claim(&key)).unwrap();
+        let late = chat(&mut r, "Claude", None);
+        let node = r.nodes.iter_mut().find(|p| p.id == late).unwrap();
+        node.version = version.map(Into::into);
+        crate::connect::launch::retract(node, true);
+        let pty = node.pty.clone();
+        act(&mut r, Action::JoinRun { slot: key.clone(), pty, copy: None }).unwrap();
+        let place = run(&r).slots.iter().find(|s| s.slot == key).unwrap();
+        assert_eq!((place.state, place.why.as_deref(), &place.chat), (SlotState::Held, Some(why), &None), "{version:?}");
+    }
+}
+
+/// A team whose goal has a task for each chat: two on the same AI have only
+/// their number to tell them apart. Any other team is as it was.
+#[test]
+fn a_task_for_each_chat_gives_each_its_number_which_the_planner_sees() {
+    let roles = |r: &Room| {
+        let seen = r.peers_view(&of(r, Part::Lead)).unwrap();
+        let mut all: Vec<_> = seen["links"].as_array().unwrap().iter().map(|l| l["role"].as_str().map(str::to_owned)).collect();
+        all.sort();
+        all
+    };
+    let two = |v: &mut Value| v["workers"] = workers(2, 0);
+    assert_eq!(roles(&team(two)), [None, None]);
+    let numbered = team(|v| {
+        two(v);
+        v["numbered"] = json!(true);
+    });
+    assert_eq!(roles(&numbered), [Some("Worker 1".into()), Some("Worker 2".into())]);
+    assert!(run(&numbered).slots.iter().all(|s| !s.by_lead && s.role.is_some() == (s.part == Part::Worker)));
 }

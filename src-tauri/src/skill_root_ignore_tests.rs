@@ -44,7 +44,7 @@ struct Fixture {
 }
 
 fn run(dir: &Path, args: &[&str]) {
-    let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+    let out = crate::platform::git_command(dir).args(args).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -84,12 +84,11 @@ fn ignored(repo: &Path, path: &str) -> bool {
 }
 
 fn ignored_with(repo: &Path, config: &[String], path: &str) -> bool {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo);
     for setting in config {
         cmd.arg("-c").arg(setting);
     }
     cmd.args(["check-ignore", "-q", "--", path])
-        .current_dir(repo)
         .status()
         .unwrap()
         .success()

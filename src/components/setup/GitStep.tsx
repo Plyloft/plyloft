@@ -58,7 +58,8 @@ export const GIT_WHY =
   "Git keeps the history of your project. Plyloft uses it to give each card its own copy of the code and to merge the result back.";
 
 /** The footer's primary, as Setup draws it. */
-export type StepPrimary = { label: string; onClick: () => void; disabled?: boolean };
+/** `next`: it only goes on to the step after this one. */
+export type StepPrimary = { label: string; onClick: () => void; disabled?: boolean; next?: true };
 
 type SheetKind = "install" | "save" | null;
 type EmailChoice = "private" | "other";
@@ -255,14 +256,14 @@ export function GitStep({
   } else if (gitReady && showFields) {
     primary = { label: "Save to Git", onClick: askSave, disabled: saving };
   } else {
-    primary = { label: "Continue", onClick: onDone };
+    primary = { label: "Continue", next: true, onClick: onDone };
   }
   const click = useRef(primary.onClick);
   click.current = primary.onClick;
   const stableClick = useCallback(() => click.current(), []);
   useEffect(() => {
-    onPrimary({ label: primary.label, disabled: primary.disabled, onClick: stableClick });
-  }, [onPrimary, primary.label, primary.disabled, stableClick]);
+    onPrimary({ label: primary.label, next: primary.next, disabled: primary.disabled, onClick: stableClick });
+  }, [onPrimary, primary.label, primary.next, primary.disabled, stableClick]);
   useEffect(() => () => onPrimary(null), [onPrimary]);
 
   const failure = gitRun && phase === "done" && !gitReady ? installFailure(outcome, windows, row.command ?? gitRun.display, tail, evidence, programFoldersSet) : null;

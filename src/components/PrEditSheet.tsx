@@ -7,6 +7,7 @@ import { cardPrDraftRead, cardPrDraftSave } from "../lib/prDraftIpc";
 import { noteEarlyDraftSaved } from "../store/prDraftEarlyStore";
 import { pushToast } from "../store/toastStore";
 import { CBtn, Details, Sheet } from "./ux";
+import { noCorrection } from "../lib/noCorrection";
 
 /**
  * 1.170.0 G4: **Edit title and description** of the card's open pull
@@ -117,6 +118,7 @@ export function PrEditSheet({
             <label className="ux-sheet-field">
               Title
               <input
+                {...noCorrection}
                 ref={titleRef}
                 className="ux-sheet-textarea ux-sheet-textarea--prose"
                 value={title}
@@ -127,6 +129,7 @@ export function PrEditSheet({
             <label className="ux-sheet-field">
               Description
               <textarea
+                {...noCorrection}
                 className="ux-sheet-textarea"
                 rows={14}
                 value={body}

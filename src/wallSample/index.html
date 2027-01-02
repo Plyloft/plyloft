@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Dev only: the Wall's pieces, on the two screens they are for. `npm run dev`, then
+     http://localhost:1420/src/wallSample/index.html?theme=dark (&screen=chat, &sheet=1;
+     &screen=cases for the long, narrow and disabled ones;
+     &screen=team&now=waits|works|paused|finished|findings|many|hand (&details=1) for a team's page;
+     &screen=card&card=ready|skipped|failed|asked|closed|new (&many=1) for the card page opened from the Wall;
+     &screen=sentences for what the Wall says of real cases;
+     &screen=page&tiles=7 for the page itself, &ask=1 with Claude's questions;
+     &news=1 over any of them: what changed, read once)
+     `vite build` reads the root index.html only, so this never ships. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Wall's pieces</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

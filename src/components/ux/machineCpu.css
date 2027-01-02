@@ -67,7 +67,7 @@
 }
 /* A card's title can be long: two lines, whole in the tooltip. */
 .ux-machine-busy-who,
-.ux-machine-load .ux-menu-item-label > span:first-child {
+.ux-machine-load .ux-menu-item-label > span:first-child:not(.ux-menu-detail) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -79,4 +79,25 @@ button.ux-machine-busy {
 }
 button.ux-machine-busy:hover .ux-machine-busy-who {
   text-decoration: underline;
+}
+
+/* What uses the computer: words and one figure a row. Rows that only say
+   something are no less readable for it. */
+.ux-machine-load .ux-menu {
+  width: 320px;
+}
+/* All figures at one edge; a long list scrolls, its rows don't shrink. */
+.ux-machine-load .ux-menu-item {
+  align-items: flex-start;
+  width: 100%;
+}
+.ux-machine-load .ux-menu > * {
+  flex: none;
+}
+.ux-machine-load .ux-menu-item:disabled {
+  color: var(--fg);
+  cursor: default;
+}
+.ux-machine-load .ux-menu-hint {
+  white-space: pre-line;
 }

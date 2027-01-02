@@ -629,6 +629,8 @@ fn await_stream_drained(drained_rx: &std::sync::mpsc::Receiver<()>) {
 #[derive(Default)]
 pub struct PtyRegistry {
     pub(crate) connect: crate::connect::Hub,
+    /// Each project's orchestrator, while its chat is open.
+    pub(crate) orchestrators: crate::orchestrator::Live,
     /// 1.187.0: Claude's own questions waiting for an answer in the Inbox.
     pub(crate) inbox_questions: crate::inbox_questions::Hub,
     #[cfg(any(target_os = "macos", windows))]
@@ -1522,6 +1524,10 @@ impl PtyRegistry {
     ) -> Result<String, String> {
         let mut time = crate::spawn_time::SpawnTime::begin();
         intent.validate()?;
+        // A person's own terminal opens anywhere: it is where they look.
+        if intent.execution_kind != crate::coordination::ExecutionKind::ShellTile || try_target.is_some() {
+            cwd.as_deref().map_or(Ok(()), |cwd| crate::copy_git::may_start(cwd.as_ref()))?;
+        }
         // 1.179.0: refused before anything starts when the account's folder
         // can't be told.
         let account = intent.account.clone();
@@ -1529,8 +1535,10 @@ impl PtyRegistry {
         // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
-        // The model chosen for its place in a Connect team.
-        let args = self.connect.with_team_model(args, &intent, requested_id.as_deref());
+        // The model chosen for its place in a Connect team, and git's folders
+        // for a Codex that commits in the team's copy.
+        let args = self.connect.with_team_place(args, &intent, requested_id.as_deref(), cwd.as_deref().map(std::path::Path::new));
+        let mut orchestrator = self.orchestrators.take(requested_id.as_deref());
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
         // #378: a person's tile — a shell, or a Claude/Codex tile (never a
         // card's Builder, which carries its card and which a delete ends).
@@ -1553,10 +1561,16 @@ impl PtyRegistry {
             },
         )?;
         preparing.go_on()?;
+        if let Some(its) = &orchestrator {
+            its.still_on()?;
+        }
         if self.sessions.lock().contains_key(&id) {
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
-        let (args, mut asks) = self.with_inbox_questions(&id, cmd, args, &intent);
+        let (args, mut asks) = match &mut orchestrator {
+            Some(its) => (its.restrict(args), None),
+            None => self.with_inbox_questions(&id, cmd, args, &intent),
+        };
         if try_target.is_some() && intent.execution_kind != crate::coordination::ExecutionKind::ShellTile {
             return Err("a Try session is a shell tile".into());
         }
@@ -1591,7 +1605,7 @@ impl PtyRegistry {
         #[cfg(any(target_os = "macos", windows))]
         let proof = match (&intent.project, intent.execution_kind, intent.provider) {
             (crate::coordination::SpawnProject::Project { workspace_id, .. }, crate::coordination::ExecutionKind::ProviderTile, provider)
-                if self.connect.enabled(workspace_id) => {
+                if orchestrator.is_none() && self.connect.enabled(workspace_id) => {
                 use crate::cli_fresh::Cli;
                 let cli = match provider {
                     crate::coordination::Provider::Claude => Some(Cli::Claude),
@@ -1602,11 +1616,12 @@ impl PtyRegistry {
             }
             _ => None,
         };
-        let mut connect = crate::connect::Launch::prepare(
+        // The orchestrator is no chat of Connect's: none can write to it.
+        let mut connect = if orchestrator.is_some() { None } else { crate::connect::Launch::prepare(
             &self.connect, &id, &intent, &mut injection.args,
             #[cfg(any(target_os = "macos", windows))]
             proof,
-        );
+        ) };
         time.done("Connect");
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
         // TI-2: a Try session's `PORT` and `BROWSER` with it.
@@ -1629,8 +1644,10 @@ impl PtyRegistry {
         // Last, so a managed launch's own value (v1.116.0: CODEX_HOME for the
         // team-skills overlay) wins over the defaults; 1.179.0: the
         // account's folder after it.
-        let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).collect();
+        let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).chain(orchestrator.iter().flat_map(|its| its.env())).collect();
         session_env(&mut command, &env.path, true, &ports, &managed);
+        #[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
+        crate::pty_terminal_home::put(&mut command, tile_keeps_folder_busy(&intent, try_target.as_ref()));
 
         crate::session_mark::put(&mut command, &id);
         time.done("environment");
@@ -1729,6 +1746,9 @@ impl PtyRegistry {
         if let Some(asks) = asks.as_mut() {
             asks.start(process_id);
         }
+        if let Some(its) = &mut orchestrator {
+            its.opened(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         if let Some(dir) = shell_tile_cwd {
             self.shell_tile_cwds.lock().insert(id.clone(), dir);
@@ -1776,6 +1796,7 @@ impl PtyRegistry {
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
                 drop(connect);
+                drop(orchestrator);
                 drop(asks);
                 // #378 (P3-b): a tile whose process ended keeps no folder busy.
                 tile_cwds.lock().remove(&id);
@@ -2489,6 +2510,12 @@ impl PtyRegistry {
         }
     }
 
+    /// The folder a Claude session was started in, and when.
+    pub(crate) fn claude_place(&self, id: &str) -> Option<(std::path::PathBuf, Option<i64>)> {
+        let cwd = self.claude_cwds.lock().get(id).map(|(cwd, _)| cwd.clone())?;
+        Some((cwd, self.claude_spawned.lock().get(id).copied()))
+    }
+
     /// 1.180.0 (E4): the working folder of each Claude session Plyloft
     /// started that still runs (registered, child not reaped) or whose tile
     /// is being prepared, on any
@@ -2567,6 +2594,7 @@ impl PtyRegistry {
         activity: Option<Arc<AtomicI64>>,
     ) -> Result<String, String> {
         intent.validate()?;
+        cwd.as_deref().map_or(Ok(()), |cwd| crate::copy_git::may_start(cwd.as_ref()))?;
         // 1.179.0: see spawn_tile — refused before anything starts.
         let account = intent.account.clone();
         let account_vars = account_env(account.as_deref())?;
@@ -2589,6 +2617,11 @@ impl PtyRegistry {
             .map_err(|e| format!("openpty: {e}"))?;
 
         let env = shell_env::get();
+        // Card 3.2a: a Codex of Plyloft's own (a planning, a Builder), never a
+        // Terminals tile's conversation.
+        let own_codex = (intent.provider == crate::coordination::Provider::Codex)
+            .then(|| cwd.clone().map(std::path::PathBuf::from))
+            .flatten();
         // The session's own directory: a Builder's worktree, not the checkout
         // its context names.
         let injection = crate::mcp_launch::inject_session(
@@ -2621,6 +2654,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
+        let began = chrono::Utc::now().timestamp_millis();
         let mut child = match crate::pty_folder::start(pair.slave.as_ref(), command) {
             Ok(child) => child,
             Err(error) => {
@@ -2692,6 +2726,9 @@ impl PtyRegistry {
             },
             None => None,
         };
+        if let Some(folder) = own_codex {
+            crate::codex_started::began(&id, process_id, &folder, began);
+        }
         // As in `spawn`, register the PTY before the child wait can publish a
         // terminal transition.
         {
@@ -2712,6 +2749,7 @@ impl PtyRegistry {
                 let exit = child.wait();
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
+                crate::codex_started::ended(&id, chrono::Utc::now().timestamp_millis());
                 drop(asks);
                 let code = exit.ok().map(|s| s.exit_code() as i32);
                 await_stream_drained(&drained_rx);
@@ -4659,13 +4697,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_stopped_session_that_ignores_its_hangup_is_killed_with_its_group() {
+        stops_at_the_trust_question("Quick safety check: Is this a project you created or one you trust?\\n 1. Yes, I trust this folder\\n 2. No, exit\\n\\n Enter to confirm · Esc to cancel\\n");
+    }
+
+    /// Claude Code 2.1.358 in a folder that is no repository (walk
+    /// 2026-12-31): a review on an account that hasn't trusted Plyloft's
+    /// session folder says so, instead of running on in silence.
+    #[cfg(unix)]
+    #[test]
+    fn a_review_at_the_question_of_2_1_358_stops_and_says_so() {
+        stops_at_the_trust_question("Trust this folder?\\n\\n /Users/o/App/claude-sessions/reviews/worktrees/r1\\n\\n Files here can run code without asking.\\n\\n ❯ No, exit\\n   Yes, I trust this folder\\n\\n enter to confirm · esc to cancel\\n");
+    }
+
+    #[cfg(unix)]
+    fn stops_at_the_trust_question(screen: &str) {
         crate::shell_env::init();
         let registry = PtyRegistry::default();
         let dir = tempfile::tempdir().unwrap();
-        let mut args = stubborn_cli(
-            dir.path(),
-            "Quick safety check: Is this a project you created or one you trust?\\n 1. Yes, I trust this folder\\n 2. No, exit\\n\\n Enter to confirm · Esc to cancel\\n",
-        );
+        let mut args = stubborn_cli(dir.path(), screen);
         args.push("--session-id".into());
         args.push(Uuid::new_v4().to_string());
         let started = Instant::now();

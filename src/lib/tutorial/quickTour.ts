@@ -8,6 +8,7 @@
  *   existing card if there is one, else the Board's New card) → Terminals →
  *   Code → Library → (team: the team's library) → Inbox → All skills → Ship
  *   in a batch → Help. Nine marks, ten in a team; about a minute.
+ *   With the Wall on, five: Wall → its box → Board → Inbox → Help.
  * - A first-visit tip (D6, D15): the first time a section opens, while no
  *   tour is under way and *Tips when I open a section* is on, one coach-mark
  *   with Got it. Each section's tip shows once (`seenSections`).
@@ -21,6 +22,8 @@ import type { TourAnchor, TourNav } from "./manifest.ts";
 // ── The Quick tour (§6.4) ────────────────────────────────────────────────
 
 export type QuickMarkId =
+  | "wall"
+  | "wall-box"
   | "board"
   | "card"
   | "terminals"
@@ -57,6 +60,14 @@ export const QUICK_LAST_BODY = "The full tour is in Help › Getting started.";
 export const QUICK_FEW_READY_LINE = "It isn't there now: it shows when two or more cards are ready to ship.";
 
 const COPY: Record<QuickMarkId, { title: string; body: string }> = {
+  wall: {
+    title: "The Wall",
+    body: "Every chat of this project is a tile: yours, your cards' and your teams'. An orange one needs you. Press a tile to open it.",
+  },
+  "wall-box": {
+    title: "Start here",
+    body: "Write what you want done and press New chat. Claude or Codex works on your project's files, and you see every step.",
+  },
   board: {
     title: "The Board",
     body: "Each card is one result you want. You write it, the Builder makes it in its own copy of your project, the Reviewer, a second AI, checks it, and you ship it.",
@@ -101,6 +112,10 @@ const COPY: Record<QuickMarkId, { title: string; body: string }> = {
   },
 };
 
+/** With the Wall on, the sidebar lists no session. */
+const TERMINALS_ON_WALL = "Sessions of your own, outside any card: a shell, Claude, Codex or a chat. All of them, and every card's, are on the Wall too.";
+const copyOf = (id: QuickMarkId, wall: boolean) => (wall && id === "terminals" ? { ...COPY.terminals, body: TERMINALS_ON_WALL } : COPY[id]);
+
 /** The card a card's-page mark opens: the newest card the Board shows. */
 export interface QuickCard {
   workspaceId: string;
@@ -117,13 +132,25 @@ export function quickMarks(ctx: {
   team: boolean;
   /** The cards Ship batch would take now (unknown: nothing said). */
   shipReady?: number | null;
+  /** The Wall is on (`behavior.wall`). */
+  wall?: boolean;
 }): QuickMark[] {
   const mark = (id: QuickMarkId, anchor: TourAnchor, navigate?: QuickNav): QuickMark => ({
     id,
     anchor,
     ...(navigate ? { navigate } : {}),
-    ...COPY[id],
+    ...copyOf(id, ctx.wall ?? false),
   });
+  // With the Wall on: where the work is, where it starts, where it is checked.
+  if (ctx.wall) {
+    return [
+      mark("wall", "nav-wall", { mode: "wall" }),
+      mark("wall-box", "wall-box", { mode: "wall" }),
+      mark("board", "nav-board", { mode: "board" }),
+      mark("inbox", "nav-inbox"),
+      mark("help", "help"),
+    ];
+  }
   const marks: QuickMark[] = [
     mark("board", "nav-board", { mode: "board" }),
     ctx.card
@@ -168,10 +195,10 @@ export const TIP_GOT_IT_LABEL = "Got it";
  * section. TU-7 (§6.6) gives each section's chapter its steps; the tip then
  * adds *Show me the rest*, which opens that chapter in the panel.
  */
-export function sectionTip(section: TipSection): SectionTip {
+export function sectionTip(section: TipSection, wall = false): SectionTip {
   switch (section) {
     case "terminals":
-      return { section, anchor: "terminals-new", ...COPY.terminals };
+      return { section, anchor: "terminals-new", ...copyOf("terminals", wall) };
     case "code":
       return { section, anchor: "code-more", ...COPY.code };
     case "library":

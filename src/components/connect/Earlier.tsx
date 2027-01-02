@@ -1,3 +1,4 @@
+import { machineWords } from "../../lib/platform";
 import type { ConnectAction, ConnectState, KeptTask, ReadTrouble } from "../../lib/connectIpc";
 import { afterOf, keptTasks } from "../../lib/connectRunView";
 import { offeredNames, openProposals, proposer, proposes } from "../../lib/connectTeam";
@@ -61,7 +62,7 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
         <b>{name(t.from)} → {name(t.to)}</b>
         <small>{[STATE[t.state], t.state === "toResume" && t.needs && (t.needs === "chats"
           ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. ${byHand
-            ? "Open without Connect? Close it, then choose New → Resume… to reopen it" : "Already open? Send it the setup message"}` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
+            ? machineWords("Open without Connect? Close it, then choose New → Resume… to reopen it") : "Already open? Send it the setup message"}` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
         <p className="ux-connect-team-task" title={t.text}>{t.text}</p>
         {t.report && (
           <details>

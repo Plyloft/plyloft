@@ -11,7 +11,8 @@ import { copyForCwd, useCopies, useWorkspaceCopies } from "../store/copiesStore"
 import { pushToast } from "../store/toastStore";
 import type { Tile } from "../store/tileStore";
 
-export function CopyTileMark({ tile }: { tile: Pick<Tile, "workspaceId" | "cwd"> }) {
+/** The copy a chat works in, and its setup. Null: it is in none. */
+export function useCopyMark(tile: Pick<Tile, "workspaceId" | "cwd">) {
   const rows = useWorkspaceCopies(tile.workspaceId);
   const copy = copyForCwd(rows, tile.cwd);
   const [retrying, setRetrying] = useState(false);
@@ -33,10 +34,18 @@ export function CopyTileMark({ tile }: { tile: Pick<Tile, "workspaceId" | "cwd">
     }
   }
 
+  return { copy, hold, reason, retrying, retry: () => void retry(hold === "approval" ? (copy.setup?.command ?? null) : null) };
+}
+
+export function CopyTileMark({ tile, short }: { tile: Pick<Tile, "workspaceId" | "cwd">; /** Without its name: a team’s copy has its chat’s terminal’s. */ short?: boolean }) {
+  const its = useCopyMark(tile);
+  if (!its) return null;
+  const { copy, hold, reason, retrying, retry } = its;
+
   return (
     <>
-      <span className="tile-copy-mark" title={machineWords(`In its own copy of the project: ${copy.path}`)}>
-        {copyTileMark(copy.name)}
+      <span className="tile-copy-mark" title={machineWords(`In its own copy of the project${short ? `, “${copy.name}”` : ""}: ${copy.path}`)}>
+        {short ? "Copy" : copyTileMark(copy.name)}
       </span>
       {hold === "running" && (
         <span className="tile-copy-setup" role="status">
@@ -52,7 +61,7 @@ export function CopyTileMark({ tile }: { tile: Pick<Tile, "workspaceId" | "cwd">
             disabled={retrying}
             onClick={(e) => {
               e.stopPropagation();
-              void retry(hold === "approval" ? (copy.setup?.command ?? null) : null);
+              retry();
             }}
             title={machineWords(reason)}
           >

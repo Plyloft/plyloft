@@ -43,6 +43,10 @@ import {
 import { CARD_CHAT_DROP_KINDS, acceptsAttr, acceptsDrag } from "../lib/dropGuard";
 import { IncompleteDropError, dropRefusalWords, readDroppedFile } from "../lib/droppedFile";
 import { isFolderTrustRefusal } from "../lib/claudeReviewTrust";
+import { cardPick, chatStaysOn, namedOn } from "../lib/cardAccounts";
+import { cardInWorkspace } from "../lib/cardClaim";
+import { useKanban } from "../store/kanbanStore";
+import { CardAccountAsk, useCardAccounts } from "./CardAccountAsk";
 import { isMac, machineWords } from "../lib/platform";
 import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { ChatTerminal } from "./ChatTerminal";
@@ -50,6 +54,8 @@ import { Callout, CBtn, CIcon, Details, FailureText, FilePickButton, RepairFor, 
 import { failureWith, plainFailure } from "../lib/plainError";
 import { backendMarkTool } from "../lib/backendMarks";
 import { failure, type Failure } from "../lib/failure";
+import { ENTER_HELD, useHeldEnter } from "../lib/heldEnter";
+import { noCorrection } from "../lib/noCorrection";
 
 /** 1.174.0 E10: what the Chat tab is used for — an AI to ask, or the plan. */
 type ChatChoice = ChatVendor | "plan";
@@ -130,6 +136,14 @@ export function ChatPanel({
    *  (walk 4.8) with Send to the Builder. */
   const lastSaid = view?.lastSaid ?? lastPersonMessage(messages, view?.typedIds ?? []);
   const name = chatVendorName(vendor);
+  // Claude answers on the account of the card's Builder; a chat that began
+  // stays on its own, and says so when that is another one.
+  const card = useKanban((s) => cardInWorkspace(s.byWorkspace, workspaceId, cardId));
+  const accounts = useCardAccounts(card, [{ role: "builder", vendor }], vendor === "claude" && view?.loaded === true);
+  const begun = messages.some((m) => m.role === "assistant");
+  const said = accounts.question?.trouble.words;
+  const accountAsk = accounts.question && (!begun || (said && reason?.includes(said))) ? accounts.question : null;
+  const staysOn = card ? chatStaysOn(accounts.rows, card, conversation.account) : null;
 
   const [loadError, setLoadError] = useState<Failure | null>(null);
   // QoL 1.168 block 8 (A5): plain words, the raw text behind Details.
@@ -260,7 +274,7 @@ export function ChatPanel({
   }
 
   async function send() {
-    if (!canWrite || !hasSomething || uploads.length > 0) return;
+    if (!canWrite || !hasSomething || uploads.length > 0 || accountAsk) return;
     setSending(true);
     setActionError(null);
     try {
@@ -350,7 +364,9 @@ export function ChatPanel({
     }
   }
 
+  const enter = useHeldEnter(hasSomething);
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (enter.holds(e)) return;
     // Enter sends, Shift+Enter is a new line — as the app's other
     // composers. A key that ends an input method's composition never sends
     // (`isComposing`, and keyCode 229, which WebKit reports for it).
@@ -496,7 +512,7 @@ export function ChatPanel({
       )}
 
       {trustStop && (
-        <ClaudeReviewTrustStep refused subject="chat" workspaceId={workspaceId} density="dense" />
+        <ClaudeReviewTrustStep refused subject="chat" workspaceId={workspaceId} account={card ? cardPick(card, "claude", "builder").account : null} density="dense" />
       )}
       {reason && !trustStop && (
         // 1.176.0 seams: Callout shows the sentence without its mark; a CLI
@@ -540,7 +556,7 @@ export function ChatPanel({
       >
         {messages.length === 0 && view?.loaded && (
           <li className="ux-chat-empty">
-            Ask {name} anything about this card: what it means and how to approach it.
+            Ask {namedOn(accounts.rows, card, vendor, "builder")} anything about this card: what it means and how to approach it.
           </li>
         )}
         {messages.map((m) => (
@@ -556,6 +572,14 @@ export function ChatPanel({
           {tokenLine}
         </p>
       )}
+
+      {staysOn && (
+        <p className="ux-chat-scope" data-ply-chat-account="">
+          This chat stays on {staysOn}, the account it began on.
+        </p>
+      )}
+      {card && accountAsk && <CardAccountAsk card={card} question={accountAsk} />}
+      {!accountAsk && !begun && accounts.said.map((words) => <p key={words} className="ux-card-muted">{words}</p>)}
 
       {builder && !pullRequest && (
         <p className="ux-chat-scope" data-ply-chat-builder-line={builder.reach}>
@@ -611,6 +635,8 @@ export function ChatPanel({
           </div>
         )}
         <textarea
+          {...noCorrection}
+          {...enter.field}
           ref={composerRef}
           className="ux-chat-input"
           aria-label={`Message to ${name}`}
@@ -624,7 +650,7 @@ export function ChatPanel({
           onPaste={onPaste}
         />
         <div className="ux-chat-actions">
-          <span className="ux-chat-hint">{machineWords(CHAT_FILES_LINE)}</span>
+          <span className="ux-chat-hint" role="status">{enter.held ? ENTER_HELD : machineWords(CHAT_FILES_LINE)}</span>
           <FilePickButton
             // macOS's Open panel (WKWebView) turns dotted extensions into
             // file types and may keep Open disabled (Mac walk F3): no filter
@@ -652,7 +678,7 @@ export function ChatPanel({
           ) : (
             <CBtn
               tone={hasSomething && canWrite ? "accent" : "ghost"}
-              disabled={!canWrite || !hasSomething || uploads.length > 0}
+              disabled={!canWrite || !hasSomething || uploads.length > 0 || accountAsk !== null}
               reason={uploads.length > 0 ? "Wait for your files to be read." : null}
               onClick={() => void send()}
             >

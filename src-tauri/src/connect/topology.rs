@@ -297,6 +297,29 @@ impl Hub {
         self.5.forget(ws);
         self.4.forget(ws);
     }
+    /// Whether a team, or a line of cards, goes on by itself here.
+    pub(crate) fn going_on(&self, ws: &str) -> bool {
+        let rooms = self.0.lock();
+        rooms.get(ws).is_some_and(|r| r.run.as_ref().is_some_and(|run| run.is_on()) || r.card_run.as_ref().is_some_and(|run| run.is_on()))
+    }
+    /// What a quit does, for one project: its team pauses, everything is
+    /// saved, and the project is read again from there when it is back. Before
+    /// its chats end, so that none of them is taken for closed by the person.
+    pub(crate) fn put_down(&self, ws: &str) {
+        {
+            let mut rooms = self.0.lock();
+            let Some(room) = rooms.get_mut(ws).filter(|r| r.loaded) else { return };
+            // One that is finished stays so: there is nothing to stop.
+            if !room.run.as_ref().is_some_and(run::Run::was_finished) {
+                room.pause_run("person");
+            }
+            room.pause_cards("person");
+        }
+        self.remember(ws);
+        self.5.save(&self.0);
+        self.4.save(&self.0);
+        self.0.lock().remove(ws);
+    }
     /// The store lock is held from the picture to the write, so an older
     /// picture never lands over a newer one. No file is written under the
     /// lock that routing takes.
@@ -327,6 +350,7 @@ impl Action {
                 | Action::SlotState { .. }
                 | Action::ChecksOk { .. }
                 | Action::BringBack { .. }
+                | Action::Unblock { .. }
                 | Action::PauseRun
                 | Action::ResumeRun { .. }
                 | Action::EndRun

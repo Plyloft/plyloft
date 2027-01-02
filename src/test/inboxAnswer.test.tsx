@@ -10,6 +10,8 @@ import { setPlatformForTests } from "../lib/platform";
 import { DEFAULT_SETTINGS } from "../lib/settingsShape";
 import { useInboxQuestions } from "../store/askedInInbox";
 import { useBuilder } from "../store/builderStore";
+import { useSettings } from "../store/settingsStore";
+import { setWallOpen } from "../store/wallOpen";
 import { readInboxQuestions, settleInboxQuestions, startInboxQuestions, watchInboxQuestions } from "../store/inboxQuestions";
 import { needsYouNow } from "../store/needsYouNow";
 import { openNotifyTarget } from "../store/notifyTargetOpen";
@@ -40,7 +42,7 @@ beforeEach(() => {
   tauri().fixture("branch_cleanup_pending", []);
   tauri().fixture("inbox_questions_list", () => waiting);
   const on = structuredClone(DEFAULT_SETTINGS);
-  on.behavior.answerQuestionsInInbox = true;
+  on.behavior.answerQuestionsOnWall = true;
   tauri().fixture("settings_get", on);
   tauri().fixture("inbox_question_release", ({ id }: { id?: unknown }) => {
     waiting = waiting.filter((q) => q.id !== id);
@@ -352,7 +354,7 @@ describe("Claude's question, answered in the Inbox", () => {
     tile();
     const r = await show([asked("p1")]);
     await r.user.click(screen.getByRole("radio", { name: "Blue" }));
-    r.tauri.fixture("settings_get", DEFAULT_SETTINGS);
+    r.tauri.fixture("settings_get", { ...DEFAULT_SETTINGS, behavior: { ...DEFAULT_SETTINGS.behavior, answerQuestionsOnWall: false } });
     waiting = [];
     await act(() => readInboxQuestions());
     expect(screen.getByText("The question went back to the chat.", { exact: false, selector: "span" })).toBeTruthy();
@@ -528,6 +530,22 @@ describe("a question goes back to the chat the person comes to", () => {
     expect(released()).toEqual([q.id]);
     // She went there herself: nothing to tell her.
     expect(useInboxQuestions.getState().left).toEqual([]);
+  });
+
+  it("another chat of a team, chosen on the Wall with the keyboard left on the tabs", async () => {
+    seedBoard([]);
+    const id = tile();
+    const other = tile("p2", "Other");
+    act(() => {
+      useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: true } } }));
+      useUi.getState().setCenterMode(BOARD_WS, "wall");
+      setWallOpen(BOARD_WS, other);
+    });
+    const q = asked("p1");
+    await waits(q);
+    act(() => setWallOpen(BOARD_WS, id));
+    await soon();
+    expect(released()).toEqual([q.id]);
   });
 
   it("another tile, or Plyloft behind another window, leaves it waiting", async () => {

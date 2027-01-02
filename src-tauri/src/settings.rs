@@ -1024,6 +1024,22 @@ pub struct BehaviorSettings {
     /// every earlier settings.json, or a value that isn't a bool, reads off.
     #[serde(default, deserialize_with = "lenient")]
     pub answer_questions_in_inbox: bool,
+    /// The Wall, for everyone from 1.193.0. A saved value no longer counts:
+    /// every trial build wrote `false` here, also for who never chose it.
+    #[serde(default = "default_true", deserialize_with = "on_whatever_was_saved")]
+    pub wall: bool,
+    /// Card 4.4: with the Wall on, how many things wait is shown in the Mac's
+    /// menu bar, or on the icon beside Windows' clock. On unless turned off:
+    /// absent from every earlier settings.json, or a value that isn't a bool,
+    /// reads on.
+    #[serde(default = "default_true", deserialize_with = "lenient_yes")]
+    pub show_how_many_wait: bool,
+    /// Card 6.4: with the Wall on, Claude's multiple-choice questions are
+    /// answered from its tile. On unless turned off: absent from every earlier
+    /// settings.json, or a value that isn't a bool, reads on.
+    /// `answer_questions_in_inbox` no longer counts.
+    #[serde(default = "default_true", deserialize_with = "lenient_yes")]
+    pub answer_questions_on_wall: bool,
     // GH #175: `experimentalLayout` (v0.5.0's switch back to the v0.4.0
     // shell) is gone: nothing had read it since the tile grid became the only
     // shell. An old settings.json that still has it loads — serde ignores the
@@ -1231,6 +1247,14 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// [`lenient`] for a flag that is on unless turned off.
+fn lenient_yes<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(serde_json::Value::deserialize(deserializer)?.as_bool().unwrap_or(true))
+}
+
 /// `skip_serializing_if` for a flag that is left out of the file while off.
 fn is_false(value: &bool) -> bool {
     !*value
@@ -1349,7 +1373,8 @@ where
 /// session in the card's worktree; the Challenger is the reviewer that
 /// reads the snapshot. They are separate rows so a slow, careful Builder
 /// can be paired with a fast Challenger (and the reverse).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentRole {
     Builder,
     Challenger,
@@ -1545,6 +1570,11 @@ fn default_card_checks_at_once() -> u32 {
     1
 }
 
+/// A setting that isn't a choice any more: what was saved is read and let go.
+fn on_whatever_was_saved<'de, D: serde::Deserializer<'de>>(value: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(value).map(|_| true)
+}
+
 impl Default for BehaviorSettings {
     fn default() -> Self {
         Self {
@@ -1553,6 +1583,9 @@ impl Default for BehaviorSettings {
             notify_on_agent_done: true,
             notify_on_session_waiting: true,
             answer_questions_in_inbox: false,
+            wall: true,
+            show_how_many_wait: true,
+            answer_questions_on_wall: true,
             run_history_retention: RunHistoryRetention::default(),
             command_blocks_enabled: false,
             notify_on_swarm_done: true,
@@ -2120,9 +2153,10 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// 1.187.0: read at every question, so turning it off is at once.
+    /// 1.187.0: read at every question, so turning it off is at once. From
+    /// 1.193.0 the Wall's own switch decides, for everyone.
     pub fn answer_questions_in_inbox(&self) -> bool {
-        self.state.lock().behavior.answer_questions_in_inbox
+        self.state.lock().behavior.answer_questions_on_wall
     }
 
     pub fn snapshot(&self) -> Settings {
@@ -2800,12 +2834,10 @@ mod tests {
         assert!(!BehaviorSettings::default().answer_questions_in_inbox);
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
-        assert!(!store.answer_questions_in_inbox());
         let mut next = store.snapshot();
         next.behavior.answer_questions_in_inbox = true;
         store.replace(next).unwrap();
-        assert!(store.answer_questions_in_inbox());
-        assert!(SettingsStore::new(dir.path().to_path_buf()).unwrap().answer_questions_in_inbox());
+        assert!(SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot().behavior.answer_questions_in_inbox);
     }
 
     /// Tier 2 schema-migration test: a settings.json that predates the
@@ -2914,6 +2946,85 @@ mod tests {
             serde_json::from_slice(pre_parallel_json).expect("parse");
         assert_eq!(parsed.behavior.max_concurrent_card_swarms, 3);
         assert_eq!(parsed.card_swarm_cap(), 3);
+    }
+
+    /// Tier 2: whatever a settings.json has for `wall` — nothing (1.192.0), a
+    /// trial build's `false`, a wrong value — the Wall is on, every other
+    /// value is kept, loading writes nothing, and a `false` can't come back.
+    #[test]
+    fn tier2_the_wall_is_on_whatever_an_earlier_settings_file_says() {
+        for wall in ["", r#", "wall": false"#, r#", "wall": true"#, r#", "wall": "no""#, r#", "wall": 0"#, r#", "wall": null"#, r#", "wall": {"a": [1]}"#] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = format!(
+                r#"{{ "schemaVersion": 1, "appearance": {{ "theme": "dark" }}, "behavior": {{ "autoResumeSuspended": true, "openOn": "terminals"{wall}, "showHowManyWait": false }} }}"#
+            );
+            std::fs::write(dir.path().join(SETTINGS_FILE), &old).unwrap();
+            let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+            let mut loaded = store.snapshot();
+            assert!(loaded.behavior.wall, "{wall}");
+            assert!(loaded.behavior.auto_resume_suspended && !loaded.behavior.show_how_many_wait, "{wall}: the rest is kept");
+            assert_eq!(loaded.behavior.open_on, Some(OpenOn::Terminals), "{wall}");
+            assert_eq!(loaded.appearance.theme, ThemePref::Dark, "{wall}");
+            assert_eq!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap(), old, "loading writes nothing");
+
+            loaded.behavior.wall = false;
+            store.replace(loaded).unwrap();
+            let again = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+            assert!(again.behavior.wall && again.behavior.auto_resume_suspended, "{wall}");
+        }
+        assert!(BehaviorSettings::default().wall);
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().behavior.wall, "a new install");
+    }
+
+    /// Tier 2: a settings.json without `showHowManyWait`, or with a value that
+    /// isn't a bool, opens with it on, keeps every other value and isn't
+    /// written by loading; a saved no comes back.
+    #[test]
+    fn tier2_a_settings_file_without_how_many_wait_or_with_a_wrong_value_opens_with_it_on() {
+        for how in ["", r#", "showHowManyWait": "no""#, r#", "showHowManyWait": 0"#, r#", "showHowManyWait": null"#] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = format!(r#"{{ "schemaVersion": 1, "behavior": {{ "wall": true, "openOn": "board"{how} }} }}"#);
+            std::fs::write(dir.path().join(SETTINGS_FILE), &old).unwrap();
+            let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+            let mut loaded = store.snapshot();
+            assert!(loaded.behavior.show_how_many_wait, "{how}");
+            assert!(loaded.behavior.wall, "{how}: the rest is kept");
+            assert_eq!(loaded.behavior.open_on, Some(OpenOn::Board), "{how}");
+            assert_eq!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap(), old, "loading writes nothing");
+
+            loaded.behavior.show_how_many_wait = false;
+            store.replace(loaded).unwrap();
+            let on_disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+            assert_eq!(on_disk["behavior"]["showHowManyWait"], false);
+            let again = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+            assert!(!again.behavior.show_how_many_wait && again.behavior.wall);
+        }
+        assert!(BehaviorSettings::default().show_how_many_wait);
+    }
+
+    /// Tier 2: a settings.json without `answerQuestionsOnWall`, or with a
+    /// value that isn't a bool: Claude's questions are answered from its tile,
+    /// and a saved no comes back. What the Inbox's own switch of 1.192.0 says
+    /// doesn't count, either way.
+    #[test]
+    fn tier2_a_settings_file_without_answers_on_the_wall_opens_with_them_on() {
+        for how in ["", r#", "answerQuestionsOnWall": "no""#, r#", "answerQuestionsOnWall": null"#] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = format!(r#"{{ "schemaVersion": 1, "behavior": {{ "wall": true, "openOn": "board"{how} }} }}"#);
+            std::fs::write(dir.path().join(SETTINGS_FILE), &old).unwrap();
+            let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+            assert!(store.answer_questions_in_inbox(), "{how}");
+            assert_eq!(store.snapshot().behavior.open_on, Some(OpenOn::Board), "{how}");
+            assert_eq!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap(), old, "loading writes nothing");
+
+            let mut next = store.snapshot();
+            next.behavior.answer_questions_in_inbox = true;
+            next.behavior.answer_questions_on_wall = false;
+            store.replace(next).unwrap();
+            assert!(!store.answer_questions_in_inbox(), "{how}: at once");
+            assert!(!SettingsStore::new(dir.path().to_path_buf()).unwrap().answer_questions_in_inbox(), "{how}");
+        }
     }
 
     /// Tier 2: a settings.json from 1.184.1 (no `cardChecksAtOnce`) loads

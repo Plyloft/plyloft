@@ -534,7 +534,7 @@ mod tests {
     }
 
     fn git(repo: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command().args(args).current_dir(repo).output().unwrap();
+        let out = crate::platform::git_command(repo).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }

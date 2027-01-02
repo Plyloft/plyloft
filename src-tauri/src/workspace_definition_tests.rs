@@ -861,9 +861,8 @@ fn git_repo_reads_the_integration_branch_tip_not_the_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(root)
             .args(args)
-            .current_dir(root)
             .output()
             .unwrap();
         assert!(
@@ -2957,9 +2956,8 @@ fn a_cache_from_before_gh_82_loads_with_unknown_write_access() {
 fn field_provenance_names_who_last_changed_each_field() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str], name: &str| {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir.path())
             .args(args)
-            .current_dir(dir.path())
             .env("GIT_AUTHOR_NAME", name)
             .env("GIT_AUTHOR_EMAIL", "a@example.com")
             .env("GIT_COMMITTER_NAME", name)
@@ -4337,9 +4335,8 @@ fn a2_a_settings_edit_keeps_unknown_keys_and_clearing_removes_the_key() {
 fn two_clones_of_one_repository_on_two_branches_each_read_their_own() {
     let dir = tempfile::tempdir().unwrap();
     let run = |cwd: &std::path::Path, args: &[&str]| {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(cwd)
             .args(args)
-            .current_dir(cwd)
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.com")
             .env("GIT_COMMITTER_NAME", "t")
@@ -4368,9 +4365,8 @@ fn two_clones_of_one_repository_on_two_branches_each_read_their_own() {
         )
         .unwrap();
         run(&seed, &["add", "."]);
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&seed)
             .args(["commit", "-q", "-m", name])
-            .current_dir(&seed)
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.com")
             .env("GIT_COMMITTER_NAME", "t")
@@ -4679,9 +4675,8 @@ fn b1_areas_that_break_the_rules_are_held_and_the_rest_applies() {
 fn b1_provenance_reads_through_a_broken_list() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str], name: &str| {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir.path())
             .args(args)
-            .current_dir(dir.path())
             .env("GIT_AUTHOR_NAME", name)
             .env("GIT_AUTHOR_EMAIL", "a@example.com")
             .env("GIT_COMMITTER_NAME", name)
@@ -5241,7 +5236,7 @@ fn c10_a_setup_shared_without_areas_publishes_nothing_by_itself() {
 fn branch_choices_name_this_computer_s_branches_without_an_origin() {
     let dir = TempDir::new().unwrap();
     let git = |args: &[&str]| {
-        let out = crate::platform::git_command().args(args).current_dir(dir.path()).output().unwrap();
+        let out = crate::platform::git_command(dir.path()).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
     git(&["init", "-q", "-b", "main"]);
@@ -7907,7 +7902,7 @@ fn teamfix_r2_the_move_never_creates_the_file_where_it_was_removed() {
 fn the_branch_read_names_an_origin_that_isnt_on_github() {
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
-        assert!(crate::platform::git_command().current_dir(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+        assert!(crate::platform::git_command(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
     };
     git(&["init", "-q"]);
     assert_eq!(origin_host_elsewhere(dir.path()), None, "no origin");

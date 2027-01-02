@@ -256,7 +256,7 @@ macOS: the socket lives in a 0700 directory. Windows: see "Windows".
 | `builder.injectBlock` | Rust | UX P-F walks: `{card, lane?, kind: usageLimit \| bypass \| trust \| none, resetsAt?}` makes `builder_session_blocks` report that block for the card's live Builder session (or build `a`/`b`), so the card, Board and Inbox words are read without a real usage limit; `none` clears it. It sets the detector's result, not the PTY's bytes (the detector is held by `builder.rs` fixtures); the walk says the limit was simulated. MCP tool `builder_inject_block` |
 | `ui.snapshot` | JS | the controls tree (below) |
 | `ui.locate` | JS | an element's rect in screen points, whether it is visible and unobscured (`elementFromPoint` at its centre) |
-| `ui.click` / `ui.type` / `ui.key` | JS | DOM-level input on an element found by ref or by role+name |
+| `ui.click` / `ui.type` / `ui.key` | JS | DOM-level input on an element found by ref or by role+name. `ui.key` without one goes to what has the focus, and is refused when nothing has it |
 | `ui.wait` | JS | until a role/name/text appears or disappears (timeout) |
 | `ui.hits` | JS | trusted input the page actually received since the last call: `isTrusted`, target ref, type — the proof that a trusted click landed where it was aimed |
 | `ui.terminal` | JS | the last N lines of a terminal tile's xterm buffer, and `input` of text into it |
@@ -888,7 +888,9 @@ walks' reports, or to `--report <folder>`.
   pretend CLI (`pretend-run.mjs`). They really commit in their copies, so the
   project's checks really fail once, then the reviewer finds something, and
   each is fixed. The team is stopped while a check runs, Plyloft quits, opens
-  again and Resume goes on. All four are Claude: Codex's own way of saying
+  again and Resume goes on. At work, paused, with text left in the reviewer's
+  box and at the end it compares the map with the Inbox: orange only for the
+  chat that waits, and a row for it. All four are Claude: Codex's own way of saying
   which conversation it is in isn't pretended.
 - **Cards that start by themselves.** `cards-start` presses *Create and start*
   on three proposed cards: order, two at a time, the first Finish and check
@@ -947,6 +949,11 @@ walks' reports, or to `--report <folder>`.
   rehearsal couldn't do its steps, usually because a label changed. Both exit
   non-zero. A scenario marked `expectedToFail` passes the run only on the
   defect it names, and the report asks to take the mark off once it passes.
+- **Short of memory, macOS pauses apps.** The app then looks alive and answers
+  nothing. The rehearsal reads that state of its own *Plyloft Test*, before each
+  step and all along, and the scenario is BROKEN, with the reason. On a Mac only,
+  and from when the app has answered once: a pause before that is a start that
+  timed out.
 - **Not covered.** Whether the real CLIs still draw the screens the pretend one
   draws; real mouse and keys; the sheet before quitting (the bridge quits
   without it); the Reviewer, pull requests, the real GitHub and sign-in; whether
@@ -964,6 +971,24 @@ walks' reports, or to `--report <folder>`.
 Its own logic is tested in the gate (`lib.test.mjs`, `team.test.mjs`); the
 rehearsal isn't, as it
 needs a screen. `check-no-release.sh` keeps it out of releases.
+
+## A home folder for the terminals only
+
+A walk with the real AIs needs their sign-in, and the test app must not read
+anybody's conversations. So the app starts on a home folder of its own (`HOME`),
+and `PLY_TEST_TERMINAL_HOME` names, as a whole path, the one the programs in its
+terminal tiles get (`pty_terminal_home.rs`).
+
+- Only a person's terminal tile gets it: a shell, Claude or Codex, a team's
+  chats included. Plyloft's own reading, the checks it runs, Setup's terminals, a
+  card's Builder, agents' runs, reviewers and Try it stay on the test app's home.
+- Plyloft only passes the name on: it never reads, lists or copies anything
+  there. What it would learn from an AI's own conversation file can't be proved
+  in such a walk and is reported as not verified.
+- The programs do write there, as in any terminal: their sessions appear in the
+  person's own history. Only with the person's agreement, in trial projects.
+- Compiled only with the test bridge. `check-no-release.sh` pins its one use
+  under the bridge's gate and refuses a built app that holds the variable's name.
 
 ## Safety summary
 

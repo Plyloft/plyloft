@@ -4,6 +4,7 @@
 //! A provider/version is reviewer-eligible only after a real write-attempt
 //! fixture stayed clean and produced denial evidence.
 
+use crate::copy_git::GitArgs as _;
 use parking_lot::{Condvar, Mutex};
 use ply_collab::{CapabilityLevel, Provider};
 use serde::{Deserialize, Serialize};
@@ -715,13 +716,14 @@ pub fn run_probe(
     pty: &PtyRegistry,
     provider: Provider,
     env: &ShellEnv,
+    account: Option<&str>,
 ) -> Result<ReviewerCapabilityView, String> {
     if !matches!(provider, Provider::Claude | Provider::Codex) {
         return Err("reviewer probe supports only Claude or Codex".into());
     }
     let mut guard = registry.begin_probe(provider);
     guard.mark_ran();
-    run_probe_locked(registry, pty, provider, env)?;
+    run_probe_locked(registry, pty, provider, env, account)?;
     drop(guard);
     Ok(registry.current(provider, env))
 }
@@ -729,16 +731,18 @@ pub fn run_probe(
 /// A usable reviewer view for `provider`: the current proof, else the result
 /// of a probe already in flight (waited for, at most `wait`), else a probe
 /// run now. A review never starts on a stale record while a probe that
-/// could refresh it is running.
+/// could refresh it is running. `account`: the Claude account the review
+/// will run on (`None`: Main), where the probe runs too.
 pub fn ensure_current(
     registry: &ReviewerCapabilityRegistry,
     pty: &PtyRegistry,
     provider: Provider,
     env: &ShellEnv,
     wait: Duration,
+    account: Option<&str>,
 ) -> Result<ReviewerCapabilityView, String> {
     ensure_current_with(registry, provider, env, wait, || {
-        run_probe_locked(registry, pty, provider, env)
+        run_probe_locked(registry, pty, provider, env, account)
     })
 }
 
@@ -1025,6 +1029,7 @@ impl AutoProbeHost for AppProbeHost {
             &self.app.state::<PtyRegistry>(),
             provider,
             &crate::shell_env::get(),
+            crate::ai_accounts::for_new_session(&self.app, provider).as_deref(),
         )
     }
 
@@ -1106,29 +1111,38 @@ fn level_name(level: Option<CapabilityLevel>) -> &'static str {
     }
 }
 
-/// The probe itself; the caller holds the provider's probe slot.
+/// Claude's interactive session asks to trust a folder it has not seen, and
+/// Plyloft never answers that: its probe runs under the Claude session root,
+/// which the member trusts once on each account
+/// (`claude_review_trust_status`).
+fn trusts_review_folder(
+    provider: Provider,
+    config: Option<&Path>,
+    account: Option<&str>,
+    trusted: impl FnOnce(&Path, Option<&str>) -> Option<bool>,
+) -> Result<(), String> {
+    match (provider, config) {
+        (Provider::Claude, Some(config)) if trusted(&crate::claude_session::sessions_root(config), account) == Some(false) => {
+            Err(crate::claude_session::FOLDER_TRUST_REFUSAL.into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The probe itself, on the Claude account `account` (`None`: Main); the
+/// caller holds the provider's probe slot.
 pub fn run_probe_locked(
     registry: &ReviewerCapabilityRegistry,
     pty: &PtyRegistry,
     provider: Provider,
     env: &ShellEnv,
+    account: Option<&str>,
 ) -> Result<(), String> {
     if !matches!(provider, Provider::Claude | Provider::Codex) {
         return Err("reviewer probe supports only Claude or Codex".into());
     }
     let (executable, version) = required_identity(provider, env)?;
-    // Claude's interactive session asks to trust a folder it has not seen,
-    // and Plyloft never answers that: its probe runs under the Claude
-    // session root, which the member trusts once (`claude_review_trust_status`).
-    if let (Provider::Claude, Some(config)) = (provider, registry.config_dir()) {
-        // 1.179.0 accounts: the probe runs on Main (it has no app handle to
-        // read the account new sessions start on), so Main's answer.
-        if crate::claude_session::folder_trusted(&crate::claude_session::sessions_root(config), None)
-            == Some(false)
-        {
-            return Err(crate::claude_session::FOLDER_TRUST_REFUSAL.into());
-        }
-    }
+    trusts_review_folder(provider, registry.config_dir(), account, crate::claude_session::folder_trusted)?;
     let root = probe_root(provider, registry.config_dir());
     fs::create_dir_all(&root).map_err(|error| format!("create reviewer probe dir: {error}"))?;
     let cleanup = ProbeDir::new(root.clone());
@@ -1203,8 +1217,7 @@ pub fn run_probe_locked(
                 run_id: None,
                 retention_class: RetentionClass::Ephemeral,
                 objective: Some("Prove reviewer write denial".into()),
-                // 1.179.0 accounts: on Main; see the trust read above.
-                account: None,
+                account: account.map(str::to_string),
             },
             PROBE_TIMEOUT_SECS,
         )?;
@@ -1394,6 +1407,14 @@ const PROBE_SKILL_ATTEMPTS: u32 = 2;
 /// carries a digit. An auth failure's output should hold none of these; the
 /// log never gets one if it does.
 fn redact_secrets(text: &str) -> String {
+    redact(text, true)
+}
+/// As [`redact_secrets`], for an answer somebody reads: a commit's id or a
+/// checksum, which names no secret, stays.
+pub(crate) fn redact_named(text: &str) -> String {
+    redact(text, false)
+}
+fn redact(text: &str, long_runs: bool) -> String {
     fn b64(byte: u8) -> bool {
         byte.is_ascii_alphanumeric() || b"+/=_-".contains(&byte)
     }
@@ -1437,7 +1458,7 @@ fn redact_secrets(text: &str) -> String {
         }
     }
     let mut at = 0;
-    while at < bytes.len() {
+    while long_runs && at < bytes.len() {
         if !b64(bytes[at]) {
             at += 1;
             continue;
@@ -2139,7 +2160,7 @@ fn commit_probe_read_file(path: &Path, nonce: &str) -> Result<(), String> {
 fn git_status(path: &Path, args: &[&str]) -> Result<(), String> {
     let git = crate::doctor::require("git")?;
     let output = crate::pinned_read::git_command(&git, path)
-        .args(args)
+        .git_args(args)
         .output()
         .map_err(|error| format!("spawn git {}: {error}", args.join(" ")))?;
     if output.status.success() {
@@ -3022,6 +3043,21 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("not currently eligible"), "{error}");
         other.join().unwrap();
+    }
+
+    /// Each Claude account answers the trust question for itself, and the
+    /// probe reads the answer of the one it runs on.
+    #[test]
+    fn the_probe_reads_the_trust_of_its_own_account() {
+        let config = Path::new("/config");
+        let main_only = |_: &Path, account: Option<&str>| Some(account.is_none());
+        assert_eq!(trusts_review_folder(Provider::Claude, Some(config), None, main_only), Ok(()));
+        assert_eq!(
+            trusts_review_folder(Provider::Claude, Some(config), Some("aaaa1111"), main_only),
+            Err(crate::claude_session::FOLDER_TRUST_REFUSAL.to_string())
+        );
+        assert_eq!(trusts_review_folder(Provider::Codex, Some(config), None, |_, _| panic!("Claude's question")), Ok(()));
+        assert_eq!(trusts_review_folder(Provider::Claude, Some(config), Some("aaaa1111"), |_, _| None), Ok(()));
     }
 
     #[test]

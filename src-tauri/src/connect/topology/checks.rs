@@ -675,6 +675,28 @@ fn a_chat_that_ends_by_itself_keeps_its_links_until_it_is_closed() {
     }
 }
 
+/// Archiving a project ends its chats while Plyloft stays open: they were not
+/// closed by the person, and back it is as after a restart.
+#[test]
+fn a_project_put_down_keeps_its_team_for_when_it_is_back() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    let old = hub.0.lock()[WS].clone();
+    let kept = file(&dir);
+    hub.put_down(WS);
+    // The window looks once more before it knows.
+    view(&hub);
+    // Then its tiles go, as when the person closes them.
+    for pty in ["pty-a", "pty-b", "pty-d"] {
+        hub.end(pty);
+    }
+    assert!(!hub.going_on(WS));
+    assert_eq!(file(&dir), kept);
+    hub.0.lock().insert(WS.into(), Room { loaded: false, ..reopened(&old, &["a", "b", "d"]) });
+    assert_eq!(view(&hub).team.unwrap().count("ready"), 2);
+}
+
 #[test]
 fn ended_chats_follow_every_later_choice_of_the_person() {
     let dir = TempDir::new().unwrap();

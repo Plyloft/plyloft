@@ -21,7 +21,7 @@ const CARD: &str = "card-g8";
 const OTHER_CARD: &str = "card-g9";
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command().args(args).current_dir(cwd).output().expect("spawn git");
+    let out = crate::platform::git_command(cwd).args(args).output().expect("spawn git");
     assert!(
         out.status.success(),
         "git {args:?} in {}: {}",
@@ -172,10 +172,9 @@ impl FakeGitHub {
 }
 
 fn git_with_identity(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(["-c", "user.name=GitHub", "-c", "user.email=noreply@github.com"])
         .args(args)
-        .current_dir(cwd)
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -590,9 +589,8 @@ impl Fixture {
     }
 
     fn on_origin(&self, rev: &str) -> Option<String> {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&self.origin)
             .args(["rev-parse", "--verify", "--quiet", rev])
-            .current_dir(&self.origin)
             .output()
             .unwrap();
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())

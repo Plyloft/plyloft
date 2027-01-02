@@ -1,3 +1,4 @@
+import { submodulesLines } from "../lib/submodulesUnread";
 import { useEffect, useState } from "react";
 import { putOnGithubSent } from "../lib/putOnGithubIpc";
 import { UnattendedAsksNote } from "./UnattendedAsksNote";
@@ -21,6 +22,7 @@ import {
   proposalMetTrustQuestion,
   reviewMetTrustQuestion,
 } from "../lib/claudeReviewTrust";
+import { reviewTrust } from "../lib/cardAccounts";
 import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { openLibraryPage, useUi } from "../store/uiStore";
 import { builderMayCommit } from "../lib/checksFix";
@@ -149,7 +151,7 @@ export function CardProposalLine({ card }: { card: KanbanCard }) {
     return (
       <ClaudeReviewTrustStep
         subject="proposal"
-        workspaceId={card.workspaceId}
+        {...reviewTrust(card)}
         density="dense"
         whenTrusted={<p className="ux-card-proposal">{PROPOSAL_AFTER_TRUST}</p>}
       />
@@ -306,6 +308,10 @@ export function CardShipStep({
         <p key={line} className="ux-card-muted" data-ply-review-truth="shipped">
           {line}
         </p>
+      ))}
+
+      {(shipped || merged) && submodulesLines(card.submodulesUnread).map((line) => (
+        <p key={line} className="ux-card-muted">{line}</p>
       ))}
 
       {owed && (

@@ -501,6 +501,30 @@ pub(crate) fn holds_text(vendor: &str, rows: &[String], windows: bool) -> bool {
 mod tests {
     use super::*;
 
+    /// Codex 0.180.0 on Windows, its first use (read in the tile, 2027-01-02):
+    /// `codexSandbox.test.tsx` has the same screens.
+    #[test]
+    fn codex_takes_text_once_its_windows_sandbox_is_ready_and_not_before() {
+        let screen = |above: &[&str], below: &[&str]| -> Vec<String> {
+            let head = ["  >_ OpenAI Codex (v0.180.0)", "     C:\\ply-test\\repo", " "];
+            head.iter().chain(above).chain(&[" "; 20]).chain(below).map(|row| row.to_string()).collect()
+        };
+        let notice = ["• Sandbox ready", "  Codex can now safely edit files and execute commands in", "your computer"];
+        let footer = ["  GPT-6.3 Astra low · C:\\ply-test\\repo", "  ← for agents · ? for shortcuts"];
+        let ready = screen(&notice, &["  Local  ctrl+x b cycle", " ", "› Ask Codex to do anything", " ", footer[0], footer[1]]);
+        let asks = |rows: &[String]| crate::builder::screen_block(&rows.join("\n")).is_some();
+        assert!(takes_text("codex", &ready, true) && !asks(&ready));
+        let setting_up = screen(&[], &[
+            "• Setting up sandbox... (0s)", "  └ Hang tight, this may take a few minutes", " ", "› Input disabled until setup completes.", " ", footer[0],
+        ]);
+        assert!(!takes_text("codex", &setting_up, true));
+        let question = screen(&[], &[
+            "  Set up the Codex agent sandbox to protect your files and control network access. Learn", "  more <https://developers.openai.com/codex/windows>", " ",
+            "› 1. Set up default sandbox (requires Administrator permissions)", "  2. Use non-admin sandbox (higher risk if prompt injected)", "  3. Quit", " ", "  enter select · esc back",
+        ]);
+        assert!(!takes_text("codex", &question, true));
+    }
+
     fn recorded() -> Vec<(String, String, String, Vec<String>)> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut out = Vec::new();
@@ -582,6 +606,10 @@ mod tests {
                 assert!(crate::builder::trust_question_pending(text.as_bytes()), "{}", screen["name"]);
                 assert!(vendor == "codex" || crate::claude_session::asks_for_folder_trust(&text), "{}", screen["name"]);
             }
+            let account = screen["name"].as_str().unwrap().contains("another account");
+            let text = rows.join("\r\n");
+            assert_eq!(crate::builder::account_question_pending(text.as_bytes()), account, "{}", screen["name"]);
+            assert_eq!(crate::claude_session::blocking_screen(&text, false) == Some(crate::claude_session::ACCOUNT_QUESTION), account, "{}", screen["name"]);
             for windows in [false, true] {
                 assert!(vendor != "claude" || !claude_box_shown(&rows, windows), "{}", screen["name"]);
                 assert!(!takes_text(vendor, &rows, windows), "{}", screen["name"]);

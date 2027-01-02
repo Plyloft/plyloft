@@ -1,3 +1,4 @@
+import { useProjectWords } from "../hooks/useProjectWords";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   historySearchCancel,
@@ -87,6 +88,7 @@ export function HistoryResults({
   const workspaceName = useWorkspaces(
     (s) => s.workspaces.find((w) => w.id === s.activeId)?.name ?? null,
   );
+  const words = useProjectWords();
   const workspaces = useWorkspaces((s) => s.workspaces);
 
   const [scope, setScope] = useState<"workspace" | "global">(
@@ -276,9 +278,9 @@ export function HistoryResults({
           onChange={setScope}
           options={[
             ...(activeWorkspaceId
-              ? [{ value: "workspace" as const, label: workspaceName ?? "This workspace" }]
+              ? [{ value: "workspace" as const, label: workspaceName ?? words("This workspace") }]
               : []),
-            { value: "global" as const, label: "All workspaces" },
+            { value: "global" as const, label: words("All workspaces") },
           ]}
         />
       </div>
@@ -295,7 +297,7 @@ export function HistoryResults({
             and the AI wrote in past Claude and Codex chats
             {scope === "global"
               ? ", run transcripts and saved work."
-              : ". Run transcripts and saved work aren't kept per workspace — choose All workspaces to include them."}{" "}
+              : words(". Run transcripts and saved work aren't kept per workspace — choose All workspaces to include them.")}{" "}
             Chats are read on this computer and never copied.
           </p>
         </div>

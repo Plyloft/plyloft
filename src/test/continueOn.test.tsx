@@ -162,7 +162,7 @@ describe("a press", () => {
     fireEvent.click(work);
     await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
     expect(document.body.textContent).toContain(
-      "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
+      "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription. Claude may ask you to confirm: choose “Copy to …”.",
     );
     expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
     // S57 (1.180.1).
@@ -298,7 +298,7 @@ describe("a press", () => {
     expect(now.cliSessionId).toBe("conv-2");
     expect(useCompare.getState().byWorkspace[ws.id]?.claudeId).toBe(now.id);
     await waitFor(() => expect(document.body.textContent).toContain("Work selected"));
-    expect(document.body.textContent).toContain("Opening the conversation on your Claude account Work. Complete any setup Claude asks for in its terminal before continuing.");
+    expect(document.body.textContent).toContain("Opening the conversation on your Claude account Work. If Claude asks something in its terminal, answer it before continuing.");
     await waitFor(() => expect(seen.props.some((p) => p.account === "acct0001" && p.args?.[1] === "conv-2")).toBe(true));
     // 1.181.0 (owner, 2026-12-09): the name it had, one the conversation gave,
     // is passed to Claude's copy (`/rename`, typed by the guarded path).
@@ -396,6 +396,14 @@ describe("a press", () => {
         if (outcome !== "unknown") expect(sessionRows(tiles(), [])[0]).toMatchObject({
           tone: "asks", dot: "warn", spokenState: "Claude setup needs you",
         });
+        // The scan's own reading names the question.
+        if (outcome !== "unknown") {
+          act(() => useTiles.getState().markQuestion("pty-2", "account"));
+          expect(document.body.textContent).toContain("Claude asks before it continues on another account. Choose “Copy to …” to go on here.");
+          expect(document.body.textContent).toContain("Asks: account");
+          expect(document.body.textContent).not.toContain("Finish Claude setup");
+          act(() => useTiles.getState().markQuestion("pty-2", null));
+        }
         rows = outcome === "opened" ? ["────────────────────────────────", "❯ ", "────────────────────────────────", "  ? for shortcuts"] : [];
         if (outcome === "replaced") act(() => useTiles.getState().setPtyId(id, "pty-3"));
         await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });

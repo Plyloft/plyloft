@@ -1,0 +1,680 @@
+/* The Map of a team (approved pictures, 31 December 2026): tiles as the
+   Wall's, 1px lines, orange only on what waits for the person. No shadows, no
+   motion of its own. Colours and sizes are ../wall/wall.css's. */
+.wall-map-place {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+/* A page's own look sets its display with two classes: this one weighs more. */
+.wall-map-place[hidden],
+.wall-map-place .wall-map-page[hidden],
+.wall-map[hidden] {
+  display: none;
+}
+/* What opens in the Map's place. */
+.wall-map-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+.wall-map-changes {
+  position: relative;
+}
+.wall-map-none {
+  margin: 0;
+  padding: 18px 24px;
+  color: var(--wall-soft);
+}
+/* Today's panel: no tinted box, and orange only where a chat asks. */
+.wall-map-messages.wall-sheet {
+  --selected: transparent;
+  --warn: var(--wall-ink);
+  display: block;
+  overflow: auto;
+  background: var(--wall-tile);
+}
+.wall-map-messages > * {
+  max-width: 760px;
+  margin-inline: auto;
+}
+/* Its name is at the top: no room for a title. */
+.wall-map-page.wall-team {
+  padding-top: 0;
+}
+.wall-map {
+  --map-mid: 22px;
+  --map-gap: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: wall-map / inline-size;
+}
+.wall-map-top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wall-gap);
+  padding: 18px 24px;
+}
+.wall-map-top > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.wall-map-top h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+  font-weight: var(--wall-strong);
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.wall-map-top p {
+  margin: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+.wall-map-top > div:first-child .wall-act[aria-haspopup="menu"]:first-child {
+  align-self: flex-start;
+  text-align: start;
+  margin-left: -13px;
+}
+/* Who plans, its lines, the lanes, their lines, who reviews. */
+.wall-map-lanes {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: clamp(190px, 22cqi, 236px) 36px minmax(0, 1fr);
+  gap: var(--map-gap) 0;
+  align-content: start;
+  padding: 6px 24px 20px;
+}
+.wall-map-lanes[data-checked] {
+  grid-template-columns: clamp(190px, 22cqi, 236px) 36px minmax(0, 1fr) 36px clamp(190px, 22cqi, 262px);
+}
+/* The chat that plans is closed: no lines to nobody, no place left empty. */
+.wall-map-lanes[data-unled] {
+  grid-template-columns: 0 0 minmax(0, 1fr);
+}
+.wall-map-lanes[data-unled][data-checked] {
+  grid-template-columns: 0 0 minmax(0, 1fr) 36px clamp(190px, 22cqi, 262px);
+}
+.wall-map-lanes[data-unled] .wall-map-line[data-side="left"] {
+  display: none;
+}
+.wall-map-lanes[data-alone] {
+  grid-template-columns: minmax(0, 520px);
+}
+.wall-map-lanes[data-many] {
+  --map-mid: 17px;
+  --map-gap: 6px;
+}
+.wall-map-lanes > ul,
+.wall-map-lanes > ul > li {
+  display: contents;
+}
+.wall-map-tile {
+  position: relative;
+  align-self: start;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--wall-line);
+  border-radius: 8px;
+  background: var(--wall-tile);
+}
+.wall-map-tile[data-waits] {
+  border-color: var(--wall-ink);
+}
+/* Something waits for the person: the other tiles step back, in the soft ink
+   that stays easy to read. What works keeps its mark. */
+.wall-map-lanes[data-waiting] .wall-map-tile:not([data-waits], :hover, :focus-within) {
+  background: none;
+}
+.wall-map-lanes[data-waiting] .wall-map-tile:not([data-waits], :hover, :focus-within) h3 {
+  color: var(--wall-soft);
+  font-weight: inherit;
+}
+.wall-map-tile[data-after] {
+  margin-left: 28px;
+}
+[data-many] .wall-map-tile {
+  padding: 7px 12px;
+}
+.wall-map-tile:has(.wall-map-open:hover) {
+  background: var(--wall-hover);
+}
+[data-gone] > .wall-map-tile {
+  color: var(--wall-soft);
+}
+/* The name, who, the menu; under them what it does, or beside, in a slim one. */
+.wall-map-head {
+  display: grid;
+  grid-template-columns: var(--wall-mark) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--wall-gap);
+}
+.wall-map-head > h3 {
+  grid-column: 2;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: inherit;
+  font-weight: var(--wall-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* On a span: WebKit does not cut a <button>. */
+.wall-map-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wall-map-open {
+  display: block;
+  text-align: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.wall-map-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+}
+.wall-map-open:focus-visible {
+  outline: none;
+}
+.wall-map-open:focus-visible::after {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+.wall-map-by {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--wall-soft);
+  white-space: nowrap;
+}
+.wall-map-head > p {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  min-width: 0;
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--wall-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Who plans has a narrow tile with room under it: its name takes the lines it
+   needs, and what it does is under it where both don’t fit beside each other. */
+.wall-map-tile[data-plans] .wall-map-head > h3,
+.wall-map-tile[data-plans] .wall-map-name {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.wall-map-tile[data-plans="under"] .wall-map-head > .wall-map-by {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: start;
+  margin-top: 4px;
+  opacity: 1;
+  white-space: normal;
+}
+.wall-map-tile[data-plans="under"] .wall-map-head > p {
+  grid-row: 3;
+}
+.wall-map-tile[data-waits] .wall-map-head > p {
+  color: var(--wall-ink);
+}
+/* On one line where there is room for it: between the two, three columns leave
+   too little for a name, its words and whose chat it is. */
+@container wall-map (max-width: 860px) or (min-width: 1080px) {
+  .wall-map-tile[data-slim] .wall-map-head {
+    grid-template-columns: var(--wall-mark) fit-content(50%) minmax(0, 1fr) auto;
+  }
+  .wall-map-tile[data-slim] .wall-map-head > p {
+    grid-column: 3;
+    grid-row: 1;
+    margin: 0;
+  }
+  .wall-map-tile[data-slim] .wall-map-by {
+    grid-column: 4;
+  }
+}
+/* Over the tile's own target, and no taller than its line. */
+.wall-map-head > :last-child:has(.wall-act) {
+  position: relative;
+  grid-column: -2;
+  grid-row: 1;
+  justify-self: end;
+  margin: -6px -8px -6px 0;
+}
+.wall-map-head .wall-act {
+  padding-inline: 8px;
+}
+.wall-map-acts {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wall-gap);
+  width: fit-content;
+  margin-top: 12px;
+}
+.wall-map-tile > .wall-map-acts {
+  margin-left: calc(var(--wall-mark) + var(--wall-gap));
+}
+/* Its menu shows on the tile it is of, in the place of whose chat it is: nine
+   of them side by side would be the loudest thing here. */
+.wall-map-tile .wall-map-more {
+  opacity: 0;
+}
+.wall-map-tile:is(:hover, :focus-within) .wall-map-more,
+.wall-map-more[data-open] {
+  opacity: 1;
+}
+.wall-map-tile:is(:hover, :focus-within) .wall-map-by:has(+ .wall-map-more, + * .wall-map-more),
+.wall-map-by:has(+ .wall-map-more[data-open], + * .wall-map-more[data-open]) {
+  opacity: 0;
+}
+@media (hover: none) {
+  .wall-map-tile .wall-map-more {
+    opacity: 1;
+  }
+  .wall-map-tile .wall-map-by:has(+ .wall-map-more, + * .wall-map-more) {
+    margin-right: 32px;
+    opacity: 1;
+  }
+}
+/* The + that links a chat: on its line, clear of the menu, under the mouse or the keyboard. Where
+   there is no mouse it is in the menu. */
+.wall-map-plus {
+  position: absolute;
+  top: calc(var(--map-mid) - 13px);
+  right: -20px;
+  z-index: var(--z-lift);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--wall-line);
+  border-radius: 50%;
+  background: var(--wall-tile);
+  color: var(--wall-ink);
+  cursor: pointer;
+  opacity: 0;
+}
+.wall-map-tile:is(:hover, :focus-within) .wall-map-plus {
+  opacity: 1;
+}
+.wall-map-plus:hover {
+  background: var(--wall-hover);
+}
+.wall-map-plus:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 1px;
+}
+@media (hover: none) {
+  .wall-map-plus {
+    display: none;
+  }
+}
+/* The other chat is being chosen. */
+.wall-map-tile[data-from] {
+  border-color: var(--wall-ink);
+  background: var(--wall-hover);
+}
+.wall-map-tile[data-target] .wall-map-head > p {
+  color: var(--wall-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--wall-soft);
+  text-underline-offset: 3px;
+}
+.wall-line-asked > :last-child,
+.wall-line-asked input,
+.wall-line-text {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+}
+.wall-line-text {
+  display: block;
+  padding: 8px 12px;
+  border: 1px solid var(--wall-line);
+  border-radius: 6px;
+  background: var(--wall-tile);
+  color: var(--wall-ink);
+  font: inherit;
+  resize: vertical;
+}
+/* The rows’ words and their lines start under the title; who and what stay
+   near each other. */
+/* The linked chats: with no lanes that scroll, the page does. */
+.wall-map:has(> .wall-map-pairs) {
+  position: relative;
+  overflow: auto;
+}
+.wall-map-pairs {
+  max-width: 768px;
+  margin: 0 24px;
+}
+.wall-map-pairs .wall-row {
+  padding-right: 0;
+  padding-left: 0;
+}
+.wall-map-pairs .wall-row:hover {
+  box-shadow: -8px 0 var(--wall-hover), 8px 0 var(--wall-hover);
+}
+/* What was said, in its own frame. */
+.wall-line-said {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--wall-line);
+  border-radius: 6px;
+}
+.wall-line-said figcaption {
+  font-weight: var(--wall-strong);
+}
+.wall-line-said .wall-map-text {
+  margin: 2px 0 0;
+}
+/* Its words start where the text above does. */
+.wall-line-more {
+  margin-left: -13px;
+}
+.wall-line-text:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 1px;
+}
+/* The lines: each row draws its own piece, so nothing is measured. */
+.wall-map-line {
+  position: relative;
+  pointer-events: none;
+}
+.wall-map-line::before,
+.wall-map-line::after {
+  content: "";
+  position: absolute;
+  border: 0 solid var(--wall-line);
+}
+.wall-map-line::before {
+  top: var(--map-mid);
+  border-top-width: 1px;
+}
+.wall-map-line[data-live]::before {
+  border-color: var(--wall-soft);
+}
+.wall-map-line[data-off]::before {
+  display: none;
+}
+.wall-map-line[data-side="left"]::before {
+  left: 18px;
+  right: 0;
+}
+.wall-map-line[data-side="right"]::before {
+  left: 0;
+  right: 18px;
+}
+.wall-map-line[data-side="left"]:not([data-up])::before {
+  left: 0;
+}
+.wall-map-line[data-side="right"]:not([data-up])::before {
+  right: 0;
+}
+.wall-map-line[data-up]::after,
+.wall-map-line[data-down]::after {
+  border-left-width: 1px;
+}
+.wall-map-line[data-side="left"]::after {
+  left: 18px;
+}
+.wall-map-line[data-side="right"]::after {
+  right: 18px;
+}
+.wall-map-line[data-down]::after {
+  top: var(--map-mid);
+  bottom: calc(-1 * var(--map-gap));
+}
+.wall-map-line[data-up]::after {
+  top: calc(-1 * var(--map-gap));
+  height: calc(var(--map-mid) + var(--map-gap));
+}
+.wall-map-line[data-up][data-down]::after {
+  height: auto;
+}
+/* What starts after the one above it. */
+.wall-map-tile[data-after]::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: calc(-1 * var(--map-gap) - 1px);
+  width: 15px;
+  height: calc(var(--map-mid) + var(--map-gap));
+  border: solid var(--wall-line);
+  border-width: 0 0 1px 1px;
+}
+/* And down to the next one that does, in one line. */
+.wall-map-tile[data-next]::after {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: var(--map-mid);
+  bottom: calc(-1 * var(--map-gap));
+  width: 1px;
+  background: var(--wall-line);
+  pointer-events: none;
+}
+.wall-map-word {
+  position: relative;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--wall-page);
+  color: var(--wall-soft);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+button.wall-map-word {
+  cursor: pointer;
+}
+/* A larger place to press than the words. */
+button.wall-map-word::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+button.wall-map-word:is(:hover, [aria-expanded="true"]) {
+  color: var(--wall-ink);
+}
+/* The words of a task's tile, which open what the reviewer has or said. */
+.wall-map-head > p:has(> .wall-map-word) {
+  display: flex;
+  overflow: visible;
+}
+.wall-map-tile[data-slim] .wall-map-head > p:has(> .wall-map-word) {
+  white-space: pre;
+}
+.wall-map-head > p > .wall-map-word {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: bottom;
+}
+.wall-map-head > p .wall-map-says {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wall-map-head > p > .wall-map-word + span {
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.wall-map-word:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+}
+/* One arrow, turned the way the message goes. */
+.wall-map-says {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wall-map-says[data-way="up"] svg {
+  transform: rotate(90deg);
+}
+.wall-map-says[data-way="down"] svg {
+  transform: rotate(-90deg);
+}
+.wall-map-down {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: calc(20px + 2 * var(--map-gap));
+  margin-block: calc(-1 * var(--map-gap));
+  padding-left: 13px;
+}
+.wall-map-down::before {
+  content: "";
+  position: absolute;
+  left: 34px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--wall-soft);
+}
+.wall-map-say {
+  margin-right: 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--wall-ink);
+  border-radius: 8px;
+  background: var(--wall-tile);
+}
+.wall-map-say-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wall-gap);
+}
+.wall-map-say-head > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+.wall-map-say-head > .wall-act {
+  margin: -6px -8px -6px 0;
+}
+.wall-map-text {
+  max-height: 220px;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wall-map-outside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wall-gap);
+  padding: 0 24px 14px;
+  color: var(--wall-soft);
+}
+/* What it does goes on a second line before it is cut, a question on a third. */
+.wall-map-tile:not([data-slim]) .wall-map-head > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wall-map-tile[data-waits]:not([data-slim]) .wall-map-head > p {
+  -webkit-line-clamp: 3;
+}
+/* A narrow page: one column, no lines between them, and nothing of
+   a tile cut: under this the lanes would be thinner than who is beside them. */
+@container wall-map (max-width: 940px) {
+  .wall-map-lanes,
+  .wall-map-lanes[data-checked],
+  .wall-map-lanes[data-unled],
+  .wall-map-lanes[data-unled][data-checked] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wall-map-lanes > .wall-map-tile,
+  .wall-map-lanes li > * {
+    grid-area: auto !important;
+  }
+  .wall-map-line {
+    display: none;
+  }
+  .wall-map-head > h3,
+  .wall-map-head > h3 .wall-map-name,
+  .wall-map-tile:is([data-waits], *):not([data-slim]) .wall-map-head > p {
+    display: block;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+/* With a button in them its words take the lines they need: cut, they would
+   run out of the tile. */
+.wall-map-tile:not([data-slim]) .wall-map-head > p:has(> .wall-map-word) {
+  display: block;
+}
+.wall-map-tile:not([data-slim]) .wall-map-head > p > .wall-map-word + span {
+  margin-left: 0;
+  white-space: normal;
+}
+.wall-settle {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0 0;
+  padding: 0;
+  color: var(--wall-soft);
+  list-style: none;
+}
+.wall-settle-line {
+  margin: 16px 0 0;
+}
+.wall-settle-refused {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--wall-ink);
+}
+/* However long, only what was found scrolls: the two ways on stay in sight. */
+.wall-settle-found {
+  flex: 0 1 auto;
+  min-height: 72px;
+  max-height: none;
+  /* A line under it while there is more to read: the first layer goes with
+     the text and covers it at the end. */
+  padding-bottom: 1px;
+  background:
+    linear-gradient(var(--wall-tile), var(--wall-tile)) bottom / 100% 1px no-repeat local,
+    linear-gradient(var(--wall-line), var(--wall-line)) bottom / 100% 1px no-repeat;
+}
+.wall-settle-found ~ * {
+  flex: none;
+}
+.wall-settle b {
+  color: var(--wall-ink);
+  font-weight: 600;
+}

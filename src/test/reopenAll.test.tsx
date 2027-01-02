@@ -188,7 +188,7 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
   it("says to turn Connect on first where it linked the chats", async () => {
     const r = show({ a: [row("1", "One")], b: [row("3", "Three")] }, { connect: ({ workspaceId }) =>
       ({ enabled: false, team: workspaceId === "a" ? { chats: [], links: [] } : null }) });
-    expect(await screen.findByText("Linked with Connect last time: turn it on in Terminals before you reopen")).toBeTruthy();
+    expect(await screen.findByText("Linked with Connect last time: turn it on in the project before you reopen")).toBeTruthy();
     expect(r.tauri.callsOf("connect_control").map((c) => c.args.action)).toEqual([{ op: "view" }, { op: "view" }]);
     expect(names()).toEqual([]);
   });

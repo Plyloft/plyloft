@@ -27,7 +27,7 @@ passed += 1;
 // The Terminals host is always rendered and toggled by class, not by mount.
 assert.match(
   shell,
-  /className=\{`center-mode-host\$\{\s*activeMode === "terminals" \? "" : " hidden"\s*\}`\}/,
+  /className=\{`center-mode-host\$\{\s*activeMode === "terminals" \? "" : activeMode !== "wall" \? " hidden" : openChats \? " terminals-on-wall" : " terminals-on-wall terminals-on-wall--parked"\s*\}`\}/,
 );
 assert.match(shell, /className=\{`tile-grid-host\$\{visible \? "" : " hidden"\}`\}/);
 // Card hosts (Builder xterms) stay one per warmed workspace, CSS-hidden.

@@ -1,0 +1,56 @@
+/* The simple card page (card 3.7): design A. One column, whatever the width:
+   the sentence, the button, what changed, three closed rows. How the card
+   page's own parts stand in it is in ux.css (`.ux-card-page--simple`). */
+.wall-card-who { margin: 0; color: var(--wall-soft); }
+
+/* ── The sentence and the button ── */
+.wall-card-now { outline: none; }
+.wall-card-say { display: flex; gap: 12px; margin: 0; outline: none; font-size: 24px; line-height: 32px; font-weight: var(--wall-strong); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.wall-card-say .wall-mark { width: 18px; height: 18px; margin-top: 7px; }
+.wall-card-why { margin: 8px 0 0 30px; max-width: 58ch; color: var(--wall-soft); font-size: var(--wall-say); line-height: var(--wall-say-line); }
+.wall-card-why:empty { display: none; }
+.wall-card-acts { display: flex; flex-wrap: wrap; gap: 1px; margin: 20px 0 0 30px; }
+.wall-card-acts > .wall-act:first-child:not(:only-child) { border-radius: var(--wall-radius) 0 0 var(--wall-radius); }
+.wall-card-acts > :not(.wall-act) .wall-act { min-height: 100%; padding: 5px 8px; border-radius: 0 var(--wall-radius) var(--wall-radius) 0; }
+.wall-card-acts:empty { display: none; }
+.wall-card-acts[data-idle] > :not(.wall-act) .wall-act { border-radius: var(--wall-radius); }
+.wall-card-acts[data-idle] > .wall-act { border-radius: var(--wall-radius); }
+.wall-card-acts[data-idle] > :first-child { margin-left: -13px; }
+.wall-card-why > p { margin-top: 4px; color: inherit; font-size: inherit; line-height: inherit; }
+.wall-card-under { margin: 20px 0 0 30px; }
+.wall-card-under:empty { display: none; }
+.wall-card-path { margin-left: 30px; }
+.wall-card-now > .wall-card-details { margin-left: 24px; }
+.wall-card-under.wall-card-under :is(h2, h3) { font-size: var(--wall-text); line-height: var(--wall-text-line); font-weight: var(--wall-strong); }
+.wall-card-under [data-ply-when-row] > :nth-child(2) { padding-left: 16px; }
+.wall-card-under [data-ply-when-go-live] { margin-left: -9px; }
+.wall-card-note { margin: 12px 0 0 30px; }
+.wall-card-note > .wall-act--quiet { margin-left: -13px; }
+.wall-card-note:empty { display: none; }
+.wall-card-line { margin: 12px 0 0 30px; color: var(--wall-soft); }
+
+/* ── What changed ── */
+.wall-card-changes.wall-card-changes { margin-top: 44px; }
+.wall-card-changes-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding-bottom: 8px; }
+.wall-card-changes-head > h2,
+.wall-card-row { margin: 0; font-size: var(--wall-text); line-height: var(--wall-text-line); }
+.wall-card-changes-head > h2 { font-weight: var(--wall-strong); }
+.wall-card-changes .wall-card-line { margin: 0 0 8px; }
+.wall-card-changes-list { overflow: hidden; border: 1px solid var(--wall-line); border-radius: var(--wall-radius-sheet); background: var(--wall-tile); }
+.wall-card-changes-list > .wall-act { width: 100%; border-top-color: var(--wall-line); border-radius: 0; }
+
+/* ── The three rows ── */
+.wall-card-row.wall-card-row { margin-top: 0; border: solid var(--wall-line); border-width: 1px 1px 0; background: var(--wall-tile); font-weight: 400; }
+.wall-card-row.wall-card-row[data-open] { border-bottom-width: 1px; }
+.wall-card-row.wall-card-row:first-of-type { margin-top: 24px; border-radius: var(--wall-radius-sheet) var(--wall-radius-sheet) 0 0; }
+.wall-card-row.wall-card-row[data-card-row="else"] { border-bottom-width: 1px; border-bottom-right-radius: var(--wall-radius-sheet); border-bottom-left-radius: var(--wall-radius-sheet); }
+
+.wall-card-actions { padding: 8px 0; }
+.wall-card-actions h3 { margin: 16px 16px 2px; color: var(--wall-soft); font-size: var(--wall-text); line-height: var(--wall-text-line); font-weight: var(--wall-medium); }
+.wall-card-actions .wall-row { min-height: 36px; padding-block: 8px; }
+.wall-card-actions .wall-rows > li + li { border-top: 0; }
+.wall-card-actions .wall-row:disabled { color: var(--wall-soft); cursor: default; }
+
+/* ── A file beside ── */
+.wall-card-changes-beside { position: absolute; z-index: var(--z-float); right: 0; bottom: 0; display: flex; }
+.wall-card-changes-beside[data-whole] { left: 0; }

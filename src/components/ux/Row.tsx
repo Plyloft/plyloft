@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -12,6 +13,8 @@ import {
 } from "react";
 import { naturalWidth, rowStacks } from "../../lib/uxRow";
 import { foundKey, parseRowToken } from "../../lib/settingsSearch";
+import { RowWhole, useRowWhole } from "./useRowWhole";
+import { Icon } from "./Icon";
 import { ChangedMark, PendingMark, forMachine, useSectionTitle } from "./Page";
 
 export type RowKind = "toggle" | "choice" | "text" | "value" | "item" | "procedure";
@@ -183,6 +186,54 @@ export function FoundRow({
   return <FoundRowContext.Provider value={target}>{children}</FoundRowContext.Provider>;
 }
 
+/** Card 6.4: a surface that says a row's explanation in one line gives the
+ *  shorter words. The whole sentence shows in a small box over what is
+ *  below (`RowWhole`), and it is what a screen reader says. */
+export const RowBriefContext = createContext<((hint: string) => string) | null>(null);
+
+/** What each field of a row says about its value ({@link RowSays}). */
+type Said = { id: string; text: string | null; warn: boolean; alert: boolean };
+const RowSaysContext = createContext<((id: string, said: Said | null) => void) | null>(null);
+
+/**
+ * What a field says about the value in it: "Plyloft can't find npm …", a value
+ * it refuses. Beside the field, as words of their own. Where a row explains
+ * itself in one line (`RowBriefContext`) it takes that line's place instead, so
+ * the row keeps its height; the whole of it, and the explanation, are in the
+ * row's box. Keep it mounted with `text` null while there is nothing to say: a
+ * screen reader hears only words that arrive in a place it already knows.
+ */
+export function RowSays({
+  text,
+  warn = false,
+  alert = false,
+  children,
+}: {
+  text: string | null;
+  /** Something is wrong: the sign before the words. */
+  warn?: boolean;
+  /** Said at once (a refused value), not when the reader pauses. */
+  alert?: boolean;
+  /** The words as drawn beside the field, when they need more than text. */
+  children?: ReactNode;
+}) {
+  const say = useContext(RowSaysContext);
+  const words = text ? (forMachine(text) as string) : null;
+  const id = useId();
+  useLayoutEffect(() => say?.(id, { id, text: words, warn, alert }), [say, id, words, warn, alert]);
+  useLayoutEffect(() => () => say?.(id, null), [say, id]);
+  if (say || !text) return null;
+  return <RowValue>{children ?? (alert ? <span role="alert">{text}</span> : text)}</RowValue>;
+}
+
+/** Card 6.4: said beside the name of every row inside it ("· This Mac"), and
+ *  no part of the name a search finds. */
+const RowNoteContext = createContext<string | null>(null);
+
+export function RowNote({ text, children }: { text: string | null; children: ReactNode }) {
+  return <RowNoteContext.Provider value={text}>{children}</RowNoteContext.Provider>;
+}
+
 /**
  * The unit of every page (PATTERNS.md §3). Left: the label and one hint
  * line. Right: the control or the value, then at most one action and a
@@ -211,6 +262,7 @@ export function Row({
   findAs,
   onPress,
   muted = false,
+  noticeBelow = false,
 }: {
   kind: RowKind;
   /** The row's title. With `onOpen` it is drawn inside the row's open
@@ -261,10 +313,28 @@ export function Row({
   /** Seen and no longer asking: the label steps down to `--muted` (never
    *  opacity on text). The row keeps its place and its controls. */
   muted?: boolean;
+  /** A notice about this row is right under it: the whole explanation opens
+   *  over the row, off the notice and its buttons. */
+  noticeBelow?: boolean;
 }) {
   // W5: a row written for the Mac names this platform's machine.
   label = forMachine(label);
   hint = forMachine(hint);
+  const brief = useContext(RowBriefContext);
+  let whole: string | undefined;
+  if (brief && typeof hint === "string") {
+    const short = brief(hint);
+    if (short !== hint) whole = hint;
+    hint = short;
+  }
+  const [said, setSaid] = useState<readonly Said[]>([]);
+  const say = useCallback(
+    (id: string, next: Said | null) =>
+      setSaid((all) =>
+        !next ? all.filter((s) => s.id !== id) : all.some((s) => s.id === id) ? all.map((s) => (s.id === id ? next : s)) : [...all, next],
+      ),
+    [],
+  );
   const labelId = useId();
   const hintId = useId();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -272,6 +342,7 @@ export function Row({
   // be found by its words, and a token that names a section only marks the row
   // under that heading.
   const wanted = useContext(FoundRowContext);
+  const note = useContext(RowNoteContext);
   const section = useSectionTitle();
   const isTarget =
     wanted !== null &&
@@ -433,6 +504,23 @@ export function Row({
     </span>
   );
 
+  // What a field says takes the line, the first one's where two do; the
+  // others, and what the line said, go in the box.
+  const spoken = error ? [] : said.filter((s) => s.text);
+  const says = spoken[0] ?? null;
+  const words = spoken.map((s) => s.text).join(" ");
+  const rest = changed ? hintBody : (whole ?? hint);
+  const boxed = !error && (!!says || (!!whole && !changed));
+  const all = says ? (
+    <>
+      {words}
+      {rest ? <> {rest}</> : null}
+    </>
+  ) : (
+    whole
+  );
+  const box = useRowWhole(boxed, rowRef, words);
+
   return (
     <RowContext.Provider
       value={{
@@ -444,7 +532,7 @@ export function Row({
         changed: !!changed,
       }}
     >
-      <div ref={rowRef} id={anchor} className={cls} data-kind={kind} {...openProps}>
+      <div ref={rowRef} id={anchor} className={cls} data-kind={kind} {...openProps} {...(boxed ? box.row : null)}>
         <div className="ux-row-main">
           <div className="ux-row-label">
             {changed &&
@@ -465,12 +553,37 @@ export function Row({
             ) : (
               labelText
             )}
+            {note && <span className="ux-row-note">{forMachine(note)}</span>}
             {found && <span className="ux-row-found">Found here</span>}
             {chips && <span className="ux-row-chips">{chips}</span>}
           </div>
-          {hintBody && (
-            <p id={hintId} className="ux-row-hint">
-              {hintBody}
+          {(hintBody || says) && (
+            <p id={hintId} className="ux-row-hint" {...(boxed ? box.hint : null)}>
+              {said.map((s) => (
+                <span key={s.id} className="ux-row-spoken" role={s.alert ? "alert" : "status"}>
+                  {error ? null : s.text}
+                </span>
+              ))}
+              {says ? (
+                <>
+                  <span className="ux-row-says" aria-hidden="true">
+                    {says.warn && (
+                      <span className="ux-row-says-sign">
+                        <Icon name="warning" size="sm" />
+                      </span>
+                    )}
+                    <span className="ux-row-says-text">{brief?.(says.text!) ?? says.text}</span>
+                  </span>
+                  {rest && <span className="ux-row-spoken"> {rest}</span>}
+                </>
+              ) : boxed ? (
+                <>
+                  <span aria-hidden="true">{hintBody}</span>
+                  <span className="ux-row-spoken">{whole}</span>
+                </>
+              ) : (
+                hintBody
+              )}
             </p>
           )}
         </div>
@@ -486,7 +599,9 @@ export function Row({
                 and no child can re-enable itself (Challenger F11). */}
             <fieldset className="ux-row-fieldset" disabled={disabled}>
               <div ref={innerRef} className="ux-row-side-inner">
-                <div className="ux-row-cell ux-row-cell--value">{children}</div>
+                <div className="ux-row-cell ux-row-cell--value">
+                  <RowSaysContext.Provider value={brief ? say : null}>{children}</RowSaysContext.Provider>
+                </div>
                 <div className="ux-row-cell ux-row-cell--action">{action}</div>
                 <div className="ux-row-cell ux-row-cell--more">
                   {more}
@@ -500,6 +615,7 @@ export function Row({
             </fieldset>
           </div>
         )}
+        {boxed && box.shown && <RowWhole over={noticeBelow}>{all}</RowWhole>}
       </div>
     </RowContext.Provider>
   );

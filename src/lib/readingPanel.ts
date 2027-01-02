@@ -66,9 +66,9 @@ export function withReadingPanelWidth(latest: Settings, width: number): Settings
 }
 
 /** The panel's width beside tiles in an area `area` px wide: at least 280,
- *  and the tiles keep at least 320. */
-export function clampReadingWidth(width: number, area: number): number {
-  const max = Math.max(READING_MIN_WIDTH, area - READING_GRID_MIN - READING_GRIP_WIDTH);
+ *  and the tiles keep at least 320 (`tiles`: a chat of the Wall, its columns). */
+export function clampReadingWidth(width: number, area: number, tiles = READING_GRID_MIN): number {
+  const max = Math.max(READING_MIN_WIDTH, area - tiles - READING_GRIP_WIDTH);
   if (!Number.isFinite(width)) width = area * READING_DEFAULT_SHARE;
   return Math.round(Math.min(max, Math.max(READING_MIN_WIDTH, width)));
 }

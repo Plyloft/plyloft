@@ -432,6 +432,25 @@ describe("an ended tile's header (GH #290)", () => {
   });
 });
 
+// jsdom lays nothing out: the widths themselves are measured in the walk.
+describe("the header of a chat open on the Wall, short of room", () => {
+  const css = (p: string) => readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = css("src/components/wallPage/wallChatBar.css");
+  const of = (sel: string) => rules.slice(rules.indexOf(`\n${sel} {`)).split("}")[0];
+  it("the name keeps some room and is cut with dots, and only a state that waits for nobody loses its words", () => {
+    expect(of(".wall-chat-bar-name")).toMatch(/min-width:\s*min\(12em, 40%\)/);
+    expect(of(".wall-chat-name")).toMatch(/text-overflow:\s*ellipsis/);
+    expect(of(".wall-chat-state")).toMatch(/max-width:\s*50%/);
+    expect(of(".wall-chat-state[data-turn]")).toMatch(/color:\s*var\(--wall-turn\)/);
+    const at = [...rules.matchAll(/@container wall-chat-bar \(max-width: (\d+)px\) \{\s*([^{]+?)\s*\{([^}]*)/g)].map((m) => [Number(m[1]), m[2], /display:\s*none/.test(m[3])]);
+    expect(at).toEqual([[520, ".wall-chat-state:not([data-turn]) > span", false], [300, ".wall-chat-state > span", false]]);
+  });
+  it("one size and one weight, but for the name", () => {
+    expect(rules.match(/font-weight/g)).toHaveLength(1);
+    expect(rules).not.toMatch(/font-size/);
+  });
+});
+
 describe("the tile grid (GH #291)", () => {
   it("has the page's margins and 8 px gutters, on tokens", () => {
     const [grid] = tileRules(".tile-grid");

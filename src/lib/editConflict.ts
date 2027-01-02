@@ -92,6 +92,11 @@ export function editInboxDetail(card: AskingCard): string | null {
   return null;
 }
 
+/** The same question as a sentence, on the Wall and on the page it opens. */
+export function editAskedSentence(card: AskingCard): string {
+  return `The ${editConflictOf(card, "brief") ? "brief" : "title"} changed on GitHub. Choose which version to keep.`;
+}
+
 /** Whether an Inbox row's detail is one of those. */
 export function isEditInboxDetail(detail: string | null | undefined): boolean {
   return detail === INBOX_DETAIL.brief || detail === INBOX_DETAIL.title;

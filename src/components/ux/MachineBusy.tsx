@@ -4,10 +4,9 @@ import "./machineCpu.css";
 /** The one quiet line under *Computer CPU* while the computer is busy. With
  *  `onOpen` it goes to the session it names. `onLost`: it went, or stopped
  *  being a button, with the keyboard on it. */
-export function MachineBusy({ what, who, uses, title, onOpen, onLost }: {
+export function MachineBusy({ what, who, title, onOpen, onLost }: {
   what: string;
-  who: string;
-  uses: string;
+  who?: string;
   title: string;
   onOpen?: () => void;
   onLost: () => void;
@@ -15,8 +14,7 @@ export function MachineBusy({ what, who, uses, title, onOpen, onLost }: {
   const words = (
     <>
       <span>{what}</span>
-      <span className="ux-machine-busy-who">{who}</span>
-      <span>{uses}</span>
+      {who && <span className="ux-machine-busy-who">{who}</span>}
     </>
   );
   if (!onOpen) return <div className="ux-machine-busy" title={title}>{words}</div>;

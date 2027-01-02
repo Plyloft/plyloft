@@ -75,6 +75,16 @@ pub(crate) fn read_in(answer: &[u8]) -> Told {
     told
 }
 
+/// The arguments in the same answer, the program's own name first.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn arguments_in(answer: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let (count, rest) = answer.split_first_chunk::<4>().map_or((0, &[][..]), |(count, rest)| (i32::from_ne_bytes(*count).max(0) as usize, rest));
+    let program = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+    let rest = &rest[program..];
+    let start = rest.iter().position(|b| *b != 0).unwrap_or(rest.len());
+    rest[start..].split(|b| *b == 0).take(count)
+}
+
 fn parse(value: &[u8]) -> Option<Mark> {
     if value.len() != 32 || !value.iter().all(u8::is_ascii_hexdigit) {
         return None;
@@ -121,6 +131,15 @@ mod tests {
             let _ = read_in(&whole[..end]);
         }
         assert_eq!(read_in(&[255; 9]), Told::Hidden);
+    }
+
+    #[test]
+    fn the_arguments_end_where_the_environment_starts() {
+        let all = answer(&["node", "x"], &["SECRET=y"]);
+        assert_eq!(arguments_in(&all).collect::<Vec<_>>(), [&b"node"[..], b"x"]);
+        for end in 0..all.len() {
+            assert!(arguments_in(&all[..end]).all(|a| !a.starts_with(b"SECRET")));
+        }
     }
 
     #[cfg(target_os = "macos")]

@@ -128,6 +128,7 @@ export function GitHubStep({
   onDone: () => void;
 }) {
   const windows = platform() === "windows";
+  const alone = useSetup((s) => s.alone);
   const report = useDoctor((s) => s.report);
   const ghTool = report?.tools.find((t) => t.id === "gh") ?? null;
   // 1.176.1: a missing tool or a command not found points to Program folders when it is set.
@@ -315,7 +316,7 @@ export function GitHubStep({
     : shownFoot === null
       ? { label: FOOTER_LABEL.connect, onClick: () => {}, disabled: true }
       : shownFoot === "continue"
-        ? { label: FOOTER_LABEL.continue, onClick: onDone }
+        ? { label: FOOTER_LABEL.continue, next: true, onClick: onDone }
         : shownFoot === "connect"
           ? { label: FOOTER_LABEL.connect, onClick: connect, disabled: status === null && reading }
           : { label: FOOTER_LABEL[shownFoot], onClick: () => void startRun(connectRuns(parts, later)) };
@@ -323,8 +324,8 @@ export function GitHubStep({
   click.current = primary.onClick;
   const stableClick = useCallback(() => click.current(), []);
   useEffect(() => {
-    onPrimary({ label: primary.label, disabled: primary.disabled, onClick: stableClick });
-  }, [onPrimary, primary.label, primary.disabled, stableClick]);
+    onPrimary({ label: primary.label, next: primary.next, disabled: primary.disabled, onClick: stableClick });
+  }, [onPrimary, primary.label, primary.next, primary.disabled, stableClick]);
   useEffect(() => () => onPrimary(null), [onPrimary]);
 
   const failure =
@@ -418,7 +419,7 @@ export function GitHubStep({
         const download = connectDownloadLine(gh.state === "missing" && !gh.programFolders && !running, gh.via);
         return download ? <p className="ux-setup-note">{machineWords(download)}</p> : null;
       })()}
-      {connected !== true && <p className="ux-setup-note">{machineWords(SKIP_GITHUB_NOTE)}</p>}
+      {connected !== true && !alone && <p className="ux-setup-note">{machineWords(SKIP_GITHUB_NOTE)}</p>}
 
       {scopes && (
         <Callout

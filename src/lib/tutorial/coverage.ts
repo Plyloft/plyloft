@@ -25,6 +25,7 @@ export const CENTER_MODES = [
   "inbox",
   "activity",
   "library",
+  "wall",
 ] as const satisfies readonly CenterMode[];
 type MissingMode = Exclude<CenterMode, (typeof CENTER_MODES)[number]>;
 const everyModeListed: [MissingMode] extends [never] ? true : MissingMode = true;

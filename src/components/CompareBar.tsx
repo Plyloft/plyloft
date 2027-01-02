@@ -18,7 +18,7 @@ import {
   refreshAnswers,
   reopenFromPass,
 } from "../store/compareActions";
-import { focusTile } from "../store/tileActions";
+import { focusChosen } from "../store/tileActions";
 import {
   answerSeen,
   bar,
@@ -320,8 +320,11 @@ export function CompareBar({
     const max = line * 5 + 16;
     el.style.height = `${Math.min(el.scrollHeight, max)}px`;
   }, [noteText, composerOpen]);
+  // Not when the bar comes back with one left open (the Wall, Copies).
+  const wasOpen = useRef(composerOpen);
   useEffect(() => {
-    if (composerOpen) noteRef.current?.focus();
+    if (composerOpen && !wasOpen.current) noteRef.current?.focus();
+    wasOpen.current = composerOpen;
   }, [composerOpen]);
 
   // A pass whose state is over (the target answered, stopped, or ended) leaves
@@ -627,7 +630,7 @@ export function CompareBar({
         <div className="ux-relay-reason ux-relay-muted" aria-live="polite">
           <span>{[view.note, view.muted, w.notice?.words, placeWords].filter(Boolean).join(" ")}</span>
           {view.showIt && (
-            <CBtn size="sm" tone="quiet" onClick={() => focusTile(view.showIt!)}>
+            <CBtn size="sm" tone="quiet" onClick={() => focusChosen(view.showIt!)}>
               {COMPARE_SHOW_IT}
             </CBtn>
           )}

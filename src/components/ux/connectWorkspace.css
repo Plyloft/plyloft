@@ -44,6 +44,12 @@
   flex-shrink: 0;
   max-height: 60%;
 }
+/* On the Wall the page itself scrolls, as high as what it holds: a part of
+   that height is next to nothing. */
+.wall-sheet .ux-connect-notices {
+  max-height: none;
+  overflow: visible;
+}
 .ux-connect-notices > .ux-connect-restore {
   max-height: none;
 }
@@ -633,10 +639,25 @@
   width: 100%;
   justify-content: space-between;
 }
+.ux-connect-picks .cbtn.ux-connect-pick:has(small) {
+  height: auto;
+  padding-block: var(--space-xs);
+  line-height: 1.35;
+}
 .ux-connect-pick > span {
+  text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The account, whole under the model: neither hides the other. */
+.ux-connect-pick > span > small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
 }
 .ux-connect-picks .ux-popover {
   width: min(29rem, calc(100vw - 4rem));
@@ -660,14 +681,15 @@
   justify-content: flex-start;
   padding-inline: var(--space-xs);
   text-align: start;
+  white-space: normal;
 }
 .ux-connect-pick-choice[aria-pressed="true"] {
   font-weight: 600;
 }
-/* In the columns above, its words where theirs begin. */
+/* Its words where the first column's begin; the field with room for a name. */
 .ux-connect-pick-effort {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
   gap: var(--space-sm);
   padding-top: var(--space-sm);
@@ -676,11 +698,20 @@
   font-size: var(--text-sm);
   font-weight: 500;
 }
+/* One choice: a line above the first only. */
+.ux-connect-pick-effort + .ux-connect-pick-effort {
+  padding-top: 0;
+  border-top: 0;
+}
 .ux-connect-pick-effort > span {
   display: inline-flex;
   align-items: center;
   gap: var(--space-sm);
   padding-inline-start: var(--space-xs);
+}
+.ux-connect-pick-effort small {
+  display: block;
+  color: var(--fg);
 }
 .ux-connect-pick-all {
   justify-self: start;

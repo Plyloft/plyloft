@@ -4,9 +4,12 @@ import "./ux/machineCpu.css";
 
 const refreshMs = 3000;
 
-/** One reader in the shared sidebar, independent of warmed workspace count. */
-export function MachineCpu() {
-  const [percent, setPercent] = useState<number | null>(null);
+/** One reader in the shared sidebar, independent of warmed workspace count.
+ *  `beside`: the figure of the open list next to it, so both are of the same
+ *  seconds. */
+export function MachineCpu({ beside = null }: { beside?: number | null }) {
+  const [read, setPercent] = useState<number | null>(null);
+  const percent = beside ?? read;
   useEffect(() => {
     let generation = 0;
     let timer: number | undefined;

@@ -28,6 +28,13 @@ const LOOK: Duration = Duration::from_millis(100);
 const SOON: Duration = Duration::from_secs(5);
 /// Of a task's 4000 bytes, the part that isn't Plyloft's.
 const QUOTED: usize = 2600;
+/// After a text of which only the start fits.
+const CUT: &str = "\n\nThis is only the start: the rest was too long for one message. Say so in your report.";
+/// The same, for the orchestrator: no answer it can ask for holds the whole
+/// text, so it isn't sent looking for the rest.
+const SHORTENED: &str = "\n\nPlyloft cut this text here: the rest didn't fit.";
+/// Before the end of a check's text: that is where it says what failed.
+const ONLY_END: &str = "Plyloft cut the beginning of this text: only the end fits.";
 /// What a report may hold.
 const SAID: usize = 2000;
 
@@ -88,6 +95,14 @@ pub(in crate::connect) fn on_completed(room: &mut Room, task: &str) {
     a.stage = Stage::Reported;
 }
 
+/// The name of a step only Claude can run.
+fn by_claude(step: &VerifyKind) -> Option<String> {
+    match step {
+        VerifyKind::SlashCommand { name, .. } => Some(format!("/{}", name.trim().trim_start_matches('/'))),
+        VerifyKind::Script { .. } => None,
+    }
+}
+
 /// A fix or a review came back blocked or declined, or its chat is gone or
 /// didn't answer. Under the room lock.
 pub(in crate::connect) fn on_refused(room: &mut Room, task: &str) {
@@ -95,7 +110,7 @@ pub(in crate::connect) fn on_refused(room: &mut Room, task: &str) {
     let Some(a) = room.after_of(task) else { return };
     let review = a.stage == Stage::Reviewing;
     if review || a.review != Some(Verdict::Changes) {
-        a.review = Some(Verdict::NotDone);
+        a.review = Some(a.unless_open(Verdict::NotDone));
     }
     // A review comes after the checks, whatever they came to.
     if !review {
@@ -401,15 +416,16 @@ impl Job {
                 Checked::Is(checks) => checks,
                 Checked::NotNow => return,
                 Checked::Failed(printed) => {
-                    if !self.fix(Some(Checks::Failed), format!("{CHECKS_FAILED}\n\n{printed}")) {
-                        self.room(|room| add_words(room, &self.task, &format!("The last check that failed:\n{printed}")));
+                    self.set(|a| (a.found, a.open) = (Some(printed.clone()), false));
+                    if !self.fix(Some(Checks::Failed), fix_text(false, &printed)) {
+                        self.room(|room| add_words(room, &self.task, &failed_words(&printed)));
                         self.finish(Some(Checks::Failed), Some(Verdict::NotDone), Some(&tree));
                     }
                     return;
                 }
             }
         };
-        self.set(|a| (a.stage, a.checks, a.review, a.commit) = (Stage::Reported, Some(checks), None, Some(commit.clone())));
+        self.set(|a| (a.stage, a.checks, a.review, a.found, a.commit) = (Stage::Reported, Some(checks), None, None, Some(commit.clone())));
         // Nothing between the two commits to read.
         let nothing = a.base.as_ref() == Some(&commit);
         match case.reviewer {
@@ -433,7 +449,8 @@ impl Job {
     /// next look starts from what is there.
     fn found(&self, case: &Case, found: String) {
         self.memo(|m| m.findings = Some(found.clone()));
-        if !self.fix(case.a.checks, format!("{FINDINGS}\n\n{}", quoted(&found, QUOTED))) {
+        self.set(|a| (a.found, a.open) = (Some(found.clone()), false));
+        if !self.fix(case.a.checks, fix_text(true, &found)) {
             self.room(|room| add_words(room, &self.task, &format!("The findings the review still has:\n{found}")));
             self.finish(case.a.checks, Some(Verdict::Changes), None);
         }
@@ -459,13 +476,15 @@ impl Job {
 
     /// The orchestrator gets the note.
     fn finish(&self, checks: Option<Checks>, review: Option<Verdict>, tree: Option<&Arc<facts::Tree>>) {
+        let left_out = checks == Some(Checks::NotRun) && self.case().is_some_and(|case| !case.checks);
+        let checks = if left_out { Some(self.unasked()) } else { checks };
         let read = tree.and_then(|tree| {
             let case = self.case()?;
             self.hub.facts_again(&self.ws, &case.chat?.0, case.start.as_deref(), tree)
         });
         let told = self.room(|room| {
             if let Some(a) = room.after_of(&self.task) {
-                (a.checks, a.review) = (checks, review);
+                (a.checks, a.review) = (checks, review.map(|v| a.unless_open(v)));
                 if let Some(tree) = tree.filter(|t| t.commit.is_some()) {
                     a.commit.clone_from(&tree.commit);
                 }
@@ -482,10 +501,24 @@ impl Job {
         }
     }
 
+    /// What to say of checks the consent doesn't ask for. Where the project has
+    /// none a team can run, the person had nothing to choose.
+    fn unasked(&self) -> Checks {
+        let pipeline = self.means.pipeline(&self.ws);
+        if pipeline.is_empty() {
+            return Checks::NoneSet;
+        }
+        let not_run: Vec<String> = pipeline.iter().filter_map(by_claude).collect();
+        if not_run.len() == pipeline.len() {
+            self.set(|a| a.not_run.clone_from(&not_run));
+        }
+        Checks::NotRun
+    }
+
     /// The project's own checks on this commit, in the one line of all checks.
     fn check(&self, case: &Case, chat: &str, tree: &Arc<facts::Tree>, commit: &str) -> Checked {
         if !case.checks {
-            return Checked::Is(Checks::NotRun);
+            return Checked::Is(self.unasked());
         }
         let pipeline = self.means.pipeline(&self.ws);
         if pipeline.is_empty() {
@@ -494,10 +527,6 @@ impl Job {
         if !self.means.allowed(&self.ws, &pipeline) {
             return Checked::Is(Checks::NotAllowed);
         }
-        let by_claude = |step: &VerifyKind| match step {
-            VerifyKind::SlashCommand { name, .. } => Some(format!("/{}", name.trim().trim_start_matches('/'))),
-            VerifyKind::Script { .. } => None,
-        };
         let not_run: Vec<String> = pipeline.iter().filter_map(by_claude).collect();
         let none = not_run.len() == pipeline.len();
         self.set(|a| a.not_run.clone_from(&not_run));
@@ -509,15 +538,25 @@ impl Job {
         }
         let base = case.first.as_deref();
         let files = crate::checks_consent::check_files(&tree.root, base, &pipeline);
-        if !files.as_in_base && !case.checks_ok.contains(&files.mark) {
-            let answer = case.a.checks_ok.filter(|_| case.a.asked.as_ref() == Some(&files.mark));
+        // A command has no file to compare, and the chat may have changed what
+        // it does (the `test` of package.json): the person says so for this
+        // task and this work, and again when the work is other.
+        let mark = if files.commands.is_empty() {
+            files.mark.clone()
+        } else {
+            self.work_mark(&files.mark, commit, &self.memo(|m| tree.open_but(&m.own)))
+        };
+        let asks = !files.as_in_base || !files.commands.is_empty();
+        if asks && !case.checks_ok.contains(&mark) {
+            let answer = case.a.checks_ok.filter(|_| case.a.asked.as_ref() == Some(&mark));
             match answer {
                 Some(true) => {}
                 Some(false) => return Checked::Is(Checks::NotRun),
                 None => {
                     self.set(|a| {
                         (a.stage, a.checks, a.review, a.checks_ok) = (Stage::AsksChecks, None, None, None);
-                        (a.asked, a.commit) = (Some(files.mark.clone()), Some(commit.into()));
+                        (a.asked, a.commit) = (Some(mark.clone()), Some(commit.into()));
+                        a.commands = if files.as_in_base { files.commands.clone() } else { vec![] };
                     });
                     return Checked::NotNow;
                 }
@@ -549,6 +588,13 @@ impl Job {
             None if done.ran.is_empty() => Checked::Is(Checks::NotRun),
             None => Checked::Is(Checks::Passed),
         }
+    }
+
+    /// What an OK to run a command is for: this task, as its work is now.
+    fn work_mark(&self, files: &str, commit: &str, open: &Files) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(format!("{:?}", (files, &self.task, commit, open)).as_bytes());
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// In line until there is a place. None: the run paused, and it is out of
@@ -611,6 +657,13 @@ impl Job {
     }
 }
 
+/// What goes back to the chat that did the work. All a report may hold fits
+/// (`SAID`), and so does the end of a check. Anything longer says it is cut.
+pub(super) fn fix_text(by_review: bool, found: &str) -> String {
+    let most = QUOTED + 300;
+    let cut = if plain(found).len() > most { CUT } else { "" };
+    format!("{}\n\n{}{cut}", if by_review { FINDINGS } else { CHECKS_FAILED }, quoted(found, most))
+}
 fn review_text(base: Option<&str>, commit: &str, task: Option<&str>) -> String {
     let range = match base {
         Some(base) => format!("The changes: git diff {base}..{commit}"),
@@ -629,8 +682,20 @@ fn last_words(room: &Room, key: &str) -> Option<String> {
 fn add_words(room: &mut Room, task: &str, words: &str) {
     let last = room.items.iter_mut().find(|x| x.id == task).and_then(|x| x.progress.last_mut());
     if let Some(last) = last {
-        last.text = format!("{}\n\n{}", quoted(&last.text, SAID / 2 - 2), quoted(words, SAID / 2));
+        last.text = format!("{}\n\n{}", shortened(&last.text, SAID / 2 - 2), shortened(words, SAID / 2));
     }
+}
+
+/// `printed`: the step, then the end of what it printed. Never more than
+/// `add_words` keeps whole.
+fn failed_words(printed: &str) -> String {
+    let all = format!("The last check that failed:\n{}", plain(printed));
+    if all.len() <= SAID / 2 {
+        return all;
+    }
+    let (step, why) = printed.split_once('\n').unwrap_or(("", printed));
+    let head = format!("The last check that failed:\n{}\n{ONLY_END}\n", quoted(step, 200));
+    format!("{head}{}", quoted_end(why, SAID / 2 - head.len()))
 }
 
 /// Text somebody else wrote, as an item may hold it.
@@ -644,6 +709,14 @@ fn quoted(text: &str, most: usize) -> String {
     }
     let end = (0..=most - 3).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
     format!("{}…", &text[..end])
+}
+/// `most` holds the words that say it is cut too.
+fn shortened(text: &str, most: usize) -> String {
+    let text = plain(text);
+    if text.len() <= most {
+        return text;
+    }
+    format!("{}{SHORTENED}", quoted(&text, most - SHORTENED.len()))
 }
 /// Its end: that is where a check says what failed.
 fn quoted_end(text: &str, most: usize) -> String {

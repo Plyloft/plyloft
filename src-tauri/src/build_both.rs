@@ -199,6 +199,12 @@ pub struct BuildLane {
     /// the workspace's Builder row at each spawn, as before. Serde default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chosen_model: Option<LaneModel>,
+    /// The Claude account this build runs on, as the card's own
+    /// (`BuilderState::account`; `None`: Main): decided at its start, used by
+    /// every Resume and Start fresh, and the card's once it is picked. Serde
+    /// default, left out while `None`: builds written before it ran on Main.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Live PTY id; cleared on load (no process survives a restart).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pty_id: Option<String>,
@@ -292,6 +298,37 @@ pub fn choose_models(bb: &mut BuildBoth, models: &BuildBothModels) {
     for l in bb.lanes.iter_mut() {
         l.chosen_model = Some(models.for_vendor(&l.vendor).normalized(&l.vendor));
     }
+}
+
+/// Who the account's words speak of.
+pub const CLAUDE_BUILD: &str = "Claude’s build";
+
+/// The account a build's session starts on: the one `requested` now, else the
+/// one the build has. One removed since is refused, never replaced. Only
+/// Claude has several.
+pub fn lane_account(
+    accounts: &crate::settings::ClaudeAccountsSettings,
+    signed_in: impl FnOnce(Option<&str>) -> crate::ai_accounts::SignedIn,
+    lane: &BuildLane,
+    requested: Option<&str>,
+) -> Result<Option<String>, String> {
+    match requested {
+        _ if lane.vendor != "claude" => Ok(None),
+        Some(_) => crate::ai_accounts::ready_in(accounts, signed_in, requested, CLAUDE_BUILD),
+        None => crate::ai_accounts::for_resume_in(accounts, lane.account.as_deref()),
+    }
+}
+
+/// Why the account of build `lane` can't be used now, before its session
+/// opens: the build is left waiting for another, not ended.
+pub fn account_refusal(
+    accounts: &crate::settings::ClaudeAccountsSettings,
+    signed_in: impl FnOnce(Option<&str>) -> crate::ai_accounts::SignedIn,
+    card: &KanbanCard,
+    lane: &str,
+    requested: Option<&str>,
+) -> Option<String> {
+    lane_account(accounts, signed_in, card.build_both.as_ref()?.lane(lane)?, requested).err()
 }
 
 /// CL-8: the model a build's spawn uses — new, Resume or Start fresh: the
@@ -509,10 +546,13 @@ pub fn new_record(
     b_branch: &str,
     bypass: bool,
     at: i64,
+    // Where Claude's build runs (`None`: Main). Codex has one account.
+    account: Option<String>,
 ) -> BuildBoth {
     let lane = |lane: &str, worktree: &str, branch: &str| BuildLane {
         lane: lane.to_string(),
         vendor: lane_vendor(lane).to_string(),
+        account: account.clone().filter(|_| lane_vendor(lane) == "claude"),
         worktree_path: worktree.to_string(),
         branch_name: branch.to_string(),
         bypass,
@@ -1124,9 +1164,8 @@ pub fn apply_pick(card: &mut KanbanCard, lane: &str, by: Option<&str>, at: i64, 
         lost_on_restart: false,
         self_check_started_at: None,
         pr_draft: None,
-        // 1.179.0 accounts: Build with both runs its builds on Main
-        // (`spawn_lane`), so the picked one is Main's.
-        account: None,
+        // Its conversation is there.
+        account: winner.account.clone(),
     });
     card.last_run_status = Some(LastRunStatus::Running);
     Ok(())
@@ -1177,6 +1216,8 @@ pub fn pick_locked(
         .and_then(|bb| bb.lane(loser))
         .cloned()
         .ok_or("The other build is missing.")?;
+    // The card takes the conversation the picked build is in now.
+    crate::builder_conversation::follow(registry, pty, kanban, Some(&lane_key(card_id, lane)));
     let at = now_millis();
     let pending = ArchivedLane {
         lane: set_aside.lane.clone(),
@@ -1191,17 +1232,17 @@ pub fn pick_locked(
     let dir = if loser == LANE_A { card_id.to_string() } else { variant_dir(card_id) };
     // N16: the set-aside lane's own record of its folder.
     let path = crate::worktrees::recorded_worktree_path(ws_cwd, &dir, Some(&set_aside.worktree_path));
-    if path.is_dir() {
-        if let Err(e) = crate::worktrees::commit_pending_in_worktree(
+    let saved = if path.is_dir() {
+        crate::worktrees::save_before_trash(
             &path,
             &crate::commit_message::set_aside_subject(crate::builder::vendor_display(&set_aside.vendor), &card.title),
-        ) {
-            log::warn!("build with both {card_id}: set-aside build not committed: {e}");
-        }
-    }
+        )
+    } else {
+        Ok(())
+    };
     // Try it (TI-2): the set-aside build's preview stops with it.
     crate::try_session::stop_card_try_sessions(workspace_id, card_id, Some(loser), crate::try_session::TryStopReason::Discard);
-    let archived = archived_lane(&set_aside, crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths));
+    let archived = archived_lane(&set_aside, saved.and_then(|_| crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths)));
     let winner_key = lane_key(card_id, lane);
     let lost = registry.get_pty(&winner_key).is_some() && !registry.rekey(&winner_key, card_id);
     if lost {
@@ -1390,8 +1431,8 @@ pub fn prune_leftover_variant(ws_cwd: &Path, card: &KanbanCard, cache_paths: &[S
     if own || codex_picked || !path.is_dir() {
         return None;
     }
-    let _ = crate::worktrees::commit_pending_in_worktree(&path, &crate::commit_message::kept_subject(&card.title));
-    match crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths) {
+    let saved = crate::worktrees::save_before_trash(&path, &crate::commit_message::kept_subject(&card.title));
+    match saved.and_then(|_| crate::worktrees::prune_worktree_at(ws_cwd, &path, cache_paths)) {
         Ok(moved) => moved,
         Err(e) => {
             log::warn!("build_both: {}: the variant worktree stayed: {e}", card.id);
@@ -1402,13 +1443,15 @@ pub fn prune_leftover_variant(ws_cwd: &Path, card: &KanbanCard, cache_paths: &[S
 
 /// Spawn one lane's Builder (new, or `resume` in the same worktree) through
 /// the Builder's spawn path, and record it on the lane. A session no lane
-/// records is stopped again (Hard Rule #4).
+/// records is stopped again (Hard Rule #4). `account`: another one for this
+/// build from now on; a conversation to resume was moved there first.
 pub fn spawn_lane(
     app: &AppHandle,
     workspace_id: &str,
     card: &KanbanCard,
     lane: &str,
     prompt: Option<&str>,
+    account: Option<&str>,
 ) -> Result<String, String> {
     let registry = app.state::<crate::builder::BuilderRegistry>();
     let pty = app.state::<crate::pty::PtyRegistry>();
@@ -1428,10 +1471,9 @@ pub fn spawn_lane(
         return Err(why);
     }
     let ws_cwd = workspace_cwd(app, workspace_id)?;
-    // 1.179.0 accounts: a build of Build with both runs on Main. Its lane
-    // record keeps no account yet, so a Resume of it could not find a
-    // conversation kept in another account's folder.
-    let theme = if l.vendor == "claude" { crate::claude_theme::theme_for_spawn(app, None) } else { None };
+    let accounts = app.state::<crate::settings::SettingsStore>().snapshot().ai_accounts.claude;
+    let on = lane_account(&accounts, crate::ai_accounts::signed_in, &l, account)?;
+    let theme = if l.vendor == "claude" { crate::claude_theme::theme_for_spawn(app, on.as_deref()) } else { None };
     // CL-8: the model chosen for this build at start, on its spawn and on
     // every Resume / Start fresh; a build from before CL-8 reads the
     // workspace's Builder row (CL-4) as it did.
@@ -1489,8 +1531,12 @@ pub fn spawn_lane(
         &l.vendor,
         args,
         claude_session_id.clone(),
-        None,
+        on.clone(),
     )?;
+    if on != l.account {
+        // Its transcript can still end on the old account's limit.
+        registry.read_limit_from(&key, now_millis());
+    }
     if resume {
         // Round 3: a Resume that ends at once points at Start fresh (as F17
         // does for a single Builder).
@@ -1508,6 +1554,7 @@ pub fn spawn_lane(
         lane.resume_failed = false;
         lane.model = model.label_for(&l.vendor);
         lane.claude_session_id = claude_session_id.clone();
+        lane.account = on.clone();
         if lane.started_at.is_none() {
             lane.started_at = Some(now_millis());
         }
@@ -1569,6 +1616,9 @@ fn git_head(worktree: &Path) -> Result<String, String> {
 /// lane's worktree. The session stays open. Pressing it again on an
 /// unchanged tree records nothing.
 pub fn lane_done(app: &AppHandle, workspace_id: &str, card_id: &str, lane: &str) -> Result<KanbanCard, String> {
+    if app.state::<crate::builder::BuilderRegistry>().asks_about_account(&lane_key(card_id, lane)) {
+        return Err(crate::builder::ACCOUNT_QUESTION_HOLDS.into());
+    }
     let kanban = app.state::<KanbanStore>();
     let card = kanban.get_card(workspace_id, card_id)?;
     let bb = card.build_both.as_ref().filter(|bb| bb.undecided()).ok_or(
@@ -1788,6 +1838,7 @@ pub fn stop_lane(app: &AppHandle, workspace_id: &str, card_id: &str, lane: &str)
         return Err("The Reviewer is comparing the two builds; wait for it to finish.".into());
     }
     bb.lane(lane).ok_or_else(|| format!("There is no build {lane:?}."))?;
+    crate::builder_conversation::follow(&registry, &pty, &kanban, Some(&lane_key(card_id, lane)));
     registry.end_session(&pty, &lane_key(card_id, lane));
     kanban.with_card(workspace_id, card_id, |c| {
         if let Some(l) = c.build_both.as_mut().and_then(|bb| bb.lane_mut(lane)) {
@@ -2085,21 +2136,39 @@ fn run_compare(app: &AppHandle, workspace_id: &str, card_id: &str) -> CompareRun
     let pty = app.state::<crate::pty::PtyRegistry>();
     let mut last = String::new();
     let mut chosen = None;
+    // The Reviewer's account of this card, for its proof and for the pass.
+    // One that can't be used stops the comparison: the other AI doesn't
+    // take its place.
+    let claude = crate::card_accounts::for_review(app, &card, ply_collab::Provider::Claude);
     for vendor in [crate::builder::challenger_for(builder_vendor), builder_vendor] {
         if !crate::builder::vendor_installed(&env, vendor) {
             last = format!("{} isn't installed", crate::builder::vendor_display(vendor));
             continue;
         }
         let provider = if vendor == "codex" { ply_collab::Provider::Codex } else { ply_collab::Provider::Claude };
-        match crate::review_capabilities::ensure_current(&caps, &pty, provider, &env, crate::review_capabilities::REVIEW_PROBE_WAIT) {
+        let account = if provider == ply_collab::Provider::Claude {
+            claude.clone().map_err(|e| (Some(vendor.to_string()), e))?
+        } else {
+            None
+        };
+        match crate::review_capabilities::ensure_current(&caps, &pty, provider, &env, crate::review_capabilities::REVIEW_PROBE_WAIT, account.as_deref()) {
             Ok(view) => {
-                chosen = Some((vendor, provider, view));
+                chosen = Some((vendor, provider, view, account));
                 break;
             }
-            Err(e) => last = e,
+            // As a review's: a chosen account that waits for the folder's
+            // trust isn't replaced by the other AI.
+            Err(e) if e.contains(crate::claude_session::FOLDER_TRUST_REFUSAL)
+                && crate::card_accounts::wanted(&card, "claude", crate::settings::AgentRole::Challenger).is_some() =>
+            {
+                return Err((Some(vendor.to_string()), e));
+            }
+            // Claude's trust question stays the one said: the card answers it.
+            Err(e) if !last.contains(crate::claude_session::FOLDER_TRUST_REFUSAL) => last = e,
+            Err(_) => {}
         }
     }
-    let (vendor, provider, view) = chosen.ok_or((None, format!("No eligible Reviewer: {last}")))?;
+    let (vendor, provider, view, account) = chosen.ok_or((None, format!("No eligible Reviewer: {last}")))?;
     let who = Some(vendor.to_string());
     let level = view.level.ok_or((who.clone(), "the Reviewer's capability has no level".to_string()))?;
     let executable = view
@@ -2144,6 +2213,7 @@ fn run_compare(app: &AppHandle, workspace_id: &str, card_id: &str) -> CompareRun
         &model,
         COMPARE_TIMEOUT_SECS,
         &format!("Compare two builds: {}", card.title),
+        account.as_deref(),
     );
     if let Some(failure) = run.failure() {
         return Err((who, format!("The comparison failed: {failure}")));

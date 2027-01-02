@@ -158,7 +158,7 @@ impl std::fmt::Debug for CompareAnswer {
 }
 
 impl CompareAnswer {
-    fn without_answer(vendor: Option<Vendor>, conversation: ConversationLink, title: Option<String>, turn: TurnState) -> Self {
+    pub(crate) fn without_answer(vendor: Option<Vendor>, conversation: ConversationLink, title: Option<String>, turn: TurnState) -> Self {
         CompareAnswer { vendor, conversation, title, turn, answer: None, answer_kind: None, finished_at_ms: None, chars: None, cut: false, from_earlier_turn: false, plan_pending: false, plan_unread: false, from_plan_file: false, turn_asks: None }
     }
 }
@@ -223,9 +223,19 @@ pub(crate) struct Parsed {
 /// looked at again first. Reads only; writes nothing but the tile record's
 /// own refresh (the same one the tile title's poll makes).
 #[tauri::command(async)]
-pub fn compare_tile_answer(registry: State<'_, PtyRegistry>, pty_id: String, quiet: Option<bool>) -> CompareAnswer {
+pub fn compare_tile_answer(
+    registry: State<'_, PtyRegistry>,
+    builders: State<'_, crate::builder::BuilderRegistry>,
+    pty_id: String,
+    quiet: Option<bool>,
+) -> CompareAnswer {
     let pid = registry.process_id(&pty_id);
-    let live = crate::terminal_sessions::live_conversation(&pty_id, pid, &CliHomes::real());
+    let homes = CliHomes::real();
+    let live = crate::terminal_sessions::live_conversation(&pty_id, pid, &homes).or_else(|| {
+        let account = builders.claude_account_of(&pty_id)?;
+        let (cwd, since) = registry.claude_place(&pty_id)?;
+        builder_conversation(&homes, account.as_deref(), pid, &cwd, since)
+    });
     // What the read found, never what it read: no title, no text, no path.
     let seen = live.as_ref().map(|l| {
         let bytes = l.file.as_deref().and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len());
@@ -252,6 +262,25 @@ pub fn compare_tile_answer(registry: State<'_, PtyRegistry>, pty_id: String, qui
         out.turn_asks.as_ref().map_or_else(|| "none".to_string(), TurnAsks::fact)
     );
     out
+}
+
+/// The conversation a card's Claude is in (the Wall reads how its last answer
+/// asks). A card's session has no row of the grid: only Claude's own
+/// per-process file says which one, and without it none is taken. A Codex one
+/// has no such file, so nothing is read for it.
+pub(crate) fn builder_conversation(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path, since: Option<i64>) -> Option<LiveConversation> {
+    let id = crate::terminal_sessions::claude_current_session(homes, account, pid, cwd, since)?;
+    let home = homes.claude_for(account)?;
+    Some(LiveConversation {
+        kind: SessionKind::Claude,
+        title: None,
+        file: crate::claude_session::find_transcript(&home, &id),
+        id: Some(id),
+        pid_names_it: Some(true),
+        newer_elsewhere: false,
+        plans_dir: Some(home.join("plans")),
+        spawned_ms: since,
+    })
 }
 
 /// [`compare_tile_answer`] once the tile's conversation is known.
@@ -1244,22 +1273,10 @@ pub fn compare_prepare_paste(parts: PasteParts) -> PreparedPaste {
     prepare(&parts)
 }
 
-/// [`clean_text`] (U+2028/U+2029 first made new lines, which it would
-/// drop), less what hides or reorders text (bidi controls, the zero-width
-/// space and BOM; the joiners U+200C/U+200D stay, emoji and Persian or Indic
-/// text need them), and a tab as four spaces (a key replay must never send
-/// it as Tab).
+/// [`clean_text`], and a tab as four spaces (a key replay must never send it
+/// as Tab).
 pub(crate) fn paste_clean(text: &str) -> String {
-    let lines: String = text.chars().map(|c| if matches!(c, '\u{2028}' | '\u{2029}') { '\n' } else { c }).collect();
-    let mut out = String::with_capacity(lines.len());
-    for c in clean_text(&lines).chars() {
-        match c {
-            '\t' => out.push_str("    "),
-            '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' => {}
-            c => out.push(c),
-        }
-    }
-    out
+    clean_text(text).replace('\t', "    ")
 }
 
 /// The text alone ([`prepare`]): the tests that pin it byte for byte.

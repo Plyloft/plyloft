@@ -6,9 +6,8 @@ use std::cell::RefCell;
 use tempfile::TempDir;
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();
@@ -967,9 +966,8 @@ fn a_checkout_copy_identical_to_the_branch_is_current() {
     // Owner-fixes Windows walk: a Windows checkout (`core.autocrlf`) holds the
     // branch's LF file with CRLF — the same as git records it, so current; an
     // edit under CRLF is still an edit.
-    let config = crate::platform::git_command()
+    let config = crate::platform::git_command(w.path("work"))
         .args(["config", "core.autocrlf", "true"])
-        .current_dir(w.path("work"))
         .status()
         .unwrap();
     assert!(config.success());

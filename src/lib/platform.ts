@@ -141,11 +141,19 @@ const WORDS = {
 
 export type PlatformWord = keyof (typeof WORDS)["mac"];
 
+/** Card 6.4: how a sentence names a page of Settings while they are the
+ *  Wall's (`wallSettings.ts::wallWords`); null, as it is written. */
+let placeWords: ((text: string) => string) | null = null;
+export function setPlaceWords(words: ((text: string) => string) | null): void {
+  placeWords = words;
+}
+
 /** On Windows, a sentence written for the Mac with the machine renamed:
  *  `this Mac` → `this PC`, `your Mac` → `your PC`, `Other Macs` → `Other PCs`, `per`/`every`/
  *  `each`/`their Mac` → `… PC`, `the Mac that` → `the PC that`, and `macOS` as the
  *  system → `Windows`. The Mac's text comes back as written. */
 export function machineWords(text: string, p: Platform = platform()): string {
+  if (placeWords) text = placeWords(text);
   if (p === "mac") return text;
   return text
     // `(?! mini)`: a Mac mini is hardware named in the text, not this machine.

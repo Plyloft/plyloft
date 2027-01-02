@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "1.192.0"
+version = "1.193.0"
 description = "Personal Mac workspace shell"
 license = "MIT"
 authors = ["matteo"]
@@ -107,8 +107,8 @@ semver = "1"
 
 [target.'cfg(windows)'.dependencies]
 # The notification-area icon that shows the hidden window and quits
-# (windows_shell.rs): Windows has no dock or app menu. Windows only, so the
-# Mac build is unchanged.
+# (windows_shell.rs): Windows has no dock or app menu. The Mac has its own
+# entry below, for the menu bar.
 # Ordering trap: tauri-build (and the CLI's manifest rewrite) check the
 # features of the first `tauri` entry they find, and `[dependencies]` comes
 # before any target table. The config-managed features (`protocol-asset`)
@@ -145,6 +145,8 @@ windows-sys = { version = "0.61", features = [
   # H1 (1.173.0): the watchdog's memory facts — this process's working set
   # (K32GetProcessMemoryInfo; GlobalMemoryStatusEx is SystemInformation's).
   "Win32_System_ProcessStatus",
+  # Which conversation a terminal's Codex has open (codex_writer_windows.rs).
+  "Wdk_Storage_FileSystem",
   # Connect's proof of a CLI: a file by its disk and its number there.
   "Win32_Storage_FileSystem",
   # A directory link made by the system itself (junction.rs).
@@ -196,6 +198,8 @@ ply-channel = { path = "crates/ply-channel" }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Card 4.4: the menu bar's icon (menu_bar.rs). The same trap as Windows' entry.
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 # The local channel Connect's tools use.
 ply-channel = { path = "crates/ply-channel" }
 # Nonblocking local Connect notification, same version as Windows.
@@ -224,7 +228,7 @@ objc2-v6 = { package = "objc2", version = "0.6" }
 # through UNUserNotificationCenter (notification_access.rs). The crates are
 # the 0.3 bindings already in the lockfile (objc2 0.6 / block2 0.6).
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
-objc2-foundation-v3 = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["std", "NSError"] }
+objc2-foundation-v3 = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
 # GH #169: whether Claude Code has a credential on this Mac, read as the
 # keychain item's *attributes* only (never its secret). Already in the tree via
 # the updater's rustls-platform-verifier — no new crate.

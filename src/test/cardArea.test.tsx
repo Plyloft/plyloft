@@ -68,9 +68,10 @@ function workspace() {
   });
 }
 
-function page(card: KanbanCard, fixtures: Record<string, unknown>) {
+function page(card: KanbanCard, fixtures: Record<string, unknown>, asked = false) {
   workspace();
   useCardArea.setState({ byCard: {}, asked: {} });
+  if (asked) useCardArea.getState().ask(card.id);
   act(() => seedBoard([card]));
   useUi.setState({ selectedCardId: { [BOARD_WS]: card.id }, centerMode: { [BOARD_WS]: "board" } });
   const rendered = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, {
@@ -203,6 +204,85 @@ describe("a card's area on its page", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(useCardArea.getState().asked.c1).toBeUndefined();
     expect(areaPick()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change…" })));
+  });
+
+  it("the area asked before the page is there keeps the focus, once the page has drawn", async () => {
+    const card = boardCard("c1", {
+      title: "Old card",
+      notes: "brief",
+      columnId: "in_progress",
+      worktreePath: "/tmp/wt/c1",
+      lastRunStatus: "running",
+      builder: { vendor: "claude", bypass: false, ptyId: "p1", sessionLost: false, startedAt: 1, snapshots: [] },
+    } as Partial<KanbanCard>);
+    const { user } = page(card, {
+      card_area_state: () => areaState({ kind: "needsArea", sentence: "Which area is this?", suggested: "site", editable: true }),
+    }, true);
+    await waitFor(() => expect(areaPick()).not.toBeNull());
+    await act(() => new Promise((done) => setTimeout(done, 80)));
+    expect(document.activeElement).toBe(within(areaPick()!).getByRole("combobox", { name: "Area" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change…" })));
+  });
+
+  it("an area that came from elsewhere answers the ask: the card opened again has its usual focus", async () => {
+    page(boardCard("c1"), { card_area_state: () => areaState({ area: site, editable: true }) }, true);
+    await waitFor(() => expect(areaFact()?.textContent).toBe("Site · cards go to main"));
+    expect(useCardArea.getState().asked.c1).toBeUndefined();
+  });
+
+  it("the notice that asks for the area goes once it is chosen, or when nothing asks for it any more", async () => {
+    const card = boardCard("c1", { title: "Old card", notes: "brief", columnId: "in_progress", worktreePath: "/tmp/wt/c1", lastRunStatus: "running", builder: { vendor: "claude", bypass: false, ptyId: "p1", sessionLost: false, startedAt: 1, snapshots: [] } } as Partial<KanbanCard>);
+    const other = boardCard("c2", { title: "Another" });
+    let asks = true;
+    const { user } = page(card, {
+      card_area_state: () => (asks ? areaState({ kind: "needsArea", sentence: "Which area is this?", suggested: "site", editable: true }) : areaState({ area: site })),
+      kanban_card_set_area: () => ((asks = false), { ...card, area: "site" }),
+      kanban_cards_load: () => [{ ...card, area: "site" }],
+    });
+    const says = () => [...useToasts.getState().toasts, ...useToasts.getState().queue].filter((t) => t.title === "Which area is this?").length;
+    const ask = () => act(async () => void (await ensureCardArea(BOARD_WS, "c1", "ship")));
+    await ask();
+    // Pressed again, it is asked once.
+    await ask();
+    expect(says()).toBe(1);
+    await waitFor(() => expect(areaPick()).not.toBeNull());
+    await user.click(within(areaPick()!).getByRole("button", { name: "Use this area" }));
+    await waitFor(() => expect(says()).toBe(0));
+    for (const its of [[], [{ ...card, columnId: "complete" as const }], [{ ...card, archived: true }], [{ ...card, area: "app" }]]) {
+      asks = true;
+      act(() => seedBoard([card]));
+      await ask();
+      expect(says()).toBe(1);
+      // What happens to another card leaves it there.
+      act(() => seedBoard([card, { ...other, area: "app" }]));
+      expect(says()).toBe(1);
+      act(() => seedBoard(its));
+      expect(says()).toBe(0);
+    }
+  });
+
+  it("a card that was in the last column already, not shipped, is still asked", async () => {
+    const card = boardCard("c1", { title: "Old card", columnId: "complete", worktreePath: "/tmp/wt/c1" });
+    page(card, { card_area_state: () => areaState({ kind: "needsArea", sentence: "Which area is this?", editable: true }) });
+    await act(async () => void (await ensureCardArea(BOARD_WS, "c1", "ship")));
+    const says = () => useToasts.getState().toasts.some((t) => t.title === "Which area is this?");
+    act(() => seedBoard([card, boardCard("c2", { title: "Another" })]));
+    expect(says()).toBe(true);
+    act(() => seedBoard([{ ...card, shipStatus: "shipped" }]));
+    expect(says()).toBe(false);
+  });
+
+  it("closed without choosing and opened again, the card has the keyboard on its area", async () => {
+    const card = boardCard("c1", { title: "Old card", notes: "brief", columnId: "in_progress", worktreePath: "/tmp/wt/c1", lastRunStatus: "running", builder: { vendor: "claude", bypass: false, ptyId: "p1", sessionLost: false, startedAt: 1, snapshots: [] } } as Partial<KanbanCard>);
+    page(card, { card_area_state: () => areaState({ kind: "needsArea", sentence: "Which area is this?", suggested: "site", editable: true }) }, true);
+    const field = () => within(areaPick()!).getByRole("combobox", { name: "Area" });
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    act(() => useUi.setState({ selectedCardId: { [BOARD_WS]: null } }));
+    (document.activeElement as HTMLElement).blur();
+    act(() => useUi.setState({ selectedCardId: { [BOARD_WS]: "c1" } }));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
   });
 
   it("a repository with fewer than two areas shows nothing", async () => {

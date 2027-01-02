@@ -1,5 +1,5 @@
 // 1.186.0: a Builder's state is true with its card closed, or never opened.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KanbanCard } from "../ipc";
 import { boxOf, FREE_BOX } from "./freeBox";
 import { tauri } from "./tauri";
@@ -10,6 +10,7 @@ import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/
 import { WorkspaceSidebar } from "../components/WorkspaceSidebar";
 import { useWorkspaces } from "../store/workspaceStore";
 import { renderUi } from "./render";
+import { useTiles } from "../store/tileStore";
 import { useKanban } from "../store/kanbanStore";
 import { cardLiveFrom, cardLiveSourcesNow } from "../hooks/useCardLive";
 import { laneKey } from "../lib/buildBoth";
@@ -246,5 +247,115 @@ describe("the card's own words", () => {
     const s = useBuilder.getState();
     const rows = sessionRows([], [both], Date.now(), { byKey: seenBuildersNow(), sentAt: s.sentAt, submittedAt: s.submittedAt, doneAt: s.doneAt, pendingOf: () => 0 });
     expect(rows[0].state).toBe("Claude · session open");
+  });
+});
+
+describe("a chat in a terminal", () => {
+  const T = 1_000_000_000;
+  const MIN = 60_000;
+  afterEach(() => void vi.useRealTimers());
+  const open = (opts?: Parameters<ReturnType<typeof useTiles.getState>["addClaudeTile"]>[2]) => {
+    vi.useFakeTimers({ now: T });
+    useTiles.setState({ byWorkspace: {} });
+    const { id } = useTiles.getState().addClaudeTile("ws", "/w", opts);
+    useTiles.getState().setPtyId(id, "p");
+    return (after: number) => {
+      vi.setSystemTime(T + after);
+      return sessionStatesNow()[`tile:${id}`];
+    };
+  };
+  const wrote = (at: number, over = {}) => {
+    vi.setSystemTime(T + at);
+    useTiles.getState().markOutput("p");
+    useTiles.getState().markReadiness("p", "claude", { lastOutputAt: T + at, matcherIdle: true, ...over });
+  };
+
+  it("ended its turn when its answer ended, whatever it writes by itself after", () => {
+    const at = open();
+    vi.setSystemTime(T + MIN);
+    useTiles.getState().markSubmitted("p");
+    wrote(MIN + 500, { running: true, matcherIdle: false });
+    wrote(4 * MIN);
+    expect(at(5 * MIN)).toEqual({ kind: "yourTurn", since: T + 4 * MIN });
+    wrote(7 * MIN);
+    expect(at(8 * MIN)).toEqual({ kind: "yourTurn", since: T + 4 * MIN });
+    // At work again: that one ends later.
+    wrote(9 * MIN, { running: true, matcherIdle: false });
+    wrote(10 * MIN);
+    expect(at(11 * MIN)).toEqual({ kind: "yourTurn", since: T + 10 * MIN });
+  });
+
+  it("with the box still free just after a message, its turn isn't over there", () => {
+    const at = open();
+    vi.setSystemTime(T + MIN);
+    useTiles.getState().markSubmitted("p");
+    wrote(MIN + 300);
+    wrote(MIN + 5_000, { matcherIdle: null });
+    wrote(6 * MIN);
+    expect(at(7 * MIN)).toEqual({ kind: "yourTurn", since: T + 6 * MIN });
+  });
+
+  it("on a model the person chose, it opens too", () => {
+    const at = open({ args: ["--model", "opus"] });
+    wrote(1_000, { matcherIdle: false });
+    expect(at(1_500)).toMatchObject({ kind: "unknown", opening: true });
+  });
+
+  it("stays over while Claude adds its recap: the same Inbox row, and no second notice", () => {
+    const at = open();
+    vi.setSystemTime(T + MIN);
+    useTiles.getState().markSubmitted("p");
+    wrote(MIN + 500, { running: true, matcherIdle: false });
+    wrote(4 * MIN);
+    const look = (after: number) => {
+      const kind = at(after).kind;
+      const { byWorkspace: tilesByWorkspace } = useTiles.getState();
+      const now = T + after;
+      const rows = waitingSessions({ tilesByWorkspace, builders: {}, cardTitle: () => null, card: () => null, loaded: () => true, now });
+      return { kind, rows: rows.map((r) => [r.since, r.episode]), ended: turnsEnded({ tilesByWorkspace, builders: {}, cardTitle: () => null, now }) };
+    };
+    let tracker: WaitingTracker = { episodes: new Set(), sentAt: new Map() };
+    const told = (ended: ReturnType<typeof turnsEnded>, now: number) => {
+      const { notify, next } = sessionsToNotify(tracker, ended, null, now);
+      tracker = next;
+      return notify.length;
+    };
+    const before = look(6 * MIN);
+    expect(before).toMatchObject({ kind: "yourTurn", rows: [[T + 4 * MIN, `ready@${T + MIN}`]] });
+    expect(told(before.ended, T + 6 * MIN)).toBe(1);
+    wrote(7 * MIN);
+    // As it writes, and when it is quiet again.
+    for (const after of [7 * MIN + 100, 7 * MIN + 30_000]) {
+      const now = look(after);
+      expect(now).toEqual(before);
+      expect(told(now.ended, T + after)).toBe(0);
+    }
+  });
+
+  it("that crashed after its turn waits for nobody in the Inbox, its limit still noted", () => {
+    open();
+    vi.setSystemTime(T + MIN);
+    useTiles.getState().markSubmitted("p");
+    wrote(MIN + 500, { running: true, matcherIdle: false });
+    wrote(4 * MIN);
+    const rows = (over: object) => {
+      const { ws } = useTiles.getState().byWorkspace;
+      const tilesByWorkspace = { ws: { ...ws, tiles: ws.tiles.map((t) => ({ ...t, question: "usageLimit" as const, ...over })) } };
+      return waitingSessions({ tilesByWorkspace, builders: {}, cardTitle: () => null, card: () => null, loaded: () => true, now: T + 6 * MIN }).length;
+    };
+    expect(rows({})).toBe(1);
+    expect(rows({ status: "crashed" })).toBe(0);
+  });
+
+  it("that only opens isn't at work", () => {
+    const at = open({ args: ["--resume", "c"] });
+    expect(at(500)).toMatchObject({ kind: "unknown", opening: true });
+    wrote(1_000, { matcherIdle: false });
+    expect(at(1_500)).toMatchObject({ kind: "unknown", opening: true });
+    wrote(2_000);
+    expect(at(5_000)).toMatchObject({ kind: "idle" });
+    useTiles.getState().markSubmitted("p");
+    wrote(6_000, { running: true, matcherIdle: false });
+    expect(at(6_500).kind).toBe("working");
   });
 });

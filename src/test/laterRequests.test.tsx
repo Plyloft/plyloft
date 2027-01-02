@@ -3,7 +3,7 @@
 // words and time, removable until the card is done — and the chat's "Not
 // right — tell the Builder" keeps it once it reached the Builder. Only Tauri
 // is a stub; the stores and the component are the app's.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, waitFor } from "@testing-library/react";
 import { LaterRequests } from "../components/LaterRequests";
 import type { KanbanCard, LaterRequest } from "../ipc";
@@ -41,6 +41,9 @@ function Mounted({ done }: { done: boolean }) {
 
 describe("Asked later on the card (A1)", () => {
   it("lists each request's words, time and where it was asked", () => {
+    // The day after: in another year the line says the year too.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 28, 12, 0) });
+    onTestFinished(() => void vi.useRealTimers());
     seed(card);
     renderUi(<Mounted done={false} />);
     expect(screen.getByRole("heading", { name: "Asked later (2)" })).toBeTruthy();

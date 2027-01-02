@@ -863,6 +863,31 @@ pub fn chosen_in(accounts: &ClaudeAccountsSettings, requested: Option<&str>) -> 
     }
 }
 
+/// [`chosen_in`], and signed in, before anything opens for `who` ("chat 1",
+/// "Claude’s build"): said, and another account is never put in its place.
+pub(crate) fn ready_in(
+    accounts: &ClaudeAccountsSettings,
+    signed_in: impl FnOnce(Option<&str>) -> SignedIn,
+    requested: Option<&str>,
+    who: &str,
+) -> Result<Option<String>, String> {
+    let on = chosen_in(accounts, requested)
+        .map_err(|_| format!("The account chosen for {who} was removed from Plyloft. Choose another one."))?;
+    // Main by name with no other account left is the same as none chosen: its
+    // own session asks for the sign-in, as with one account.
+    let only = requested == Some(MAIN_ID) && accounts.accounts.is_empty();
+    if !only && signed_in(on.as_deref()) == SignedIn::No {
+        let name = on.as_deref().and_then(|id| find(accounts, id)).map_or_else(|| main_name(accounts), |a| a.name.clone());
+        return Err(format!("{name} isn’t signed in. Sign in to it in Settings, or choose another account for {who}."));
+    }
+    Ok(on)
+}
+
+/// [`ready_in`] from the app's settings.
+pub(crate) fn ready<R: Runtime>(app: &AppHandle<R>, requested: Option<&str>, who: &str) -> Result<Option<String>, String> {
+    ready_in(&store(app)?.snapshot().ai_accounts.claude, signed_in, requested, who)
+}
+
 /// [`chosen_in`] from the app's settings.
 pub fn chosen<R: Runtime>(app: &AppHandle<R>, requested: Option<&str>) -> Result<Option<String>, String> {
     let accounts = store(app)?.snapshot().ai_accounts.claude;

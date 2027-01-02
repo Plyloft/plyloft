@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import { machineWords } from "../lib/platform";
 import { cliNotStartingToast } from "../lib/cliNotStarting";
-import { showBackendText } from "../lib/backendMarks";
+import { changedCopyLink, showBackendText } from "../lib/backendMarks";
+
+/** The press beside "This copy's link to its project has changed". */
+export const RESTORE_THE_LINK = "Restore the link";
 
 export type ToastKind = "info" | "warn" | "error";
 
@@ -360,7 +363,11 @@ export const useToasts = create<ToastState>((set, get) => {
       // The mark itself never shows.
       const repair = cliNotStartingToast({ ...given, hasAction: !!given.action });
       const tool = repair?.tool;
-      const t = repair
+      // A copy whose link to its project changed, wherever it was raised.
+      const link = given.action ? null : [given.body, given.details, given.title, given.copyText].map(changedCopyLink).find(Boolean);
+      const t = link
+        ? { ...given, action: { label: RESTORE_THE_LINK, onClick: () => void import("../lib/copyLink").then((m) => m.restoreTheLink(link.copy)) } }
+        : repair
         ? {
             ...given,
             title: repair.title,

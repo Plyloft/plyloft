@@ -125,8 +125,7 @@ fn the_history_walk_is_bounded_by_commits_or_days_whichever_reaches_further() {
     let old_date = "2020-01-01T00:00:00Z";
     write(dir.path(), "a", "1\n");
     git(dir.path(), &["add", "-A"]);
-    let status = crate::platform::git_command()
-        .current_dir(dir.path())
+    let status = crate::platform::git_command(dir.path())
         .env("GIT_AUTHOR_DATE", old_date)
         .env("GIT_COMMITTER_DATE", old_date)
         .args(["commit", "-q", "-m", "old"])

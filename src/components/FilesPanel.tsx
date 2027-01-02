@@ -49,6 +49,8 @@ type Props = {
   workspaceId: string;
   cwd: string;
   onOpen: (path: string) => void;
+  /** Not Code's own: the files of this chat of the Wall (a tile). */
+  beside?: string;
 };
 
 /** QoL 6.3: the row being named — a new file or folder in `dir`, or a rename. */
@@ -61,7 +63,7 @@ type Menu = { x: number; y: number; node: Node | null; customOrder: boolean };
 
 /** QoL 6.3: Code's ⋯ (New file, New folder) asks the tree of its workspace. */
 export const FILES_NEW_EVENT = "ply:files-new";
-export type FilesNewDetail = { workspaceId: string; kind: "file" | "folder" };
+export type FilesNewDetail = { workspaceId: string; kind: "file" | "folder"; beside?: string };
 
 const DRAG_MIME = "application/atelier-file-row";
 
@@ -152,7 +154,7 @@ function withChildren(
   return walk(tree);
 }
 
-export function FilesPanel({ workspaceId, cwd, onOpen }: Props) {
+export function FilesPanel({ workspaceId, cwd, onOpen, beside }: Props) {
   const [tree, setTree] = useState<Node[] | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -286,13 +288,13 @@ export function FilesPanel({ workspaceId, cwd, onOpen }: Props) {
   useEffect(() => {
     function onNew(e: Event) {
       const detail = (e as CustomEvent<FilesNewDetail>).detail;
-      if (!detail || detail.workspaceId !== workspaceId) return;
+      if (!detail || detail.workspaceId !== workspaceId || detail.beside !== beside) return;
       setNamingError(null);
       setNaming({ kind: detail.kind, dir: cwd });
     }
     window.addEventListener(FILES_NEW_EVENT, onNew);
     return () => window.removeEventListener(FILES_NEW_EVENT, onNew);
-  }, [workspaceId, cwd]);
+  }, [workspaceId, cwd, beside]);
 
   // The context menu closes on a press outside it.
   useEffect(() => {

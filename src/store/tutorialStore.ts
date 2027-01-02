@@ -52,10 +52,15 @@ import { useSetup } from "./setupStore";
 import { useKanban } from "./kanbanStore";
 import { useLibrary } from "./libraryStore";
 import { useSettings } from "./settingsStore";
-import { newCardBuilderVendor } from "../lib/settingsShape";
+import { newCardBuilderVendor, wallOn } from "../lib/settingsShape";
 import { useTiles } from "./tileStore";
 import { useTryRuns } from "./tryRunStore";
-import { effectiveCenterMode, openCardStep, openCenterMode, openLibraryPage, useUi } from "./uiStore";
+import { effectiveCenterMode, openCardStep, openCenterMode, openLibraryPage, useUi, keepCardFrom } from "./uiStore";
+import { inFrontOfTiles, showWallTiles } from "./wallTiles";
+import { useWallCopies } from "./wallCopies";
+import { useWallMap } from "./wallMap";
+import { useWallOpen } from "./wallOpen";
+import { projectsShown, useProjectsPage } from "./projectsPage";
 import { useWorkMode } from "./workModeStore";
 import { useWorkspaces } from "./workspaceStore";
 import { useAreas } from "./areaStore";
@@ -254,16 +259,19 @@ export function tutorialSnapshotNow(): TutorialSnapshot {
     hereTiles[t.kind] = (hereTiles[t.kind] ?? 0) + 1;
   }
   const openCardId = activeId ? (ui.selectedCardId[activeId] ?? null) : null;
-  const cardShown = openCardId != null && activeId != null && effectiveCenterMode(ui.centerMode, activeId) === "board";
+  // Projects is over whatever the project shows, as All skills is.
+  const behind = projectsShown();
+  const cardShown = !behind && openCardId != null && activeId != null && effectiveCenterMode(ui.centerMode, activeId) === "board";
   return buildTutorialSnapshot({
     record,
     platform: platform(),
+    wall: wallOn(settings),
     level: settings.onboarding?.level ?? null,
     workMode: useWorkMode.getState().mode,
     plan: gates ? { teamAllowed: gates.teamAllowed } : null,
     workspaces: { loaded: ws.loaded, list: ws.workspaces },
     activeWorkspaceId: ws.activeId,
-    mode: ws.activeId ? effectiveCenterMode(ui.centerMode, ws.activeId) : null,
+    mode: ws.activeId && !behind ? effectiveCenterMode(ui.centerMode, ws.activeId) : null,
     overlays: { allSkills: ui.allSkillsOpen, shipBatch: ui.releaseSheet !== null, settings: ui.settingsOverlayOpen },
     ai: { claude: readiness.claude.ready, codex: readiness.codex.ready },
     defaultBuilder: settings.behavior ? newCardBuilderVendor(settings.behavior) : null,
@@ -292,6 +300,7 @@ export function tutorialSnapshotNow(): TutorialSnapshot {
       previewOpen: activeId ? Boolean(ui.codePreviewOpen[activeId]) : false,
       openCard: cardShown ? { id: openCardId, section: ui.cardStep[openCardId] ?? null } : null,
       staticSite: activeId ? staticByWorkspace.get(activeId) === true : false,
+      wallCovered: activeId ? inFrontOfTiles(activeId) !== null : false,
       areas: activeId ? pickerShown(useAreas.getState().views[activeId]) : false,
     },
     palette: ui.palette.open ? ui.palette.scope : null,
@@ -404,8 +413,10 @@ export function tourNavigate(nav: TourNav, opts: { active?: boolean } = {}): boo
     const tourFits = Boolean(bound.bound && bound.workspaceId && record?.cardId) && (!nav.unbuilt || (tourCard && fits(tourCard)));
     const other = nav.unbuilt && !open && !tourFits ? (board[here]?.cards.find((c) => fits(c)) ?? null) : null;
     if (open) {
+      const from = useUi.getState().cardFrom[here];
       openCenterMode(here, "board");
       useUi.getState().selectCard(here, open, true);
+      keepCardFrom(here, from);
     } else if (tourFits && bound.workspaceId && record?.cardId) {
       void useWorkspaces.getState().setActive(bound.workspaceId).catch(() => {});
       useUi.getState().selectCard(bound.workspaceId, record.cardId, true);
@@ -429,6 +440,7 @@ export function tourNavigate(nav: TourNav, opts: { active?: boolean } = {}): boo
     // the card (as the palette's New card does), or the Board stays hidden.
     if (nav.mode === "board") useUi.getState().selectCard(wsId, null, false);
     openCenterMode(wsId, nav.mode);
+    if (nav.mode === "wall") showWallTiles(wsId);
     return true;
   }
   if ("libraryPage" in nav) {
@@ -626,6 +638,10 @@ export function startTutorialSubscription(): void {
     useKanban.subscribe(schedule),
     useWorkspaces.subscribe(schedule),
     useUi.subscribe(schedule),
+    useProjectsPage.subscribe(schedule),
+    useWallOpen.subscribe(whenChanged((s) => Object.keys(s.open).join())),
+    useWallCopies.subscribe(whenChanged((s) => String(s.of))),
+    useWallMap.subscribe(whenChanged((s) => JSON.stringify([s.on, s.making]))),
     useBuilder.subscribe(schedule),
     useBuilderWaiting.subscribe(schedule),
     useCardFacts.subscribe(schedule),

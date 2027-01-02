@@ -352,3 +352,29 @@ fn an_answered_permission_leaves_the_conversation_known() {
     w.with(|r| *r.enters.get_mut("d").unwrap() -= T);
     assert_eq!(w.held(), None);
 }
+
+/// Codex opened by a team asks about its folder. The person answers it, and
+/// Plyloft types its first message a few seconds later, before any call.
+#[test]
+fn the_folder_question_answered_by_hand_does_not_hide_the_first_message() {
+    use crate::pty_answers::{Answers, KeySeen};
+    let trust = KeySeen { drawn: 7, marked: 1, starts: true };
+    for (seen, held) in [(Some(trust), None), (None, Some("changed"))] {
+        let w = Walk::new();
+        let mut keys = Answers::default();
+        let sent = |ago: i64, answered: bool| {
+            let at = now() - ago;
+            w.0.sent("pty-d", Enter { at, answered, ..Enter::new() });
+            w.with(|r| *r.enters.get_mut("d").unwrap() = at);
+            at
+        };
+        sent(14_000, keys.wrote(b"\r", seen, 7, false));
+        w.says(ChatState::YourTurn);
+        let at = sent(10_000, keys.wrote(b"\r", None, 9, true));
+        w.call(at + 7);
+        assert_eq!(w.held(), held);
+        // Whatever is sent after that counts as before.
+        w.enter(5_000);
+        assert_eq!(w.held(), Some("changed"));
+    }
+}

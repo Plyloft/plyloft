@@ -9,7 +9,7 @@
 //  3. Trusted, or unreadable with no refusal → nothing new is drawn.
 //  4. A card whose Challenger review stopped at the trust question shows the
 //     step; another failure does not.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tauri } from "./tauri";
 import { ClaudeReviewTrustStep } from "../components/ClaudeReviewTrust";
 import { CardProposalLine } from "../components/CardShipStep";
@@ -20,7 +20,8 @@ import { FOLDER_TRUST_REFUSAL, PROPOSAL_AFTER_TRUST } from "../lib/claudeReviewT
 import { useTiles } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
 import { useWorkspaces } from "../store/workspaceStore";
-import { renderUi, screen, waitFor } from "./render";
+import { useClaudeAccounts } from "../store/claudeAccountsStore";
+import { act, renderUi, screen, waitFor } from "./render";
 
 const WS = "ws-1";
 const FOLDER = "/Users/me/Library/Application Support/com.mbadv.ply/claude-sessions";
@@ -286,6 +287,75 @@ describe("a card whose Claude session met the trust question", () => {
       },
     );
     expect(await screen.findByText(TITLE)).toBeTruthy();
+  });
+});
+
+// ── Several Claude accounts ──────────────────────────────────────────────
+// Each one answers for itself: Main trusts the folder, Work doesn't.
+
+describe("the trust step with several Claude accounts", () => {
+  const rows = (currentId: string | null = null) =>
+    [["Main", null], ["Work", "aaaa1111"]].map(([name, id]) => ({ id, name, signedIn: "yes", isCurrent: id === currentId, folder: null }));
+  const ON_WORK = "Claude needs to trust Plyloft's review folder on Work.";
+  const onWork = (extra: object = {}): KanbanCard => {
+    const card = builderCard(FOLDER_TRUST_REFUSAL);
+    card.builder!.review!.account = "aaaa1111";
+    return { ...card, accounts: { claude: { challenger: "aaaa1111" } }, ...extra };
+  };
+  let trusts: Record<string, boolean | null> = {};
+  const fixtures = (currentId: string | null = null) => ({
+    ai_accounts_list: () => rows(currentId),
+    claude_review_trust_status: ({ account }: { account?: string }) => ({ folder: FOLDER, trusted: trusts[account ?? currentId ?? "main"] ?? null }),
+    reviewer_capability_probe: () => ({}),
+    project_config_get: null,
+  });
+  beforeEach(() => {
+    useClaudeAccounts.setState({ rows: null });
+    useTiles.setState({ byWorkspace: {} });
+    trusts = { main: true, aaaa1111: false };
+  });
+  afterEach(() => act(() => useClaudeAccounts.setState({ rows: null })));
+  const show = (card: KanbanCard, currentId: string | null = null) => {
+    const r = renderOutcome(card);
+    for (const [cmd, answer] of Object.entries(fixtures(currentId))) r.tauri.fixture(cmd, answer as never);
+    act(() => useClaudeAccounts.setState({ rows: rows(currentId) as never }));
+    return r;
+  };
+
+  it("is about the account the review ran on: named, opened and proved there", async () => {
+    const { user, tauri } = show(onWork());
+    expect(await screen.findByText(ON_WORK)).toBeTruthy();
+    expect(screen.getByText(/Each Claude account is asked once/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open Claude there" }));
+    expect(useTiles.getState().byWorkspace[WS]?.tiles.map((t) => t.account)).toEqual(["aaaa1111"]);
+    trusts.aaaa1111 = true;
+    await user.click(screen.getByRole("button", { name: "Look again" }));
+    await waitFor(() => expect(screen.queryByText(ON_WORK)).toBeNull());
+    expect(tauri.callsOf("reviewer_capability_probe").map((c) => c.args)).toEqual([{ provider: "claude", account: "aaaa1111" }]);
+  });
+
+  it("opens the card's account also before the list of accounts is read", async () => {
+    const { user, tauri } = renderOutcome(onWork());
+    for (const [cmd, answer] of Object.entries({ ...fixtures(), ai_accounts_list: () => new Promise(() => {}) })) tauri.fixture(cmd, answer as never);
+    act(() => useClaudeAccounts.setState({ rows: null }));
+    await user.click(await screen.findByRole("button", { name: "Open Claude there" }));
+    expect(tauri.callsOf("claude_review_trust_status").slice(-1)[0]?.args).toEqual({ account: "aaaa1111" });
+    expect(useTiles.getState().byWorkspace[WS]?.tiles.map((t) => t.account)).toEqual(["aaaa1111"]);
+  });
+
+  it("names the one new chats start on when the card chose none", async () => {
+    show(onWork({ accounts: null }), "aaaa1111");
+    expect(await screen.findByText(ON_WORK)).toBeTruthy();
+  });
+
+  it("asks nothing of the old account once the next review runs on another", async () => {
+    const card = onWork({ accounts: { claude: { challenger: "main" } } });
+    // Main's answer can't be read: Work's refusal is no evidence about it.
+    trusts.main = null;
+    const { tauri } = show(card);
+    await waitFor(() => expect(tauri.callsOf("claude_review_trust_status").slice(-1)[0]?.args).toEqual({ account: "main" }));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.queryByText(/needs to trust Plyloft's review folder/)).toBeNull();
   });
 });
 

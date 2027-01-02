@@ -32,7 +32,7 @@ import { useTeamAllowed } from "../store/accountStore";
 import { isShipBatchEligible } from "../lib/boardSemantics";
 import { prFixOffered, prMergeReady } from "../lib/prFix";
 import { prCardReadyToMerge, upToDateRefusedLine } from "../lib/prStatus";
-import { boardNextPress, cardSessionWords, readyToShipChecks, type CardPresentation } from "../lib/cardPresentation";
+import { boardNextPress, cardSessionWords, readyToShipChecks, SHIP_IT_ACTION, type CardPresentation } from "../lib/cardPresentation";
 import { useBuilder } from "../store/builderStore";
 import {
   BRING_UP_TO_DATE_ACTION,
@@ -44,6 +44,7 @@ import {
   INBOX_EMPTY_TITLE,
   INBOX_GROUP_CAP,
   INBOX_GROUPS,
+  WALL_INBOX_GROUPS,
   MERGE_ACTION,
   PAUSED_ON_CLOSE_DETAIL,
   isFailureRow,
@@ -69,8 +70,14 @@ import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
 import { WhileAway } from "./WhileAway";
+import { useProjectsPage } from "../store/projectsPage";
 import { ANSWER_IN_THE_CHAT, InboxNoteRow, InboxNotesAlone, InboxQuestion, InboxQuestionsSaid, useAnswerInTheChat, useInboxNotes, type InboxNote } from "./InboxQuestion";
 import { answerableFirst, pressTooSoon, shownOfGroup, withNotes } from "../lib/inboxAnswer";
+import { aboutEvent, aboutSession, wallGroups, type RowAbout, type WallPageGroup, type WallSaid } from "../lib/wallWaits";
+import { CHOOSE, forYouRows } from "../lib/wallNoChat";
+import { StateMark, type WallState } from "./wall";
+import { useWallWaits } from "../store/wallWaits";
+import { openWallItemIn } from "../store/openWallItem";
 import type { AskedNow } from "../lib/inboxQuestionsIpc";
 import { useInboxQuestions } from "../store/askedInInbox";
 import { askedOf } from "../store/inboxQuestions";
@@ -155,6 +162,12 @@ export type InboxItem = {
   session?: { id: string; name: string; open: () => void };
   /** That question, while it waits here. */
   asked?: AskedNow;
+  /** What its tile says, with the Wall on. */
+  mark?: WallState;
+  /** The tile of the Wall it is about. */
+  about?: RowAbout;
+  /** Opens its card's Ship step, on a Board that can ship. */
+  shipIt?: () => void;
 };
 
 const DOT_CLASS: Record<InboxItem["dot"], string> = {
@@ -165,6 +178,20 @@ const DOT_CLASS: Record<InboxItem["dot"], string> = {
   // A5: an unseen round of ideas; gray once seen.
   accent: "ux-state-dot ux-state-dot--accent",
 };
+
+const WALL_DOT: Record<WallSaid["state"], InboxItem["dot"]> = { "needs-you": "aborted", working: "running", ready: "done", quiet: "empty" };
+/** And the Wall's own four. Green is the word of a tile, checked and approved:
+ *  the dot of a row with no tile never is. */
+const MARK: Record<InboxItem["dot"], WallState> = { aborted: "needs-you", running: "working", done: "quiet", empty: "quiet", accent: "quiet" };
+const OPEN = "Open";
+/** With the Wall on, a row says what its tile says, and a chat has its name. Claude's question is
+ *  written whole under the row already. */
+function asItsTile(row: InboxItem, said: WallSaid): InboxItem {
+  const say = said.say.startsWith(`${row.title}: `) ? said.say.slice(row.title.length + 2) : said.say;
+  // Its page offers Ship it once the result is read: here it does already.
+  const ships = said.item.reason?.why === "ship" && row.shipIt && row.action === SEE_THE_REVIEW_LABEL;
+  return { ...row, ...(row.about?.tileId ? { title: said.name } : {}), ...(ships ? { action: SHIP_IT_ACTION, act: row.shipIt, openLabel: OPEN_THE_CARD } : {}), dot: WALL_DOT[said.state], mark: said.state, detail: row.asked ? row.detail : say, serious: false, seen: false };
+}
 
 /** UX P-A Mac walk 5: a loaded card's row has its card's dot — the one the
  *  Board card, the List, Now and the sidebar draw. */
@@ -196,8 +223,8 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     at: s.since,
     // 1.172.0 D2: a card's press has the card's names — Open the Builder
     // (or, while it plans, Open the conversation); a tile's is Open session.
-    action: s.connect ? (s.connect.review ? "Review" : "Open in Connect") :
-      s.lost ? "Read it" : s.question === "intake-stopped" || s.question === "unsent"
+    action: s.connect ? (s.connect.cards ? CHOOSE : s.connect.review ? "Review" : "Open in Connect") :
+      s.notSent?.inBox ? "Open the Wall" : s.lost ? "Read it" : s.question === "intake-stopped" || s.question === "unsent"
         ? "Open card"
         : s.question === "plan"
           ? "Open the plan"
@@ -209,6 +236,7 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     // QoL 1.168 (D7): a usage limit reads grey and is not counted
     // (`attentionCounts`).
     seen: s.muted != null,
+    about: aboutSession(s),
     open: () => openWaitingSession(s),
     ...(!s.connect && !s.lost && s.question == null ? { session: { id: s.id, name: s.where, open: () => openWaitingSession(s) } } : {}),
   };
@@ -514,12 +542,17 @@ export function InboxPanel() {
   const activeId = useWorkspaces((s) => s.activeId);
   const workspaces = useWorkspaces((s) => s.workspaces);
   const visible = usePageVisible();
+  // Projects and All skills are drawn over the Inbox, which stays mounted.
+  const projectsOpen = useProjectsPage((s) => s.open);
+  const behind = useUi((s) => s.allSkillsOpen) || projectsOpen;
   const now = useNow();
   // The sentence's numbers are the sidebar's (`lib/needsYou.ts`
   // `attentionCounts`): they add up to the Inbox row's count.
   // P-A (UX P1 point 2): the rows are the feed as the loaded cards say it
   // (`lib/inboxReconcile.ts`), the one the counts read too.
   const { waiting, needs, feed, builderWaiting } = useNeedsYou(now);
+  const walls = useWallWaits((s) => s.all);
+  const sections: typeof WALL_INBOX_GROUPS = walls ? WALL_INBOX_GROUPS : INBOX_GROUPS;
   const boards = useKanban((s) => s.byWorkspace);
   const asks = useInboxQuestions((s) => s.waiting);
   const notes = useInboxNotes();
@@ -619,6 +652,7 @@ export function InboxPanel() {
     const nameOf = (id: string) => workspaces.find((w) => w.id === id)?.name || "A workspace";
     const chipOf = (item: InboxItem, workspaceId: string, card: KanbanCard) =>
       withAreaName(item.workspaceName, areaViews[workspaceId], cardAreaOf(card));
+    const first = new Set(walls ? forYouRows(feed).map((e) => e.id) : []);
     const map: Record<InboxPageGroup, InboxItem[]> = {
       needs_you: [
         ...waiting.map((s) => {
@@ -707,6 +741,7 @@ export function InboxPanel() {
             : null;
         map[group].push({
           ...item,
+          about: aboutEvent(ev, first),
           ...paused,
           ...(releaseArea ? { workspaceName: withAreaName(item.workspaceName, areaViews[ev.workspaceId], releaseArea) } : {}),
         });
@@ -732,7 +767,7 @@ export function InboxPanel() {
             },
           }
         : {};
-      map[group].push({ ...item, ...paused, ...session, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
+      map[group].push({ ...item, about: aboutEvent(ev, first), ...(readOnly ? {} : { shipIt: () => shipCard(ev.workspaceId, card.id) }), ...paused, ...session, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
     }
     // F1 (BI-10): a failure comes first in Needs you (stable otherwise).
     // A5 (scene 1): then Merge, then Ship it — the order says where to start.
@@ -745,22 +780,28 @@ export function InboxPanel() {
     );
     // F1 (BI-7): two cards or more Plyloft's quit paused are one row per
     // workspace; it opens the Board, where each card has its Resume.
-    map.on_hold = groupPaused(map.on_hold);
-    return map;
-  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks]);
+    const all: Record<WallPageGroup, InboxItem[]> = walls
+      ? wallGroups(map, walls, { says: asItsTile, asks: (row) => ({ ...row, dot: "aborted", seen: false }), make: (said) => ({
+          id: `wall:${said.key}`, dot: "aborted", workspaceName: nameOf(said.workspaceId), title: said.name, detail: said.say,
+          at: said.item.state.since, action: null, seen: false, open: () => openWallItemIn(said.item),
+        }) })
+      : { ...map, look: [] };
+    all.on_hold = groupPaused(all.on_hold);
+    return all;
+  }, [walls, feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks]);
 
   // F1: Clear the news takes only the news rows; what needs you stays.
   const newsIds = newsRowIds(feed?.events ?? []);
   const shipped = shippedThisWeek(feed?.events ?? [], now);
   // A5 round 1 (inbox.html scene 4): News asks nothing, so with only news
   // the page says Nothing needs you, its one way out, then the News.
-  const empty = INBOX_GROUPS.every(({ key }) => key === "news" || groups[key].length === 0);
+  const empty = sections.every(({ key }) => key === "news" || groups[key].length === 0);
   // F1 (BI-7): On hold counts its cards, a grouped row as all of them.
   const onHoldCards = groups.on_hold.reduce((n, i) => n + (i.cards ?? 1), 0);
   const [recentOpen, setRecentOpen] = useState(false);
 
   return (
-    <div className="ux-inbox" data-ply-inbox="" tabIndex={-1}>
+    <div className={walls ? "wall wall-inbox ux-inbox ux-inbox--wall" : "ux-inbox"} data-ply-inbox="" tabIndex={-1}>
       <InboxQuestionsSaid />
       {/* UX-3.5: the screen header; Refresh sits in the ⋯ (F1: Clear the news
           is News's own). The count lives on the sidebar's Inbox row. */}
@@ -787,7 +828,8 @@ export function InboxPanel() {
         {/* QoL 1.168 (F11): before the first feed lands, say so — the
             page is never blank, then it says empty or what needs you. */}
         {!feed && !error && <p className="ux-inbox-lede">Loading the Inbox…</p>}
-        {feed && !empty && (
+        {/* With the Wall on its titles say how many. */}
+        {feed && !empty && !walls && (
           <p className="ux-inbox-lede">
             {inboxSummary({
               needs,
@@ -815,10 +857,10 @@ export function InboxPanel() {
             actions={<ReadAgainButton pressKey="inbox-read" label={READ_IT_AGAIN} run={readItAgain} busy={loading} />}
           />
         )}
-        <WhileAway now={now} visible={visible} />
+        <WhileAway now={now} visible={visible && !behind} />
         <ReopenAllOffer />
         {groups.needs_you.length === 0 && <InboxNotesAlone notes={notes} />}
-        {INBOX_GROUPS.map(({ key, label }) => (
+        {sections.map(({ key, label }) => (
           <InboxGroupSection
             key={key}
             notes={key === "needs_you" ? notes : undefined}
@@ -826,6 +868,7 @@ export function InboxPanel() {
             items={groups[key]}
             count={inboxSectionCount(key, key === "on_hold" ? onHoldCards : groups[key].length, needs)}
             now={now}
+            wall={walls !== null}
             action={
               key === "needs_you" && needs > 1 ? (
                 <CBtn tone="quiet" size="sm" title={`Opens the session that has waited longest, then the cards (${shortcutKeys("nextWaiting")})`} onClick={() => goToNextWaiting()}>
@@ -864,8 +907,11 @@ function InboxGroupSection({
   items,
   count,
   now,
+  wall,
   action,
 }: {
+  /** In the Wall's look. */
+  wall: boolean;
   /** Claude's questions come and go here, and the rows move with them: what
    *  is said of the ones no longer waiting. */
   notes?: readonly InboxNote[];
@@ -882,7 +928,7 @@ function InboxGroupSection({
     <Section title={label} count={count} countInline action={action}>
       <Group label={label}>
         {withNotes(shown, notes ?? []).map((i) =>
-          "note" in i ? <InboxNoteRow key={i.note.id} note={i.note} /> : <InboxRow key={i.id} item={i} now={now} />,
+          "note" in i ? <InboxNoteRow key={i.note.id} note={i.note} /> : <InboxRow key={i.id} item={i} now={now} wall={wall} />,
         )}
       </Group>
       {items.length > INBOX_GROUP_CAP && shownOfGroup(items, false).length < items.length && (
@@ -917,7 +963,7 @@ function InboxGroupSection({
  * row's other answers in its ⋯. A row with no action opens on a press of its
  * label, with the chevron. The row stays a mouse target for its card.
  */
-function InboxRow({ item, now }: { item: InboxItem; now: number }) {
+function InboxRow({ item, now, wall }: { item: InboxItem; now: number; wall: boolean }) {
   // N19: the detail shows up to two lines; its full text is its tooltip and
   // describes the row's buttons, so a clamped sentence is never lost.
   const detailId = useId();
@@ -932,9 +978,10 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
   ];
   const label = (
     <span className="ux-inbox-label">
-      <span className={DOT_CLASS[item.dot]} aria-hidden="true" />
-      <PChip>{item.workspaceName}</PChip>
+      {wall ? <StateMark state={item.mark ?? MARK[item.dot]} /> : <span className={DOT_CLASS[item.dot]} aria-hidden="true" />}
+      {!wall && <PChip>{item.workspaceName}</PChip>}
       <span className="ux-inbox-title">{item.title}</span>
+      {wall && <span className="ux-inbox-project">{item.workspaceName}</span>}
     </span>
   );
   const row = (
@@ -975,7 +1022,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
             data-ply-rule={item.rule}
             onClick={item.act ?? item.open}
           >
-            {item.busy && item.busyAction ? item.busyAction : machineWords(item.action)}
+            {item.busy && item.busyAction ? item.busyAction : wall && item.action === OPEN_SESSION ? OPEN : machineWords(item.action)}
           </CBtn>
         ) : undefined
       }

@@ -67,6 +67,9 @@ import {
   withPrefixes,
   firstSaveOfAreas,
 } from "../../lib/areasPage";
+import { FOLLOW_VALUE, defaultReleaseChoices } from "../../lib/shippingPage";
+import { wallOn } from "../../lib/settingsShape";
+import { useSettings } from "../../store/settingsStore";
 import { askAboutDirection } from "./AdoptDirectionSheet";
 import { AREA_FIELDS } from "../../lib/repositoryPage";
 import type { Scope } from "../../lib/uxScope";
@@ -160,9 +163,11 @@ function SharedAreasPage({
   hiddenNote: string | null;
   scope?: Scope;
 }) {
+  const onWall = useSettings((s) => wallOn(s.settings));
   return (
     <>
       <RepositoryPage
+        quiet={onWall}
         workspaceId={workspaceId}
         order={AREA_FIELDS}
         title={AREAS_TITLE}
@@ -508,6 +513,7 @@ function countChanges(before: readonly AreaDef[], after: readonly AreaDef[]): nu
 }
 
 function AreasBody({ edit, workspaceId }: { edit: AreasEdit; workspaceId: string }) {
+  const onWall = useSettings((s) => wallOn(s.settings));
   const view = useAreasView(workspaceId);
   const published = view?.areas ?? EMPTY_RESOLVED;
   const workspaceBranch = view?.workspaceBranch ?? "";
@@ -704,6 +710,7 @@ function AreasBody({ edit, workspaceId }: { edit: AreasEdit; workspaceId: string
           branches={branches}
           shared={edit.shared}
           shareable={edit.shareable}
+          onWall={onWall}
           onOpenShipping={() => useUi.getState().openSettingsSection(SHIPPING_SETTINGS_SECTION, { workspaceId })}
         />
         {/* What the rules say about the list as a whole, here too. */}
@@ -826,8 +833,11 @@ function AreaRows({
   shared,
   shareable,
   onOpenShipping,
+  onWall,
   followed,
 }: {
+  /** Card 6.4: the release is chosen here, with the rest of the area. */
+  onWall: boolean;
   shareable?: boolean;
   /** The kind a release follows where the area chose none (Shipping's). */
   followed: ReleaseKind;
@@ -874,6 +884,8 @@ function AreaRows({
   const setVersionFilesFromText = (text: string) => {
     const versionFiles = parseVersionFiles(text, area.versionFiles);
     setVersions(versionFilesText(versionFiles));
+    // Left as it was: no change, also where the setup has no such field.
+    if (versionFilesText(versionFiles) === versionFilesText(area.versionFiles)) return;
     commit(setField(list, index, { versionFiles }));
   };
   const said = (fields: string[]) => problemsFor(check, area.id, fields);
@@ -930,8 +942,10 @@ function AreaRows({
   const reading = !branches;
   const known = !reading && offered.length > 0;
   const options = [...new Set([goesTo, workspaceBranch, ...offered].filter(Boolean))].map((b) => ({ value: b, label: b }));
-  const setGoesTo = (next: string) =>
-    commit(setField(list, index, { targetBranch: !next.trim() || next.trim() === workspaceBranch ? null : next.trim() }));
+  const setGoesTo = (next: string) => {
+    const targetBranch = !next.trim() || next.trim() === workspaceBranch ? null : next.trim();
+    if (targetBranch !== (area.targetBranch ?? null)) commit(setField(list, index, { targetBranch }));
+  };
   const branchSaid = said(["targetBranch"]);
   const chosenKind = asReleaseKind(area.releaseKind);
   const releaseWords = machineWords(chosenKind ? RELEASE_KIND_LABEL[chosenKind] : followChoiceLabel(followed));
@@ -1036,8 +1050,19 @@ function AreaRows({
           kind="value"
           label={SUB_ROW.defaultRelease}
           hint={HINT.releaseKind(releaseWords)}
-          action={<CBtn onClick={onOpenShipping}>{OPEN_SHIPPING}</CBtn>}
-        />
+          disabled={onWall && (!editable || readOnly)}
+          action={onWall ? undefined : <CBtn onClick={onOpenShipping}>{OPEN_SHIPPING}</CBtn>}
+        >
+          {onWall && (
+            <Select
+              value={chosenKind ?? FOLLOW_VALUE}
+              options={defaultReleaseChoices(followed).map((c) => ({ ...c, label: machineWords(c.label) }))}
+              label={`${SUB_ROW.defaultRelease} for ${name}`}
+              disabled={!editable || readOnly}
+              onChange={(next) => commit(setField(list, index, { releaseKind: asReleaseKind(next) }))}
+            />
+          )}
+        </Row>
       </Group>
       {editable && (
         <div className="ux-flow-actions">

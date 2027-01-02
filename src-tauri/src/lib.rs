@@ -13,7 +13,9 @@ mod agents;
 mod atomic;
 mod branch_cleanup;
 mod build_cache;
+mod chat_changes;
 mod copies;
+mod copy_git;
 mod bundle_fingerprint;
 mod cache_retention;
 mod card_area;
@@ -36,6 +38,9 @@ mod chat_extract;
 mod chat_screen;
 mod chat_store;
 mod chat_transcript;
+// Card 3.2: read by the Wall chat once it draws Codex too.
+mod codex_transcript;
+mod wall_chat;
 mod claude_session;
 // Windows (W4): the close choice. The decision is pure and tested on every
 // platform; only Windows' close consults it.
@@ -48,7 +53,9 @@ mod cli_fresh;
 mod cli_seen;
 mod codex_auto_update;
 mod codex_home;
+mod codex_lost_link;
 mod codex_sessions;
+mod codex_started;
 mod codex_update_prompt;
 mod commands;
 mod compare;
@@ -98,11 +105,14 @@ mod safety_copy_commands;
 mod continue_on;
 mod conversation_search;
 mod builder_continue_on;
+mod builder_conversation;
+mod card_accounts;
 mod claude_auth;
 mod keychain_lock;
 mod claude_theme;
 mod kanban;
 mod kept_copy;
+mod last_team;
 mod later_requests;
 mod line_comments;
 mod knowledge_migrate;
@@ -179,6 +189,8 @@ mod pr_draft;
 mod pr_links;
 mod pr_auto_fix;
 mod pr_fix;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod merge_method;
 mod pr_merge;
 mod verdict_comment;
@@ -193,6 +205,9 @@ mod pty_folder;
 mod pty_io;
 mod pty_prepare;
 mod pty_typed;
+// The test app's terminals on another home folder than its own (dev-only).
+#[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
+mod pty_terminal_home;
 mod pty_tile_id;
 mod pty_writer;
 mod publish_filter;
@@ -232,6 +247,7 @@ mod setup_github;
 mod commit_identity;
 mod commit_message;
 mod project_setup;
+mod folder_open;
 mod project_setup_config;
 mod setup_identity;
 mod setup_run;
@@ -287,12 +303,20 @@ mod test_env;
 mod verify;
 mod verify_logs;
 mod while_away;
+mod orchestrator;
+mod wall_box;
+mod wall_order;
+mod wall_read;
+mod wall_seen;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod waiting_badge;
 mod watcher;
 mod watchdog;
 #[cfg(windows)]
 mod windows_shell;
 mod workspace;
 mod workspace_adoption;
+mod workspace_archive;
 mod definition_text;
 mod workspace_definition;
 mod worktree_ports;
@@ -393,6 +417,8 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
             log::info!("exit: {marked} terminal session(s) recorded as open at quit");
         }
     }
+    // A Builder's Resume goes on in the conversation it is in now.
+    builder_conversation::follow_at_quit(app_handle);
     // SL-1: no new pull-request read starts; one in flight is killed
     // with the other bounded commands (`kill_active_fetches`).
     pr_status::stop_poller();
@@ -561,6 +587,13 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
             log::info!("exit: killed {groups} remaining process group(s)");
         }
     }
+    // 1.193.0: every child is ended by now. The threads that waited for the
+    // Codex ones leave the links their conversations are resumed through: the
+    // process doesn't end under them, for a few seconds at most.
+    let codex = codex_home::finish_at_quit();
+    if codex > 0 {
+        log::warn!("exit: {codex} Codex session folder(s) are left for the next start");
+    }
     // H1 (1.173.0): the watchdog thread ends and `run.json` records that
     // this run ended cleanly — last, so a cleanup that hangs above is a run
     // the next start reports. Hard Rule #4.
@@ -677,6 +710,9 @@ mod exit_cleanup {
             let done = body.find("exit: cleanup done").expect("the last exit line");
             assert!(body[..stop].matches("kill").count() > 0 && stop < done, "stop is last");
             assert!(!body[stop..done].contains("kill"), "nothing is killed after stop");
+            // Codex's folders are waited for once every child was ended.
+            let codex = body.find("codex_home::finish_at_quit()").expect("the quit waits for them");
+            assert!(!body[codex..].contains("kill") && codex < stop);
         }
 
         /// QoL 1.168 block 4 (Challenger round 1): the sessions open at quit
@@ -1137,20 +1173,27 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
 /// Windows: while `count` things wait on the user, a dot on the taskbar
 /// button and the tray icon and the count in the tray's tooltip — the
 /// stand-in for the dock badge (`setBadgeCount` is a no-op there).
-/// Nothing on other platforms.
+/// `numbered` (card 4.4: the Wall on, with its setting): the number on that
+/// icon; on the Mac the menu bar's icon, which is there only then.
 #[tauri::command]
 fn window_set_attention(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     count: u32,
+    numbered: bool,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        windows_shell::set_attention(&app, &window, count).map_err(|e| e.to_string())
+        windows_shell::set_attention(&app, &window, count, numbered).map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, window, count);
+        let _ = window;
+        menu_bar::set(&app, numbered, count).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (app, window, count, numbered);
         Ok(())
     }
 }
@@ -1265,6 +1308,7 @@ pub fn run() {
         .manage(pty::PtyRegistry::default())
         .manage(setup_run::SetupRunner::default())
         .manage(codex_app::CodexAppRegistry::default())
+        .manage(wall_chat::WallChats::default())
         .manage(card_execution::CardExecutionGate::default())
         .manage(writer_queue::WriterQueue::default())
         .manage(watcher::WatcherRegistry::default())
@@ -1504,7 +1548,7 @@ pub fn run() {
             if initial_settings.onboarding.first_run_completed_at.is_none() {
                 let has_workspaces = app
                     .try_state::<workspace::WorkspaceStore>()
-                    .map(|s| !s.snapshot().workspaces.is_empty())
+                    .map(|s| !s.everything().workspaces.is_empty())
                     .unwrap_or(false);
                 if initial_settings
                     .onboarding
@@ -1604,7 +1648,7 @@ pub fn run() {
             let cwd_lookup_snapshot: std::collections::HashMap<String, std::path::PathBuf> =
                 app.try_state::<workspace::WorkspaceStore>()
                     .map(|s| {
-                        s.snapshot()
+                        s.everything()
                             .workspaces
                             .into_iter()
                             .map(|w| (w.id, std::path::PathBuf::from(w.cwd)))
@@ -1689,6 +1733,7 @@ pub fn run() {
                 .map(|(id, cwd)| (id.clone(), cwd.clone()))
                 .collect();
             project_config_store.bootstrap_atelier_workspaces(&bootstrap_input);
+            copy_git::copies_are_listed_in(project_config_store.root());
             app.manage(project_config_store);
 
             // v1.11.0 (Cycle B): GC the per-workspace
@@ -2239,6 +2284,12 @@ pub fn run() {
             builder_continue_on::builder_continue_on,
             builder_continue_on::builder_continue_on_resume_check,
             setup_last_run::setup_last_run,
+            folder_open::folder_open_look,
+            folder_open::folder_open_new,
+            folder_open::folder_open_new_look,
+            folder_open::folder_versions,
+            folder_open::folder_versions_look,
+            folder_open::folder_versions_start,
             project_setup::project_inspect,
             project_setup::projects_folder_look,
             project_setup::projects_folder_create,
@@ -2306,9 +2357,12 @@ pub fn run() {
             commands::terminal_grid_order,
             commands::terminal_reopen_offers,
             commands::terminal_reopen_dismiss,
+            terminal_sessions::paused::terminal_paused,
+            terminal_sessions::paused::terminal_paused_close,
             commands::terminal_link_target,
             commands::terminal_tile_title,
             commands::terminal_tile_rename,
+            commands::terminal_team_name,
             commands::tile_screen_block,
             commands::dictation_status,
             commands::dictation_transcribe,
@@ -2345,6 +2399,9 @@ pub fn run() {
             chat::chat_attachment_list,
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
+            wall_chat::wall_chat_mark,
+            wall_chat::wall_chat_read,
+            wall_chat::wall_chat_since,
             connect::connect_control,
             inbox_questions::inbox_questions_list,
             inbox_questions::inbox_question_answer,
@@ -2355,6 +2412,7 @@ pub fn run() {
             connect::run::commands::connect_run_disk,
             connect::run::commands::connect_run_tools,
             connect::run::commands::connect_run_checks_allow,
+            connect::run::commands::connect_run_unblock,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::waking::connect_wake_enter,
@@ -2400,11 +2458,16 @@ pub fn run() {
             commands::onboarding_take_welcome,
             commands::workspace_create,
             commands::workspace_delete,
+            workspace_archive::workspace_archive_look,
+            workspace_archive::workspace_archive,
+            workspace_archive::workspace_bring_back,
+            workspace_archive::workspace_archived,
             commands::workspace_set_active,
             commands::workspace_rename,
             commands::workspace_cwd_exists,
             commands::workspace_set_files,
             commands::workspace_set_accent_color,
+            commands::workspace_place_projects,
             commands::workspace_set_layout_preset,
             commands::workspace_set_icon,
             commands::workspace_set_icon_image,
@@ -2597,6 +2660,31 @@ pub fn run() {
             commands::inbox_mark_all_seen,
             commands::activity_feed,
             while_away::while_away_cards,
+            chat_changes::chat_changes,
+            chat_changes::chat_change_file,
+            last_team::last_team_load,
+            last_team::last_team_save,
+            orchestrator::orchestrator_load,
+            orchestrator::orchestrator_no_thanks,
+            orchestrator::orchestrator_turn_on,
+            orchestrator::orchestrator_turn_off,
+            orchestrator::orchestrator_let_read,
+            orchestrator::orchestrator_leave_out,
+            orchestrator::orchestrator_chats,
+            orchestrator::orchestrator_usage,
+            orchestrator::orchestrator_limit,
+            orchestrator::orchestrator_proposal_done,
+            orchestrator::orchestrator_proposal_check,
+            orchestrator::orchestrator_past,
+            wall_box::wall_box_load,
+            wall_box::wall_box_save,
+            wall_box::wall_box_gone,
+            wall_chat::wall_chat_picture,
+            wall_order::wall_order_load,
+            wall_order::wall_order_change,
+            wall_read::wall_read,
+            wall_seen::wall_seen_load,
+            wall_seen::wall_seen_mark,
             commands::workspace_set_kanban_sync_mode,
             commands::kanban_github_push_local,
             commands::kanban_get_card,
@@ -2622,6 +2710,7 @@ pub fn run() {
             commands::kanban_card_follow_up,
             commands::kanban_card_set_builder_vendor_pref,
             commands::kanban_card_set_builder_permissions,
+            commands::kanban_card_set_account,
             commands::kanban_card_set_models,
             commands::card_line_comment_add,
             commands::card_line_comment_update,
@@ -2650,6 +2739,8 @@ pub fn run() {
             commands::copy_list,
             commands::copy_throw_away,
             commands::copy_restore,
+            copy_git::restore::copy_link_restore,
+            copy_git::ship::card_submodules_ship_anyway,
             commands::copy_setup_retry,
             commands::copy_start_point,
             commands::copy_make_card,
@@ -3058,9 +3149,8 @@ mod team_gate_fixture_tests {
         assert_eq!(knowledge[0].id, "t1-shared-knowledge");
         assert!(knowledge[0].shared);
 
-        let initialized = crate::platform::git_command()
+        let initialized = crate::platform::git_command(&fixture)
             .args(["init", "-b", "main"])
-            .current_dir(&fixture)
             .output()
             .expect("git init fixture");
         assert!(initialized.status.success(), "git init must pass");

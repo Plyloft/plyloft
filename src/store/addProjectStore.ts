@@ -7,14 +7,17 @@ import { create } from "zustand";
  */
 interface AddProjectState {
   open: boolean;
-  openAddProject: () => void;
+  /** The one way asked, its others left out (the Wall's "Get one from GitHub"). */
+  way: "github" | null;
+  openAddProject: (way?: "github") => void;
   closeAddProject: () => void;
 }
 
 export const useAddProject = create<AddProjectState>((set) => ({
   open: false,
-  openAddProject: () => set({ open: true }),
-  closeAddProject: () => set({ open: false }),
+  way: null,
+  openAddProject: (way) => set({ open: true, way: way ?? null }),
+  closeAddProject: () => set({ open: false, way: null }),
 }));
 
 /** The one name every entry uses. */

@@ -96,6 +96,17 @@ assert.equal(sectionOnScreen("board", false), null, "the Board is the full tour'
 assert.equal(sectionOnScreen("board", true), "all-skills", "All skills over the page");
 assert.equal(sectionOnScreen(null, false), null);
 
+// With the Wall on, a card's sessions are on it: the sidebar lists none.
+assert.match(sectionTip("terminals").body, /under Terminals in the sidebar/);
+assert.match(sectionTip("terminals", true).body, /on the Wall/);
+assert.doesNotMatch(sectionTip("terminals", true).body, /sidebar/);
+// And the 1-minute tour is five marks, the same with a card or a team.
+for (const card of [null, { workspaceId: "w", cardId: "c" }]) {
+  const marks = quickMarks({ card, team: card !== null, wall: true, shipReady: 3 });
+  assert.deepEqual(marks.map((m) => m.id), ["wall", "wall-box", "board", "inbox", "help"]);
+  for (const m of marks) assert.ok((TOUR_ANCHORS as readonly string[]).includes(m.anchor));
+}
+
 for (const section of TIP_SECTIONS) {
   const tip = sectionTip(section);
   assert.ok((TOUR_ANCHORS as readonly string[]).includes(tip.anchor), `${section}: a real anchor`);

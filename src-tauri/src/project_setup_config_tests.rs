@@ -32,7 +32,7 @@ impl World {
         let ceiling = self.root.parent().unwrap().to_path_buf();
         Tools {
             git: Arc::new(move || {
-                let mut c = crate::platform::git_command();
+                let mut c = crate::platform::git_without_folder();
                 c.env("GIT_CONFIG_GLOBAL", &global)
                     .env("GIT_CONFIG_NOSYSTEM", "1")
                     .env("GIT_CEILING_DIRECTORIES", &ceiling)
@@ -338,7 +338,7 @@ fn a_card_worktree_starts_from_the_saved_branch_right_after_setup() {
 #[test]
 fn local_origin_reads_only_origins_own_head_and_never_fetches() {
     let git = |dir: &Path, args: &[&str]| {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
     let tmp = tempfile::tempdir().unwrap();

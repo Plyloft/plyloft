@@ -8,9 +8,10 @@ use crate::coordination::{ExecutionKind, Provider, SpawnIntent, SpawnProject};
 use crate::model_catalog::ModelCatalog;
 use crate::settings::ModelChoice;
 use crate::terminal_sessions::{claude_resumed_session, codex_resumed_session};
+use std::path::Path;
 
-const LEAD: &str = "the chat that plans the work";
-const REVIEWER: &str = "the chat that reviews";
+pub(super) const LEAD: &str = "the chat that plans the work";
+pub(super) const REVIEWER: &str = "the chat that reviews";
 
 /// One argument of its own, never a flag.
 pub(super) fn fits_a_flag(value: &str) -> bool {
@@ -27,7 +28,7 @@ impl Chosen {
         if [&self.model, &self.effort].into_iter().flatten().any(|v| !fits_a_flag(v)) {
             return Err("Choose the model and the effort from the menu.".into());
         }
-        Ok(Slot { model: self.model.clone(), effort: self.effort.clone(), ..Slot::new(name, part) })
+        Ok(Slot { model: self.model.clone(), effort: self.effort.clone(), account: self.account()?, ..Slot::new(name, part) })
     }
 
     /// Said before anything opens: another model or level is never put in
@@ -72,12 +73,16 @@ impl Run {
             if !self.slots.iter().any(|s| s.slot == *place && s.provider == c.provider) {
                 return Err("This chat is no longer in the team.".into());
             }
+            if self.slots.iter().any(|s| s.slot == *place && s.has_terminal()) {
+                return Err("This chat is already open. Look at the team again.".into());
+            }
         }
         Ok(())
     }
     pub(super) fn choose(&mut self, chosen: HashMap<String, Chosen>) {
         for (place, c) in chosen {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.slot == place) {
+                slot.go_on_with(&c);
                 (slot.model, slot.effort) = (c.model, c.effort);
             }
         }
@@ -95,8 +100,9 @@ impl Hub {
     /// The arguments of a Claude or Codex tile, with what was chosen for its
     /// place in the project's team: found by the terminal's name, told before
     /// it starts, or by the conversation it opens again. Unchanged for any
-    /// other tile, and for a place left as the person set it in the CLI.
-    pub(crate) fn with_team_model(&self, mut args: Vec<String>, intent: &SpawnIntent, pty: Option<&str>) -> Vec<String> {
+    /// other tile; a place left as the person set it in the CLI gets no model.
+    /// `cwd`: where it starts, for a Codex that commits in the team's copy.
+    pub(crate) fn with_team_place(&self, mut args: Vec<String>, intent: &SpawnIntent, pty: Option<&str>, cwd: Option<&Path>) -> Vec<String> {
         let SpawnProject::Project { workspace_id: ws, .. } = &intent.project else { return args };
         let (name, talk) = match (intent.execution_kind, intent.provider) {
             (ExecutionKind::ProviderTile, Provider::Claude) => ("Claude", claude_resumed_session(&args)),
@@ -105,12 +111,17 @@ impl Hub {
         };
         let flags = |run: &Run| {
             let its = |s: &&Slot| s.provider == name && ((pty.is_some() && s.pty.as_deref() == pty) || (talk.is_some() && s.conversation == talk));
-            run.slots.iter().find(its).map(Slot::flags)
+            run.slots.iter().find(its).map(|s| (s.flags(), run.commits(s)))
         };
         // After a restart a chat can be opened before Connect was looked at.
         let here = self.0.lock().get(ws).filter(|r| r.loaded).map(|r| r.run.as_ref().and_then(flags));
         let found = here.unwrap_or_else(|| self.5.run(ws).and_then(|(team, _)| team.as_ref().and_then(flags)));
-        args.extend(found.unwrap_or_default());
+        let Some((flags, commits)) = found else { return args };
+        args.extend(flags);
+        // Git is asked with no lock held.
+        if let Some(dir) = cwd.filter(|_| commits) {
+            args.extend(git::flags(dir, &crate::codex_home::real_codex_home()));
+        }
         args
     }
 }
@@ -158,8 +169,11 @@ mod checks {
         hub.0.lock().insert(WS.into(), Room { loaded: true, ..room });
         hub
     }
+    fn args_in(hub: &Hub, provider: Provider, given: &[&str], pty: Option<&str>, cwd: Option<&Path>) -> Vec<String> {
+        hub.with_team_place(given.iter().map(|a| a.to_string()).collect(), &intent(provider, ExecutionKind::ProviderTile), pty, cwd)
+    }
     fn args(hub: &Hub, provider: Provider, given: &[&str], pty: Option<&str>) -> Vec<String> {
-        hub.with_team_model(given.iter().map(|a| a.to_string()).collect(), &intent(provider, ExecutionKind::ProviderTile), pty)
+        args_in(hub, provider, given, pty, None)
     }
 
     #[test]
@@ -177,7 +191,7 @@ mod checks {
         assert!(args(&hub, Provider::Claude, &[], Some("mine")).is_empty());
         assert!(args(&hub, Provider::Claude, &[], None).is_empty());
         assert!(args(&hub, Provider::Codex, &[], Some("t0")).is_empty());
-        assert!(hub.with_team_model(vec![], &intent(Provider::Claude, ExecutionKind::ShellTile), Some("t0")).is_empty());
+        assert!(hub.with_team_place(vec![], &intent(Provider::Claude, ExecutionKind::ShellTile), Some("t0"), None).is_empty());
     }
 
     #[test]
@@ -210,6 +224,90 @@ mod checks {
         assert_eq!(seen.run.as_ref().unwrap().slots[0].model.as_deref(), Some("claude-opus-5-5"));
         check(&again);
         again.shutdown();
+    }
+
+    /// A project with one copy of a team, on Plyloft's own branch.
+    fn project_with_copy() -> (tempfile::TempDir, std::path::PathBuf) {
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| crate::git::run(repo.path(), args).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "--allow-empty", "-q", "-m", "first"]);
+        let copy = repo.path().join(".plyloft-worktrees/a");
+        git(&["worktree", "add", "-q", "-b", "plyloft/copy-a-team-codex", copy.to_str().unwrap()]);
+        (repo, copy)
+    }
+
+    #[test]
+    fn only_a_codex_that_works_in_the_teams_copy_can_commit_there() {
+        let (repo, copy) = project_with_copy();
+        let team_in = |place: &str| {
+            let mut room = team(|v| {
+                v["lead"] = chosen("Codex");
+                v["workers"] = json!([chosen("Claude"), chosen("Codex")]);
+                v["reviewer"] = chosen("Codex");
+                v["place"] = json!(place);
+                v["codexCommits"] = json!(true);
+            });
+            for (i, s) in room.run.as_mut().unwrap().slots.iter_mut().enumerate() {
+                s.pty = Some(format!("t{i}"));
+            }
+            room.run.as_mut().unwrap().slots[2].conversation = Some(CONVERSATION.into());
+            hub_with(room)
+        };
+        let hub = team_in("copies");
+        let at = |provider, given: &[&str], pty, dir: &Path| args_in(&hub, provider, given, Some(pty), Some(dir));
+        let new = at(Provider::Codex, &[], "t2", &copy);
+        assert_eq!((new.len(), new[0].as_str()), (2, "-c"), "{new:?}");
+        assert!(new[1].starts_with("sandbox_workspace_write.writable_roots=["));
+        // Opened again, whichever button did it.
+        let given = ["resume", CONVERSATION];
+        assert_eq!(at(Provider::Codex, &given, "new", &copy), [&given.map(String::from)[..], &new[..]].concat());
+        // The one that plans, the one that reviews, Claude, a chat of the
+        // person's own, and the project's folder.
+        for (provider, pty, dir) in [
+            (Provider::Codex, "t0", &*copy), (Provider::Codex, "t3", &*copy), (Provider::Claude, "t1", &*copy),
+            (Provider::Codex, "mine", &*copy), (Provider::Codex, "t2", repo.path()),
+        ] {
+            assert!(at(provider, &[], pty, dir).is_empty(), "{pty}");
+        }
+        let project = team_in("project");
+        assert!(!project.0.lock()[WS].run.as_ref().unwrap().codex_commits, "the page said it, but there are no copies");
+        assert!(args_in(&project, Provider::Codex, &[], Some("t2"), Some(&copy)).is_empty());
+        // The person closed this seat: opened by hand, it asks as before.
+        let mut room = hub.0.lock()[WS].clone();
+        room.run.as_mut().unwrap().slots[2].closed = true;
+        assert_eq!(args_in(&hub_with(room), Provider::Codex, &given, Some("new"), Some(&copy)), given);
+        // A team an older version saved never read that sentence, nor did this.
+        let mut room = hub.0.lock()[WS].clone();
+        let mut saved = serde_json::to_value(room.run.as_ref().unwrap()).unwrap();
+        assert_eq!(saved.as_object_mut().unwrap().remove("codexCommits"), Some(json!(true)));
+        let old: Run = serde_json::from_value(saved).unwrap();
+        assert!(!old.codex_commits);
+        room.run = Some(old);
+        assert_eq!(args_in(&hub_with(room), Provider::Codex, &given, Some("new"), Some(&copy)), given);
+        // A start whose page didn't say it gives nothing, now or opened again.
+        let mut room = team(|v| {
+            v["workers"] = json!([chosen("Codex")]);
+            v["place"] = json!("copies");
+        });
+        let run = room.run.as_mut().unwrap();
+        assert!(!run.codex_commits, "only the page can allow it");
+        (run.slots[1].pty, run.slots[1].conversation) = (Some("t1".into()), Some(CONVERSATION.into()));
+        let hub = hub_with(room);
+        assert!(args_in(&hub, Provider::Codex, &[], Some("t1"), Some(&copy)).is_empty());
+        assert_eq!(args_in(&hub, Provider::Codex, &given, Some("new"), Some(&copy)), given);
+        // Nor does a Codex that joins a team that started without one.
+        let mut room = team(|v| {
+            v["lead"] = chosen("Claude");
+            v["workers"] = json!([chosen("Claude")]);
+            v["reviewer"] = json!(null);
+            v["place"] = json!("copies");
+            v["codexCommits"] = json!(true);
+        });
+        let run = room.run.as_mut().unwrap();
+        assert!(!run.codex_commits, "no Codex did the work");
+        (run.slots[1].provider, run.slots[1].pty) = ("Codex".into(), Some("late".into()));
+        assert!(args_in(&hub_with(room), Provider::Codex, &[], Some("late"), Some(&copy)).is_empty());
     }
 
     #[test]
@@ -267,6 +365,10 @@ mod checks {
             assert!(press(&mut r, slot, bad).is_err());
             assert!(!r.run.as_ref().unwrap().on);
         }
+        // Only once its terminal is closed: an open one runs what it started with.
+        assert!(press(&mut r, &lead, on("Claude", "claude-opus-5-6", None)).is_err());
+        let slot = r.run.as_mut().unwrap().slots.iter_mut().find(|s| s.slot == lead).unwrap();
+        (slot.chat, slot.pty, slot.state) = (None, None, SlotState::ToOpen);
         press(&mut r, &lead, on("Claude", "claude-opus-5-6", None)).unwrap();
         let run = r.run.as_ref().unwrap();
         let flags = |slot: &str| run.slots.iter().find(|s| s.slot == slot).unwrap().flags();

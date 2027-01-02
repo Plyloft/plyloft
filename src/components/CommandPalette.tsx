@@ -1,3 +1,4 @@
+import { useLastAiKind } from "../store/lastAi";
 import { goToNextWaiting, NEXT_WAITING } from "../store/nextWaiting";
 import { findCards, findSessions, LEADS_BY, type FoundCard } from "../lib/paletteFinds";
 import { openWaitingSession } from "../store/openWaitingSession";
@@ -16,7 +17,10 @@ import { hasPathOverride } from "../lib/diagnostics";
 import { releaseLabel } from "../lib/projectRelease";
 import { releaseOpener } from "../lib/releaseSheet";
 import { fuzzyScore } from "../lib/fuzzyScore";
+import { openProjects, useHasProjects } from "../store/projectsPage";
+import { useProjectWords } from "../hooks/useProjectWords";
 import { useWorkspaces } from "../store/workspaceStore";
+import { askArchive, openArchived, useArchive } from "../store/archiveStore";
 import { useKanban } from "../store/kanbanStore";
 import type { KanbanCard } from "../ipc";
 import { useAgents } from "../store/agentStore";
@@ -24,6 +28,7 @@ import { isFileDirty, useEditor } from "../store/editorStore";
 import { saveAllInWorkspace } from "../lib/editorSave";
 import { useTiles } from "../store/tileStore";
 import {
+  effectiveCenterMode,
   goToCenterMode,
   openCenterMode,
   toggleSidebar,
@@ -43,6 +48,7 @@ import { rowToken, searchSettings } from "../lib/settingsSearch";
 import { entryById } from "../lib/settingsNav";
 import { shortcutKeys } from "../lib/shortcuts";
 import { useSettings } from "../store/settingsStore";
+import { wallOn } from "../lib/settingsShape";
 import { planSearchFlags } from "../lib/planPage";
 import { useAccount } from "../store/accountStore";
 import { useSolo } from "../store/workModeStore";
@@ -57,7 +63,7 @@ import { setupIsOpen, useSetup } from "../store/setupStore";
 import { CREATE_AND_PLAN_LABEL } from "../lib/planExchangeView";
 import { usePlanExchange } from "../store/planExchangeStore";
 import { FailureText } from "./ux/FailureText";
-import { focusActivePane, openNewTile, showTile, useDefaultNewTileKind } from "../store/tileActions";
+import { currentTileId, focusActivePane, openNewTile, showTile, toggleExpandTile, useDefaultNewTileKind } from "../store/tileActions";
 import type { ShellEnvInfo } from "../ipc";
 import { pushErrorToast } from "../lib/errorToast";
 
@@ -135,6 +141,7 @@ const MODE_ICON: Record<CenterMode, IconName> = {
   terminals: "terminals",
   activity: "history",
   library: "library",
+  wall: "wall",
 };
 
 /** GH #284: where a settings row lives — its trail without the row itself. */
@@ -195,7 +202,8 @@ export function CommandPalette({
     activeWorkspaceId ? s.byWorkspace[activeWorkspaceId] : undefined,
   );
   const setActiveFile = useEditor((s) => s.setActive);
-  const defaultTileKind = useDefaultNewTileKind(env);
+  const settingTileKind = useDefaultNewTileKind(env);
+  const defaultTileKind = useLastAiKind(activeWorkspaceId ?? null, env) ?? settingTileKind;
   // 1.174.0 (DR3): the active project's areas and what each would release,
   // read when the palette opens.
   const releaseView = useAreasView(activeWorkspaceId ?? null);
@@ -211,6 +219,10 @@ export function CommandPalette({
   // and reading it to fill a palette nobody has searched yet would be a round
   // trip per keystroke.
   const settings = useSettings((s) => s.settings);
+  const wall = wallOn(settings);
+  const words = useProjectWords();
+  const projects = useHasProjects();
+  const archived = useArchive((s) => s.projects.length);
   // Onboarding §10 rows 2 and 7: in solo mode no Team or Join or create a team.
   // Launch A3: the plan decides which of Plan's rows are drawn.
   const accountInfo = useAccount((s) => s.info);
@@ -245,7 +257,19 @@ export function CommandPalette({
           run: () => goToCenterMode(activeWorkspaceId, mode),
         });
       }
+      // The Wall has no shortcut.
+      if (wall) {
+        cmds.push({
+          id: "mode:wall",
+          label: `Go to ${MODE_LABEL.wall}`,
+          group: "View",
+          icon: MODE_ICON.wall,
+          run: () => goToCenterMode(activeWorkspaceId, "wall"),
+        });
+      }
     }
+
+    if (projects) cmds.push({ id: "projects", label: "Go to Projects", group: "View", icon: "project", run: openProjects });
 
     cmds.push({
       id: "next-waiting",
@@ -335,18 +359,39 @@ export function CommandPalette({
       id: "add-project",
       label: `${ADD_PROJECT_LABEL}…`,
       hint: "A folder, from GitHub, or a new one",
-      group: "Workspace",
+      group: words("Workspace"),
       icon: "add",
       run: () => useAddProject.getState().openAddProject(),
     });
     if (activeWorkspaceId) {
       cmds.push({
         id: "rename-workspace",
-        label: "Rename workspace…",
+        label: words("Rename workspace…"),
+        aliases: ["Rename workspace…"],
         hint: activeWs?.name,
-        group: "Workspace",
+        group: words("Workspace"),
         icon: "rename",
         run: () => useUi.getState().requestWorkspaceRename(activeWorkspaceId),
+      });
+    }
+    if (wall && activeWs) {
+      cmds.push({
+        id: "archive-project",
+        label: "Archive this project",
+        hint: activeWs.name,
+        group: "Workspace",
+        icon: "history",
+        run: () => void askArchive(activeWs),
+      });
+    }
+    if (archived > 0) {
+      cmds.push({
+        id: "archived-projects",
+        label: "Archived projects",
+        hint: `${archived}`,
+        group: "Workspace",
+        icon: "history",
+        run: openArchived,
       });
     }
     // GH #321: no path in the first layer — it is the row's tooltip.
@@ -354,10 +399,11 @@ export function CommandPalette({
       const waiting = attention[w.id] ?? 0;
       cmds.push({
         id: `ws:${w.id}`,
-        label: `Switch to workspace: ${w.name}`,
+        label: `${words("Switch to workspace")}: ${w.name}`,
+        aliases: [`Switch to workspace: ${w.name}`],
         hint: waiting > 0 ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined,
         title: w.cwd,
-        group: "Workspace",
+        group: words("Workspace"),
         icon: "choose",
         // QoL 1.168 (A1): the keyboard goes into that workspace's page.
         run: () => {
@@ -571,7 +617,14 @@ export function CommandPalette({
       }
       // Tile lifecycle commands (operate on the focused workspace's tiles)
       const tileWs = useTiles.getState().byWorkspace[activeWorkspaceId];
-      if (tileWs && tileWs.tiles.length > 0) {
+      const page = effectiveCenterMode(useUi.getState().centerMode, activeWorkspaceId);
+      const onWall = page === "wall";
+      // With the Wall on, a chat opens there from every page but Terminals.
+      const inTerminals = page === "terminals" || !wallOn(useSettings.getState().settings);
+      const openThere = onWall ? currentTileId(activeWorkspaceId) : null;
+      if (openThere) {
+        cmds.push({ id: "tile-collapse", label: "Back to the Wall", group: "Tile", icon: "back", run: () => toggleExpandTile(activeWorkspaceId, openThere) });
+      } else if (!onWall && inTerminals && tileWs && tileWs.tiles.length > 0) {
         cmds.push({
           id: "tile-collapse",
           label: tileWs.expandedTileId
@@ -596,6 +649,7 @@ export function CommandPalette({
     return cmds;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    archived,
     workspaces,
     attention,
     activeWs,
@@ -612,6 +666,9 @@ export function CommandPalette({
     setSelectedRun,
     defaultTileKind,
     env,
+    wall,
+    words,
+    projects,
   ]);
 
   // Opening resets the field and remembers where focus was; closing gives it
@@ -943,12 +1000,12 @@ export function CommandPalette({
     body = activeWs ? (
       <TextResults workspaceId={activeWs.id} cwd={activeWs.cwd} query={query} onClose={onClose} />
     ) : (
-      <div className="palette-empty">Open a workspace to search its files.</div>
+      <div className="palette-empty">{words("Open a workspace to search its files.")}</div>
     );
   } else if (scope === "history") {
     body = <HistoryResults query={query} env={env} onClose={onClose} />;
   } else if (scope === "files" && !activeWs) {
-    body = <div className="palette-empty">Open a workspace to find its files.</div>;
+    body = <div className="palette-empty">{words("Open a workspace to find its files.")}</div>;
   } else if (scope === "files" && files.error) {
     body = (
       <div className="palette-empty">
@@ -961,7 +1018,7 @@ export function CommandPalette({
     body = (
       <div className="palette-empty">
         {scope === "files" && files.index?.paths.length === 0
-          ? "No files in this workspace"
+          ? words("No files in this workspace")
           : "No matches"}
       </div>
     );
@@ -1022,7 +1079,7 @@ export function CommandPalette({
               // A new query's best match is the one Enter runs.
               setActive(0);
             }}
-            placeholder={current.placeholder}
+            placeholder={words(current.placeholder)}
             aria-label="Search"
             autoComplete="off"
             spellCheck={false}

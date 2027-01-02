@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { CardChecksLine } from "./CardChecksLine";
-import { MachineLoadRows } from "./MachineLoad";
 import { loadWords } from "../lib/machineLoad";
 import { useMachineLoad, useNamedLoads } from "../store/machineLoadStore";
 import { headerTurnsReadyAt } from "../lib/tileHeaderStatus";
-import { useShipReadyTotal } from "../store/shipReadyHooks";
-import { openHeaderRelease, useHeaderRelease } from "../store/projectRelease";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
+import { useSettings } from "../store/settingsStore";
+import { wallOn } from "../lib/settingsShape";
+import { WallSidebar } from "./wallPage/WallSidebar";
+import { OPEN_PALETTE_EVENT, SidebarStatusRows, useShipBatchRow } from "./SidebarFootRows";
 import { useTiles } from "../store/tileStore";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
@@ -33,25 +33,17 @@ import {
   type SessionRow,
   type SessionTarget,
 } from "../lib/sessionRows";
+import { needYou } from "../lib/needsYou";
 import { Icon } from "./ux";
 import { shortcutKeys } from "../lib/shortcuts";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { AreaPicker } from "./AreaPicker";
 import { WorkspaceStack } from "./WorkspaceStack";
 import { machineWords, windowDragRegion } from "../lib/platform";
-import {
-  NeedsAttentionRow,
-  PlanStatusRow,
-  SetupFinishRow,
-  ShipStatusRows,
-  useMissingTools,
-} from "./SidebarStatus";
-import { UpdateStatusRow } from "./UpdatePrompt";
-import { useSetupFinishFeed, useSetupRequired } from "../store/setupFinishStore";
+import { useTeamNames } from "../store/teamNames";
 import { useAllSkills } from "../store/allSkillsStore";
-import { SHIP_BATCH_BY_AREA, SHIP_BATCH_BY_PROJECT, shipBatchLabel, shipBatchShown } from "../lib/boardSemantics";
 import { navDestination, type NavDestinationId } from "../lib/sidebarNav";
-import { HelpMenu, TutorialStatusRow } from "./tutorial/HelpMenu";
+import { HelpMenu } from "./tutorial/HelpMenu";
 
 /**
  * UX-3.3 (the Shell board, ADR 0007): the sidebar, top to bottom —
@@ -88,11 +80,22 @@ type Props = {
   onNavigate?: () => void;
 };
 
-/** App.tsx owns the command palette (⌘K); the Search row opens it through
- *  this event so the sidebar needs no handle on it. */
-export const OPEN_PALETTE_EVENT = "ply:open-palette";
+export { OPEN_PALETTE_EVENT };
 
-export function WorkspaceSidebar({ env, onNavigate }: Props) {
+/** Today's sidebar, or the Wall's own while the Wall is on. */
+export function WorkspaceSidebar(props: Props) {
+  const wall = useSettings((s) => wallOn(s.settings));
+  return wall ? (
+    <aside className="wall wall-sheet wall-sidebar" aria-label="Sidebar">
+      <div className="shell-titlebar" data-tauri-drag-region={windowDragRegion()} />
+      <WallSidebar {...props} />
+    </aside>
+  ) : (
+    <TodaysSidebar {...props} />
+  );
+}
+
+function TodaysSidebar({ env, onNavigate }: Props) {
   const workspaces = useWorkspaces((s) => s.workspaces);
   const activeId = useWorkspaces((s) => s.activeId);
   const active = workspaces.find((w) => w.id === activeId) ?? null;
@@ -213,6 +216,8 @@ function NavItem({
       type="button"
       className={`shell-nav-item${selected ? " is-selected" : ""}`}
       aria-current={selected ? "page" : undefined}
+      // Said whole: a number alone doesn't say whose turn it is.
+      aria-label={attention && count > 0 ? `${nav.label}, ${needYou(count)}` : undefined}
       title={title}
       disabled={disabled}
       onClick={onClick}
@@ -278,6 +283,7 @@ function WorkspaceSection({
   // P-A (UX P1 point 2): a Builder row's card says what its Board card says.
   const presenter = useCardPresenter();
   const dueCount = useDueCount(cards);
+  const teamName = useTeamNames();
   const rows = useMemo(() => {
     const presentOf = (cardId: string) => {
       const card = cards.find((c) => c.id === cardId);
@@ -287,9 +293,9 @@ function WorkspaceSection({
     // the tile header does (`Date.now()` at render) — a store change (a
     // ConPTY scan saying Ready) redraws both, and a ticker that paused or
     // lags must not leave the row on an older verdict than its header.
-    const rowTiles = tiles.map((t) => (continueOn[t.id]?.working ? { ...t, moving: true } : t));
+    const rowTiles = tiles.map((t) => ({ ...t, label: teamName(t) ?? t.label, ...(continueOn[t.id]?.working && { moving: true }) }));
     return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf, pendingOf: (key) => (byCard[key]?.pending.length ?? 0) + dueCount(key) });
-  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn, dueCount]);
+  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn, dueCount, teamName]);
   // GH #117: the count is the rows listed beneath, Builders included.
   const liveCount = terminalsCount(rows);
   return (
@@ -344,7 +350,7 @@ function NavSessions({
   const [expanded, setExpanded] = useState(false);
   // E4 (owner, 2026-10-28): the only rows with a highlight are the
   // session(s) of the card open in the centre — on the Board; both builds of
-  // a card built by both share its target — or the tile expanded on Terminals.
+  // a card built by both share its target — and the tile expanded on Terminals.
   const openCardId = useUi((s) => s.selectedCardId[ws.id] ?? null);
   const expandedTileId = useTiles((s) => s.byWorkspace[ws.id]?.expandedTileId ?? null);
   const isOpen = (target: SessionTarget) =>
@@ -456,62 +462,11 @@ function SidebarFoot({
   env: ShellEnvInfo | null;
   onNavigate?: () => void;
 }) {
-  // QoL 1.168 C7: the one list every "Ship N" reads. 1.174.0 (DR3 round 1):
-  // the row is the active project's — a release is of one project, and
-  // its sheet opens on that project's ready cards.
-  const activeId = useWorkspaces((s) => s.activeId);
-  // 1.174.1 P3 (T3): the same count and press as the Board header's — on
-  // All areas of a project with areas, the one area the sheet opens.
-  const activeRelease = useHeaderRelease(activeId);
-  // Challenger P3-2: the active project's count, read or not (it falls back
-  // to the Board's own ready cards); the backend's total over every project
-  // only with no active project.
-  const total = useShipReadyTotal();
-  const pendingCount = activeId ? activeRelease.cardIds.length : total;
-  // 1.171.0 E3 (owner D5): two or more cards.
-  // Reads the doctor report once if nobody has yet.
-  useMissingTools();
-  useSetupFinishFeed();
-  const finish = useSetupRequired().finish;
+  const batch = useShipBatchRow(onNavigate);
   return (
     <div className="shell-foot">
-      <MachineLoadRows onNavigate={onNavigate} />
-      <CardChecksLine />
-      {/* UX-3.8: what floated over the window as banners is a quiet row
-          here — an update, a missing tool, a drain. */}
-      <UpdateStatusRow />
-      {/* QoL 12.4 (G21): a plan problem is seen here, not only in Settings. */}
-      <PlanStatusRow />
-      {/* OB-15 (§9.1): one row, not two, for the same fact — while Setup
-          isn't finished its row says what the doctor's would. */}
-      {finish ? (
-        <SetupFinishRow finish={finish} />
-      ) : (
-        <>
-          {/* 1.176.1: one row for what needs the person, by priority. */}
-          <NeedsAttentionRow env={env} />
-          {/* TU-4 (§3.4): the tour's row, in the Setup row's slot — the
-              Setup row wins when both apply. */}
-          <TutorialStatusRow />
-        </>
-      )}
-      <ShipStatusRows />
-      {shipBatchShown(pendingCount) && (
-        <NavItem
-          dest="ship-batch"
-          // SP-D: the row is the Ship batch's — it counts what a batch takes,
-          // fewer than the Board's "Ready to ship" chips when an approved
-          // Builder card's session is still open (1.171.0 F1).
-          label={shipBatchLabel(pendingCount)}
-          title={activeRelease.asks ? SHIP_BATCH_BY_AREA : SHIP_BATCH_BY_PROJECT}
-          onClick={() => {
-            // 1.174.0 (DR3): the active project's Release sheet, its ready
-            // cards ticked (1.174.1 P3: as the Board header opens it).
-            if (activeId) openHeaderRelease(activeId, activeRelease);
-            onNavigate?.();
-          }}
-        />
-      )}
+      <SidebarStatusRows env={env} onNavigate={onNavigate} />
+      {batch && <NavItem dest="ship-batch" label={batch.label} title={batch.title} onClick={batch.open} />}
       <NavItem
         dest="settings"
         title={`Settings (${shortcutKeys("settings")})`}

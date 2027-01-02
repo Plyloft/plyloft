@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Dev only: what a person meets the first time with the Wall, in the app's
+     own shell, with no backend. `npm run dev`, then
+     http://localhost:1420/src/wallSample/first.html?at=first (empty, box, keep,
+     trust, notify, git, github, finish; &theme=dark). `vite build` never ships it. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>The first time</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);
+      window.cancelAnimationFrame = clearTimeout;
+      delete window.IntersectionObserver;
+      window.errors = [];
+      addEventListener("error", (e) => errors.push(String(e.message || e.target?.src)), true);
+      addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
+    </script>
+    <script type="module" src="./first.tsx"></script>
+  </body>
+</html>

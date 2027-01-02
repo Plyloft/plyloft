@@ -1,0 +1,193 @@
+/* A Claude chat of the Wall, over its terminal (card 3.1). Colours and sizes
+   are ../wall/wall.css's. */
+.wall-chat {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-lift);
+  display: flex;
+  flex-direction: column;
+  background: var(--wall-tile);
+}
+.wall-chat > ol {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wall-pad);
+  margin: 0;
+  padding: var(--wall-pad) 20px;
+  /* Its terminal's size (`chatSize`), in the answers' own names too. */
+  --type-ui: var(--wall-chat-text);
+  --type-ui-lh: calc(var(--wall-chat-text) * 10 / 7);
+  --type-mono: calc(var(--wall-chat-text) - 1px);
+  --type-subheading: calc(var(--wall-chat-text) * 8 / 7);
+  --type-subheading-lh: calc(var(--wall-chat-text) * 12 / 7);
+  font-size: var(--type-ui);
+  line-height: var(--type-ui-lh);
+  list-style: none;
+  overflow-wrap: anywhere;
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+/* In a sheet, which scrolls. */
+.wall-chat--past {
+  position: static;
+}
+.wall-chat--past > ol {
+  overflow: visible;
+  padding-inline: 0;
+}
+.wall-chat > ol > li {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 76ch;
+  margin-inline: auto;
+}
+.wall-chat-you {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.wall-chat-said {
+  color: var(--wall-ink);
+}
+.wall-chat-you > p {
+  max-width: 85%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-hover);
+  white-space: pre-wrap;
+}
+.wall-chat-you > small,
+.wall-chat-line,
+.wall-chat-live {
+  color: var(--wall-soft);
+}
+/* A file that is there: the text it is in, with a light line under it. */
+.wall-chat-file {
+  border-radius: 3px;
+  cursor: pointer;
+  text-decoration: underline 1px color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+.wall-chat-file:hover {
+  text-decoration-color: currentColor;
+}
+.wall-chat-file:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 1px;
+}
+.wall-chat summary {
+  cursor: pointer;
+}
+.wall-chat-line ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.wall-chat-live > p {
+  margin: 0 0 4px;
+}
+.wall-chat-live > pre,
+.wall-chat-line pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.wall-chat > form {
+  flex: none;
+  padding: 8px 20px 16px;
+  /* As wide as the conversation above it. */
+  font-size: var(--wall-chat-text);
+}
+/* A button keeps its size. */
+.wall-chat .wall-act {
+  font-size: var(--wall-text);
+}
+.wall-chat > form > * {
+  box-sizing: border-box;
+  max-width: 76ch;
+  margin: 0 auto;
+}
+.wall-chat > form > div {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--wall-gap);
+}
+/* One box: what is written, and its one button in it. */
+.wall-chat > form > .wall-chat-box {
+  padding: 7px 7px 7px 4px;
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-tile);
+}
+.wall-chat > form > .wall-chat-box:has(textarea:focus-visible) {
+  border-color: var(--wall-ink);
+}
+.wall-chat .wall-chat-says {
+  align-items: center;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  color: var(--wall-soft);
+}
+.wall-chat textarea {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: var(--wall-act-h);
+  max-height: 180px;
+  padding: 5px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--wall-chat-text);
+  line-height: calc(var(--wall-chat-text) * 10 / 7);
+  resize: none;
+  field-sizing: content;
+}
+/* Its box says that the keyboard is in it. */
+.wall-chat textarea:focus-visible {
+  outline: none;
+}
+/* It has the keyboard only until the box is there. */
+.wall-chat--starting > ol:focus-visible {
+  outline: none;
+}
+/* What it takes would land in its box. */
+.wall-chat[data-over] > form {
+  background: var(--wall-hover);
+}
+.wall-chat > form > .wall-box-files {
+  padding: 0 0 8px;
+}
+/* Its height is kept while it is read: what is under it doesn't jump. */
+.wall-chat-picture {
+  display: flex;
+  justify-content: flex-end;
+  height: 140px;
+  max-width: 100%;
+}
+.wall-chat-picture > button {
+  height: 100%;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+.wall-chat-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.wall-chat-whole > img {
+  display: block;
+  max-width: 100%;
+  /* All of it at once: the sheet's own head and foot are the rest. */
+  max-height: max(120px, calc(100vh - 240px));
+  margin: 0 auto;
+}
+.wall-board .wall-tile[data-over] {
+  background: var(--wall-hover);
+}

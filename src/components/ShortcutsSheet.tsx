@@ -1,6 +1,8 @@
 import { useUi } from "../store/uiStore";
 import { SHORTCUT_GROUPS, listedShortcuts, sheetKeys, shortcutKeys } from "../lib/shortcuts";
 import { isWindows } from "../lib/platform";
+import { wallOn } from "../lib/settingsShape";
+import { useSettings } from "../store/settingsStore";
 import { Sheet } from "./ux";
 import { CBtn } from "./ui/primitives";
 
@@ -16,6 +18,7 @@ export const SHEET_WINDOWS_NOTE =
  */
 export function ShortcutsSheet() {
   const open = useUi((s) => s.shortcutsOpen);
+  const wall = useSettings((s) => wallOn(s.settings));
   if (!open) return null;
   const close = () => useUi.getState().setShortcutsOpen(false);
   return (
@@ -37,9 +40,9 @@ export function ShortcutsSheet() {
           <section key={group} className="shell-shortcuts-group" aria-label={group}>
             <h3 className="shell-shortcuts-heading">{group}</h3>
             <dl className="shell-shortcuts-list">
-              {listedShortcuts().filter((s) => s.group === group).map((s) => (
+              {listedShortcuts().filter((s) => s.group === group && (wall || s.id !== "wallMoveTile")).map((s) => (
                 <div key={s.id} className="shell-shortcuts-row">
-                  <dt className="shell-shortcuts-label">{s.label}</dt>
+                  <dt className="shell-shortcuts-label">{(wall && s.wallLabel) || s.label}</dt>
                   <dd className="shell-shortcuts-keys">
                     {/* E5: both forms on Windows where a terminal changes it. */}
                     <kbd>{sheetKeys(s.id)}</kbd>

@@ -43,6 +43,14 @@ export const INBOX_GROUPS: { key: InboxPageGroup; label: string }[] = [
   { key: "news", label: "News" },
 ];
 
+/** With the Wall on, under Needs you: what is over, or can wait. Listed, not
+ *  counted among what needs the person (`lib/wallWaits.ts`). */
+export const WALL_INBOX_GROUPS: { key: InboxPageGroup | "look"; label: string }[] = [
+  INBOX_GROUPS[0],
+  { key: "look", label: "To look at" },
+  ...INBOX_GROUPS.slice(1),
+];
+
 /** F1 (BI-7): the On hold row's detail of a card Plyloft's quit paused
  *  (`inbox.rs::PAUSED_ON_CLOSE_DETAIL`). */
 export const PAUSED_ON_CLOSE_DETAIL = "paused when Plyloft closed";
@@ -206,7 +214,7 @@ export function inboxSummary(counts: {
  * listed, grey, not counted). The other groups count their rows; News has
  * no number (it asks nothing).
  */
-export function inboxSectionCount(group: InboxPageGroup, rows: number, needs: number): string | null {
+export function inboxSectionCount(group: InboxPageGroup | "look", rows: number, needs: number): string | null {
   if (group === "news") return null;
   if (group !== "needs_you") return String(rows);
   return needs > 0 ? String(needs) : null;

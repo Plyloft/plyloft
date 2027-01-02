@@ -11,10 +11,11 @@ import { useShipReadyRefresh } from "../store/shipReadyHooks";
 import { useDoctor } from "../store/doctorStore";
 import { useShip } from "../store/shipStore";
 import { useWorkspaces } from "../store/workspaceStore";
-import { useSetup } from "../store/setupStore";
-import { useSetupRequired } from "../store/setupFinishStore";
+import { setupAlone, useSetup } from "../store/setupStore";
+import { useSetupFinish, useSetupRequired } from "../store/setupFinishStore";
+import { wallOn } from "../lib/settingsShape";
 import { aiFoldersCause, useProgramFoldersCause } from "../store/programFoldersCause";
-import type { FinishRowView } from "../lib/setupSteps";
+import type { FinishRowView, WallFinishView } from "../lib/setupSteps";
 import { openCenterMode, useUi } from "../store/uiStore";
 import { PENDING_RELEASE_CHANGED, type DoctorReport, type ShellEnvInfo } from "../ipc";
 import { listen } from "@tauri-apps/api/event";
@@ -157,9 +158,11 @@ export function useStatusNeedsLook(): boolean {
   const unverifiedCount = useShip((s) => s.unverifiedCount);
   const draining = useShip((s) => s.drain.draining);
   // The report as the rows last read it; the toggle never asks the doctor.
-  const missingTools = useDoctor((s) => s.report != null && !s.report.allRequiredOk);
+  const unasked = useGitUnasked();
+  const missingTools = useDoctor((s) => s.report != null && !s.report.allRequiredOk) && !unasked;
   // OB-15 (§9.1): "Setup isn't finished · Finish" counts too.
-  const finish = useSetupRequired().finish !== null;
+  const required = useSetupRequired();
+  const finish = required.finish !== null || required.wallFinish !== null;
   // QoL 12.4: a Team plan that needs attention (unchecked, a payment).
   const macTeamRepo = useSettings((s) => s.settings.team?.teamRepo ?? null);
   const plan = useAccount((s) => planAttention(s.info, followsTeam(s.info, macTeamRepo), Date.now())?.tone === "warn");
@@ -247,6 +250,19 @@ export function SetupFinishRow({ finish }: { finish: FinishRowView }) {
       }}
     />
   );
+}
+
+/** The Wall's: what is missing, and Setup's one step for it. */
+export function WallFinishRow({ finish }: { finish: WallFinishView }) {
+  return <StatusRow tone="info" wrap text={finish.text} action={{ label: "Finish", onClick: () => void setupAlone(finish.step) }} />;
+}
+
+/** With the Wall, Git is asked for where it is needed: until a project is set
+ *  up with it, that it isn't here is no trouble. */
+function useGitUnasked(): boolean {
+  const wall = useSettings((s) => wallOn(s.settings));
+  const configured = useSetupFinish((s) => (s.configuredIds?.length ?? 0) > 0);
+  return wall && !configured;
 }
 
 /** The rows of the Ship queue: a drain in progress, cards shipped without
@@ -431,6 +447,7 @@ export function useNeedsAttention(env: ShellEnvInfo | null): AttentionItem[] {
   const report = useDoctor((s) => s.report);
   const codexUpdating = useDoctor((s) => s.codexUpdating);
   const chosen = useSettings((s) => s.settings.behavior.builderVendor);
+  const unasked = useGitUnasked();
   const folders = useSettings((s) => hasPathOverride(s.settings.shell.pathOverride));
   // 1.181.0: Repair's own check on Claude and Codex (null until it answers).
   const aiFolders = useProgramFoldersCause((s) => aiFoldersCause(s.cause));
@@ -479,7 +496,7 @@ export function useNeedsAttention(env: ShellEnvInfo | null): AttentionItem[] {
     usesGithub,
     ghSignedIn: ghSignedInNow(remembered, account, report),
     settingProblems,
-  });
+  }).filter((i) => !unasked || i.kind !== "tool-missing");
   held.current = { report, folders, items };
   return items;
 }

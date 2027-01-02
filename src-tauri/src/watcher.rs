@@ -686,7 +686,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
-            let ok = crate::platform::git_command().args(args).current_dir(root).status().unwrap().success();
+            let ok = crate::platform::git_command(root).args(args).status().unwrap().success();
             assert!(ok, "git {args:?}");
         };
         git(&["init", "-q"]);

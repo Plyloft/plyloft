@@ -255,8 +255,20 @@ export interface Settings {
      */
     notifyOnSessionWaiting: boolean;
     /** 1.187.0: Claude's multiple-choice questions wait in the Inbox for the
-     *  person's answer (Mac). Default false; absent → false. */
+     *  person's answer (Mac). Kept as saved, and no longer asked:
+     *  `answerQuestionsOnWall` decides. */
     answerQuestionsInInbox: boolean;
+    /** The Wall: on for everyone from 1.193.0, whatever was saved
+     *  (`settings.rs::on_whatever_was_saved`). */
+    wall: boolean;
+    /** Card 4.4: with the Wall on, how many things wait is shown in the Mac's
+     *  menu bar, or on the icon beside Windows' clock. Default true; absent →
+     *  true (`settings.rs::show_how_many_wait`). */
+    showHowManyWait: boolean;
+    /** Card 6.4: with the Wall on, Claude's questions with choices are
+     *  answered from its tile. Default true; absent → true
+     *  (`settings.rs::answer_questions_on_wall`). */
+    answerQuestionsOnWall: boolean;
     /**
      * v0.8.0: optional cap on stored agent runs. Pruned at app startup.
      * Both fields nullable; null = no limit.
@@ -462,6 +474,29 @@ export function openOnOf(behavior: { openOn?: unknown; landOnBoard?: unknown } |
   return behavior?.landOnBoard === true ? "board" : "inbox";
 }
 
+/** The Wall: on for everyone from 1.193.0, with no switch. The pages from
+ *  before it are still in the app, for the tests that start with it off. */
+export function wallOn(settings: Settings): boolean {
+  return settings.behavior.wall === true;
+}
+
+/** Claude's questions are answered in Plyloft
+ *  (`settings.rs::answer_questions_in_inbox`). */
+export function answersQuestionsHere(behavior: Settings["behavior"]): boolean {
+  return behavior.answerQuestionsOnWall !== false;
+}
+
+/** Card 4.4: the number in the menu bar, or beside Windows' clock. */
+export function waitingNumberOn(settings: Settings): boolean {
+  return wallOn(settings) && settings.behavior.showHowManyWait !== false;
+}
+export const howManyWaitLabel = (windows: boolean): string =>
+  windows ? "Show how many wait beside the clock" : "Show how many wait in the menu bar";
+export const howManyWaitHint = (windows: boolean): string =>
+  windows
+    ? "The number on Plyloft’s icon, for all your projects. Click it to go to the one that has waited longest. Off, the icon stays, with a dot."
+    : "Plyloft’s icon, with a number while something waits in any project. Click it to go to the one that has waited longest.";
+
 export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 1,
   appearance: { theme: "system", accent: "violet" },
@@ -492,6 +527,9 @@ export const DEFAULT_SETTINGS: Settings = {
     notifyOnAgentDone: true,
     notifyOnSessionWaiting: true,
     answerQuestionsInInbox: false,
+    wall: true,
+    showHowManyWait: true,
+    answerQuestionsOnWall: true,
     runHistoryRetention: { days: null, maxRuns: null },
     commandBlocksEnabled: false,
     autoResumeSuspended: false,

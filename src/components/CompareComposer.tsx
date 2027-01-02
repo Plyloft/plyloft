@@ -50,6 +50,7 @@ import { CBtn } from "./ui/primitives";
 import { Toggle } from "./ux/controls";
 import { MarkdownText } from "./MarkdownText";
 import { RelayWho } from "./RelayWho";
+import { noCorrection } from "../lib/noCorrection";
 
 export function CompareComposer({
   workspaceId,
@@ -206,6 +207,7 @@ export function CompareComposer({
         // 1.181.0 (item 10): the text that goes, as a field like the note.
         // Memory only; a press prepares it like any answer.
         <textarea
+          {...noCorrection}
           ref={editRef}
           className="ux-chat-input ux-relay-edit"
           aria-label={COMPARE_EDIT}
@@ -307,6 +309,7 @@ export function CompareComposer({
       )}
       <div className="ux-relay-line ux-relay-line--note">
         <textarea
+          {...noCorrection}
           ref={noteRef}
           className="ux-chat-input ux-relay-note"
           aria-label={COMPARE_NOTE_PLACEHOLDER}

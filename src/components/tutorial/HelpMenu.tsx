@@ -13,6 +13,9 @@ import { setTourTips, startQuickTour } from "../../store/quickTourStore";
 import { openGetHelp, openWhatsNew, useHelp, whatsNewUnseen } from "../../store/helpStore";
 import { pushToast } from "../../store/toastStore";
 import { openGuide, resumeGuide, useTutorialRuntime } from "../../store/tutorialStore";
+import { useGuidedFirstCard } from "../../hooks/useGuidedFirstCard";
+import { wallOn } from "../../lib/settingsShape";
+import { useSetupRequired } from "../../store/setupFinishStore";
 import { useUi } from "../../store/uiStore";
 import { linkDidNotOpen } from "../../lib/linkToast";
 
@@ -73,6 +76,9 @@ export function HelpMenu({
   // The deps are what `whatsNewUnseen` reads from the stores.
   const unseen = useMemo(() => (whatsNewUnseen() ? 1 : 0), [version, record]);
   const tips = useSettings((s) => tipsOn(s.settings.onboarding?.tutorial, s.settings.onboarding?.level));
+  // Card 6.4: with the Wall on it is here, no longer in Settings.
+  const wall = useSettings((s) => wallOn(s.settings));
+  const firstCard = useGuidedFirstCard(useSetupRequired());
   const items: MenuItem[] = [
     {
       label: "Getting started",
@@ -91,6 +97,19 @@ export function HelpMenu({
         startQuickTour();
       },
     },
+    ...(wall && firstCard.offer.kind !== "none"
+      ? [
+          {
+            label: "Guided first card",
+            hint: firstCard.offer.kind === "start" ? (firstCard.offer.disabled ?? undefined) : "Open it where you left it",
+            disabled: firstCard.making || (firstCard.offer.kind === "start" && firstCard.offer.disabled !== null),
+            onSelect: () => {
+              onNavigate?.();
+              void firstCard.go();
+            },
+          },
+        ]
+      : []),
     {
       // §6.5, D15: the switch; unset, the Setup level's default.
       label: "Tips when I open a section",

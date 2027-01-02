@@ -2,7 +2,7 @@
 //   node --experimental-strip-types src/lib/questionText.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { QUESTION_TEXT_MAX, askedInWords, askedOnCard, plainQuestion, screenQuestion } from "./questionText.ts";
+import { permissionAsked, QUESTION_TEXT_MAX, askedInWords, askedOnCard, plainQuestion, screenQuestion } from "./questionText.ts";
 
 const frame = (path: string) => readFileSync(path, "utf8").split("# ----\n")[1].replace(/\n$/, "").split("\n");
 const builder = (name: string) => frame(`src-tauri/src/builder_screens_fixtures/${name}`);
@@ -97,6 +97,61 @@ assert.ok(!plainQuestion(`${"x ".repeat(92)}TOKEN=hunter2hunter2hunter2`)!.inclu
 assert.equal(plainQuestion(plainQuestion("a --token hunter2 b")!), "a --token ••• b");
 // More of the command further down is said, not hidden.
 assert.equal(command("cat <<'E'", "one", "", "rm -rf /", "E"), "cat <<'E' one…");
+
+// ── What a permission is for: only what is exactly one row ───────────────
+const MENU = ["", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend"];
+const DASH = "╌".repeat(60);
+const ask = (rows: string[], question = "Do you want to proceed?", menu = MENU) => permissionAsked("claude", [RULE, ...rows, ` ${question}`, ...menu]);
+const run = (what: string) => ({ does: "run", what });
+// Claude 2.1.358: what it says of the command, then the command between two rules.
+const between = (...rows: string[]) => ask([" Bash command", " Run the tests", DASH, ...rows.map((r) => ` ${r}`), DASH]);
+assert.deepEqual(between("npm test"), run("npm test"));
+assert.equal(between("npm test --", "prices"), null);
+assert.equal(between(), null);
+assert.equal(between("echo", DASH, "x"), null);
+assert.equal(between("npm run a…"), null);
+// A masked secret isn't the command either.
+assert.equal(between("curl --token hunter2 x"), null);
+assert.deepEqual(ask([" Bash command · from the general-purpose agent       ctrl+x", " Run", DASH, " npm test", DASH, " Rule Bash from project local settings says to ask.", " /permissions to update rules"]), run("npm test"));
+assert.equal(ask([" Tool use", " Search", DASH, " notes", DASH]), null);
+// Its first choice without a number, and a message half written under the menu.
+assert.deepEqual(ask([" Bash command", " Run", DASH, " npm test", DASH], undefined, [" ❯    Yes", "   2. No", " tab to amend · esc to cancel"]), run("npm test"));
+const drafted = [RULE, " Bash command", " Run", DASH, " npm test", DASH, " Do you want to proceed?", "   1. Yes", "   2. No", "  Send or clear your message to answer · ctrl+s to stash", RULE, "❯ hold", RULE, "  ⏸ manual mode on"];
+assert.deepEqual(permissionAsked("claude", drafted), run("npm test"));
+// An old one further up is nothing asked now.
+assert.equal(permissionAsked("claude", [...drafted.slice(0, 10), "", "⏺ Done.", RULE, "❯ ", RULE]), null);
+assert.equal(permissionAsked("claude", [...drafted.slice(0, 10), RULE, " ☐ Colour", "", "Which one?", "", "❯ 1. Red", "  2. Blue", "", "Enter to select · Esc to cancel"]), null);
+// Before that: the command alone under an empty row.
+const whole = (...rows: string[]) => ask([" Bash command", "", ...rows.map((r) => (r ? `   ${r}` : "")), ""]);
+assert.deepEqual(whole("npm test"), run("npm test"));
+// A second row may be the command going on or what Claude says of it.
+assert.equal(whole("npm test", "Run the tests"), null);
+assert.equal(whole("npm test", "", "Run the tests"), null);
+assert.equal(ask([" Bash command", " Run the tests", ""]), null);
+assert.equal(permissionAsked("claude", [" Do you want to proceed?", ...MENU]), null);
+const CODEX_MENU = ["", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"];
+const codexRun = (...rows: string[]) => permissionAsked("codex", ["", "  Would you like to run the following command?", "", ...rows, ...CODEX_MENU]);
+assert.deepEqual(codexRun("  $ npm test"), run("npm test"));
+assert.equal(codexRun("  $ npm test --", "    prices"), null);
+assert.equal(codexRun("  $ npm test", "", "  and more"), null);
+assert.equal(codexRun("  $ npm run a…"), null);
+assert.equal(codexRun(), null);
+assert.deepEqual(permissionAsked("codex", builder("codex-0.154-mac-approval.synthetic.txt")), run("touch /tmp/ply-probe.txt"));
+// A file: with its folder, from the row over the change. The question has its bare name.
+const file = (question: string, ...rows: string[]) => ask([" Edit file", ...rows, "", DASH, " 1 +x", DASH], question);
+assert.deepEqual(file("Do you want to make this edit to prices.ts?", " src/prices.ts"), { does: "change", what: "src/prices.ts" });
+assert.deepEqual(file("Do you want to create authorized_keys?", " ../../.ssh/authorized_keys"), { does: "create", what: "../../.ssh/authorized_keys" });
+assert.deepEqual(file("Do you want to overwrite Makefile?", " Makefile"), { does: "overwrite", what: "Makefile" });
+assert.deepEqual(file("Do you want to create my notes.txt?", " C:\\docs\\my notes.txt"), { does: "create", what: "C:\\docs\\my notes.txt" });
+for (const rows of [[], [" ../../.ssh/", " authorized_keys"], [" other.ts"], [" not_authorized_keys"], [" ../…/authorized_keys"]]) {
+  assert.equal(file("Do you want to create authorized_keys?", ...rows), null, rows.join("|"));
+}
+assert.equal(permissionAsked("claude", [" 1 +x", DASH, " Do you want to create authorized_keys?", ...MENU]), null);
+assert.equal(ask([" Edit file", " prices.ts", DASH, " 1 +x", DASH, " Do you want to make this edit to pri"], "ces.ts?"), null);
+assert.deepEqual(permissionAsked("claude", builder("claude-2.1.332-win-edit-permission-session-name.txt")), { does: "change", what: "notes.js" });
+// Claude's own question is no permission, whatever it says.
+assert.equal(permissionAsked("claude", [RULE, " ☐ File", "", "Do you want to create prices.ts?", "", "❯ 1. Yes", "  2. No", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"]), "own");
+assert.equal(permissionAsked("claude", []), null);
 
 // ── In doubt, nothing ────────────────────────────────────────────────────
 // No question in view: a prompt, a draft, an answer that quotes a question.

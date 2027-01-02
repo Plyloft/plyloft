@@ -39,6 +39,7 @@ import { builderLastOutputAt, cardPrFixMessage } from "../ipc";
 import { useKanban } from "./kanbanStore";
 import { NOT_AT_PROMPT_ERROR, builderDraftInTheWay, isBuilderObserved, useBuilder } from "./builderStore";
 import { useWorkspaces } from "./workspaceStore";
+import { atRest } from "./archiveStore";
 import { dismissToast, pushToast } from "./toastStore";
 import { pressOnce, prPushPressKey } from "../lib/pressOnce";
 
@@ -160,6 +161,8 @@ async function stopTry(
   soft = false,
 ) {
   setPhase(card.id, null);
+  // Its Builder ended with the archive: nothing to record or say.
+  if (atRest(card.workspaceId)) return;
   if (soft) {
     const latest = cardNow(card.workspaceId, card.id) ?? card;
     const stop = latest.pr?.autoFix?.stopped;
@@ -354,7 +357,7 @@ async function pushTry(card: KanbanCard, phase: AutoFixPhase) {
 
 /** One card, once: the next step, if any, started. Exported for tests. */
 export async function stepCard(card: KanbanCard, now = Date.now()): Promise<void> {
-  if (inFlight.has(card.id)) return;
+  if (inFlight.has(card.id) || atRest(card.workspaceId)) return;
   const { phases, busySince } = usePrAutoFix.getState();
   let phase = phases[card.id] ?? null;
   if (!phase && !autoFixOn(card, workspaceDefault(card.workspaceId))) return;

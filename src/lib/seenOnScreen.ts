@@ -21,8 +21,9 @@ export type OnScreen = {
   mode: string;
   /** The card whose page is open over the Board, if any. */
   cardId: string | null;
-  /** The tile expanded over the grid, if any: then only it is on screen. */
-  expandedTileId: string | null;
+  /** The tile expanded over the grid, or the chats open on the Wall: only
+   *  these are on screen. Null: the whole grid. */
+  tileIds: readonly string[] | null;
 } | null;
 
 /** F6: the card rows the open card page shows the person. */
@@ -48,7 +49,7 @@ export function tilesSeenOnScreen(
   for (const s of waiting) {
     if (s.workspaceId !== onScreen.workspaceId || s.target.kind !== "tile") continue;
     if (s.episode == null || s.muted) continue;
-    if (onScreen.expandedTileId != null && onScreen.expandedTileId !== s.target.tileId) continue;
+    if (onScreen.tileIds && !onScreen.tileIds.includes(s.target.tileId)) continue;
     out.push({ tileId: s.target.tileId, episode: s.episode });
   }
   return out;

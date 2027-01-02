@@ -24,6 +24,7 @@ import {
   SECOND_CARD_HINTS,
   SECOND_CARD_OFFER,
   TRY_FALLBACK,
+  wallWords,
   LOOP_DONE_ALONE_BODY,
   LOOP_DONE_COPY,
   LOOP_DONE_SHORT_BODY,
@@ -236,6 +237,7 @@ export function panelView(
     tourBounded: s.tourCard?.tourBounded === true,
     oneAi: s.ai.claude !== s.ai.codex,
     project: s.here.workspaceName,
+    wall: s.wall,
   };
   // K3 on a plain website is explain-only (`stepAsShown`).
   const steps = chapterSteps(shown.id, s)
@@ -375,7 +377,7 @@ export function panelView(
         ? { text: shipped ? TRY_FALLBACK.staticAfterShip : TRY_FALLBACK.staticBeforeShip, details: null }
         : shipped
           ? { text: TRY_FALLBACK.afterShip, details: null }
-          : { text: TRY_FALLBACK.beforeShip, details: TRY_FALLBACK.beforeShipDetails };
+          : { text: s.wall ? wallWords(TRY_FALLBACK.beforeShip) : TRY_FALLBACK.beforeShip, details: TRY_FALLBACK.beforeShipDetails };
     }
   }
 
@@ -550,6 +552,9 @@ export function tourQuiet(record: TutorialProgress | null | undefined): boolean 
  * card's state, so it is named by what it says now.
  */
 const CONTROL_NAMES: Record<TourAnchor, string> = {
+  "nav-projects": "The Projects row",
+  "nav-wall": "The Wall row",
+  "wall-box": "The box at the bottom of the Wall",
   "nav-board": "The Board row",
   "nav-code": "The Code row",
   "nav-terminals": "The Terminals row",

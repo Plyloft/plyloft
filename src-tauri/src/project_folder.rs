@@ -264,9 +264,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(args)
-            .current_dir(dir)
             .output()
             .expect("spawn git");
         assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));

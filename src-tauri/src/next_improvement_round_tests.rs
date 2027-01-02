@@ -1099,10 +1099,9 @@ fn a_round_whose_area_is_held_can_still_be_stopped() {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"])
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();

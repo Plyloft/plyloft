@@ -12,6 +12,7 @@ import { WorkspaceModelsSection, catalogName, onlyInTitle } from "./WorkspaceMod
 import { ClaudeAccountsSection } from "./ClaudeAccountsSection";
 import { useWorkspaces } from "../../store/workspaceStore";
 import { AFTER_FIX_ROUND_SETTING_HINT } from "../../lib/fixRoundCheck";
+import { ownDefault } from "../../lib/wallBrief";
 import { onlyInSummary, onlyInVendor, vendorSummary } from "../../lib/workspaceModels";
 import { field } from "./fields";
 import { CLI_DEFAULT_LABEL, type MacField } from "../../lib/settingsFields";
@@ -64,7 +65,7 @@ const CODEX_FOOTNOTE = "Or type the name of any model the codex command accepts.
  * board's value is one of the choices and any number of days can still be
  * typed.
  */
-const RETENTIONS = ["7", "14", "30", "60", "90"];
+export const RETENTIONS = ["7", "14", "30", "60", "90"];
 
 const VENDOR_NAME: Record<AgentVendor, string> = { claude: "Claude", codex: "Codex" };
 
@@ -334,18 +335,21 @@ export function BuildsRunsPage({
 /** 1.174.0 (DS4, scene 7): AI and models › Claude models (or Codex
  *  models), behind Change…: this Mac's Builder and Reviewer for every
  *  project, then the open project's own. */
-function VendorModelsPage({
+export function VendorModelsPage({
   vendor,
   mac,
   catalog,
   scope,
   onBack,
+  everyProjectOnly = false,
 }: {
+  /** Card 6.4: the project's own are on its page. */
+  everyProjectOnly?: boolean;
   vendor: AgentVendor;
   mac: ReturnType<typeof useMacSettings>;
   catalog: ModelCatalog;
   scope: Scope;
-  onBack: () => void;
+  onBack?: () => void;
 }) {
   const models = mac.settings.behavior.models;
   const suggestions = modelSuggestions(catalog, vendor);
@@ -353,6 +357,7 @@ function VendorModelsPage({
   const known = catalog[vendor].models.map((m) => m.id);
   const footnote = vendor === "claude" ? CLAUDE_FOOTNOTE : CODEX_FOOTNOTE;
   const name = VENDOR_NAME[vendor];
+  const unset = everyProjectOnly ? ownDefault(vendor) : CLI_DEFAULT_LABEL;
   /** 1.169.0 (A1): a saved effort the row's model doesn't take, said. */
   const hintOf = (role: "builder" | "challenger", hint: string) => {
     const rows = models[vendor];
@@ -386,7 +391,7 @@ function VendorModelsPage({
       scope={scope}
       title={`${name} models`}
       lede={`The model and effort ${name} uses for each role.`}
-      back={{ label: entryById("claude-codex").label, onClick: onBack }}
+      back={onBack && { label: entryById("claude-codex").label, onClick: onBack }}
     >
       <Section title="Every project" scope="this-mac">
         <Group>
@@ -399,12 +404,13 @@ function VendorModelsPage({
                 options={suggestions}
                 knownModels={known}
                 vendor={vendor}
-                defaultLabel={CLI_DEFAULT_LABEL}
+                defaultLabel={unset}
                 footnote={footnote}
               />
             </Captioned>
             <Captioned caption="Effort">
               <Effort
+                unset={unset}
                 mac={mac}
                 catalog={catalog}
                 vendor={vendor}
@@ -428,12 +434,13 @@ function VendorModelsPage({
                 options={suggestions}
                 knownModels={known}
                 vendor={vendor}
-                defaultLabel={CLI_DEFAULT_LABEL}
+                defaultLabel={unset}
                 footnote={footnote}
               />
             </Captioned>
             <Captioned caption="Effort">
               <Effort
+                unset={unset}
                 mac={mac}
                 catalog={catalog}
                 vendor={vendor}
@@ -447,7 +454,7 @@ function VendorModelsPage({
       </Section>
       {/* CL-4: the open project's own rows, merged field by field over the
           section above. */}
-      <WorkspaceModelsSection app={models} vendor={vendor} />
+      {!everyProjectOnly && <WorkspaceModelsSection app={models} vendor={vendor} />}
     </SettingsPage>
   );
 }
@@ -466,7 +473,10 @@ function Effort({
   field: f,
   modelField,
   role,
+  unset,
 }: {
+  /** What no choice is called. */
+  unset: string;
   mac: ReturnType<typeof useMacSettings>;
   catalog: ModelCatalog;
   vendor: AgentVendor;
@@ -476,7 +486,7 @@ function Effort({
 }) {
   const value = String(mac.value(f) ?? "");
   const options = effortOptions(catalog, vendor, String(mac.value(modelField) ?? ""), value, [
-    { value: "", label: CLI_DEFAULT_LABEL },
+    { value: "", label: unset },
   ]);
   return (
     <Select

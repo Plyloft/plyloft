@@ -402,10 +402,9 @@ fn a_build_whose_checks_wait_is_not_a_failed_build() {
 }
 
 fn git(at: &Path, args: &[&str]) -> String {
-    let done = crate::platform::git_command()
+    let done = crate::platform::git_command(at)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(at)
         .output()
         .unwrap();
     assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
@@ -466,6 +465,13 @@ fn a_check_with_nothing_to_compare_it_with_is_not_the_bases() {
         assert!(!check_files(at, base, &[script(path)]).as_in_base, "{path}");
     }
     assert!(check_files(at, Some(&base), &[script("a.txt")]).as_in_base);
+    // A command is no file: it is named, never taken for a changed script.
+    let own = check_files(at, Some(&base), &[script(" npm test "), script("a.txt")]);
+    assert_eq!((own.as_in_base, own.commands), (true, vec!["npm test".to_owned()]));
+    // A file the chat gave that name is a script, and not the project's.
+    std::fs::write(at.join("npm test"), "true\n").unwrap();
+    let file = check_files(at, Some(&base), &[script("npm test")]);
+    assert_eq!((file.as_in_base, file.commands), (false, vec![]));
     // Nothing Plyloft runs by itself: nothing to ask.
     assert!(check_files(at, None, &[slash("ppvp", &[])]).as_in_base);
 }

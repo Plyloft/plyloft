@@ -1,3 +1,4 @@
+import { wallOn } from "../../lib/settingsShape";
 import { useEffect, useId, useRef, useState } from "react";
 import { CBtn } from "../ui/primitives";
 import { useEscapeFirst } from "../ux/useEscapeFirst";
@@ -42,7 +43,8 @@ export function QuickTourLayer({ covered }: { covered: boolean }) {
   const mark = quick && !covered && !modalUp ? quick.marks[quick.index] : null;
   // §6.5: never beside a full tour (one guide at a time).
   const fullTour = useSettings((s) => tourRunning(s.settings.onboarding?.tutorial));
-  const tipShown = tip != null && !covered && !quick && !modalUp && !fullTour ? sectionTip(tip) : null;
+  const wall = useSettings((s) => wallOn(s.settings));
+  const tipShown = tip != null && !covered && !quick && !modalUp && !fullTour ? sectionTip(tip, wall) : null;
   const { el: markTarget, watch: watchMark } = useTourTarget(mark?.anchor ?? null);
   const { el: tipTarget, watch: watchTip } = useTourTarget(tipShown?.anchor ?? null);
   // 1.171.0 (E2 walk fix, 2026-10-27 step 5): while a menu or a popover of
@@ -82,10 +84,10 @@ export function QuickTourLayer({ covered }: { covered: boolean }) {
       return;
     }
     void markTipSeen(tipOnScreen).catch(() => {});
-    const { title, body } = sectionTip(tipOnScreen);
+    const { title, body } = sectionTip(tipOnScreen, wall);
     const frame = requestAnimationFrame(() => setSaid(machineWords(`${title}. ${body}`)));
     return () => cancelAnimationFrame(frame);
-  }, [tipOnScreen]);
+  }, [tipOnScreen, wall]);
 
   let surface = null;
   if (popupUp) {

@@ -5,10 +5,12 @@
 import { create } from "zustand";
 import { copyList, onCopiesChanged, type CopyView } from "../ipc";
 import { EMPTY_ARRAY } from "../lib/empties";
+import { withShownNames } from "./teamCopyNames";
 
 interface CopiesStore {
   byWorkspace: Record<string, CopyView[]>;
-  refresh: (workspaceId: string) => Promise<void>;
+  /** False: it couldn't be read, and the last one stays. */
+  refresh: (workspaceId: string) => Promise<boolean>;
   /** Put a row in at once (a copy just made), before the next read. */
   upsert: (workspaceId: string, row: CopyView) => void;
 }
@@ -17,11 +19,13 @@ export const useCopies = create<CopiesStore>((set) => ({
   byWorkspace: {},
   refresh: async (workspaceId) => {
     try {
-      const rows = await copyList(workspaceId);
+      const rows = await withShownNames(workspaceId, await copyList(workspaceId));
       set((s) => ({ byWorkspace: { ...s.byWorkspace, [workspaceId]: rows } }));
+      return true;
     } catch (e) {
       // The list is a convenience: a read that failed keeps the last one.
       console.warn("copy_list failed", e);
+      return false;
     }
   },
   upsert: (workspaceId, row) =>
@@ -59,6 +63,23 @@ export function copyForCwd(rows: CopyView[], cwd: string | null | undefined): Co
       return at === root || at.startsWith(`${root}/`);
     }) ?? null
   );
+}
+
+// Terminals keeps which of its views is shown to itself, and every warmed
+// project mounts one: only the one asked answers.
+const VIEW_ASKED = "ply:terminals-view-asked";
+/** Show Terminals' Copies of this project, or its grid: Copies and Connect,
+ *  if they cover it, are put away. */
+export function askForView(workspaceId: string, view: "tiles" | "copies"): void {
+  window.dispatchEvent(new CustomEvent(VIEW_ASKED, { detail: { workspaceId, view } }));
+}
+export function onViewAsked(workspaceId: string, show: (view: "tiles" | "copies") => void): () => void {
+  const heard = (e: Event) => {
+    const { detail } = e as CustomEvent<{ workspaceId: string; view: "tiles" | "copies" }>;
+    if (detail.workspaceId === workspaceId) show(detail.view);
+  };
+  window.addEventListener(VIEW_ASKED, heard);
+  return () => window.removeEventListener(VIEW_ASKED, heard);
 }
 
 let listening: Promise<() => void> | null = null;

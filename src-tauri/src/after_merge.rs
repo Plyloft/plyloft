@@ -222,7 +222,7 @@ pub fn prune_tracking_ref(cwd: &Path, branch: &str) {
     let Ok(old) = crate::git::capture(cwd, &["rev-parse", "-q", "--verify", &name]) else {
         return;
     };
-    if let Err(e) = crate::git::run(cwd, &["update-ref", "-d", &name, old.trim()]) {
+    if let Err(e) = crate::git::run(cwd, &["update-ref", "--no-deref", "-d", &name, old.trim()]) {
         log::info!("after_merge: kept {name}: {e}");
     }
 }
@@ -315,10 +315,9 @@ impl Remote for RealRemote<'_> {
 
     fn origin_refs(&self, branch: &str) -> Result<OriginRefs, String> {
         let head = format!("refs/heads/{branch}");
-        let mut cmd = crate::platform::git_command();
+        let mut cmd = crate::platform::git_command(self.cwd);
         crate::github_account::apply_to_network_git(&mut cmd, self.cwd)?;
         cmd.args(["-c", "credential.interactive=never", "ls-remote", "--symref", "origin", "HEAD", &head])
-            .current_dir(self.cwd)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
             .env("GIT_SSH_COMMAND", batch_ssh_command(self.cwd))

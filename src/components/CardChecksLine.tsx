@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { cardChecksLine, type CheckQueueStatus } from "../lib/checkQueue";
 import { checkQueueStatus, onCheckQueueChanged } from "../lib/checkQueueIpc";
 import { useWorkspaces } from "../store/workspaceStore";
+import { useSettings } from "../store/settingsStore";
+import { wallOn } from "../lib/settingsShape";
 import "./ux/machineCpu.css";
 
 /** Under Computer CPU: whose checks run and how many wait. Nothing when
@@ -9,6 +11,7 @@ import "./ux/machineCpu.css";
 export function CardChecksLine() {
   const [status, setStatus] = useState<CheckQueueStatus | null>(null);
   const workspaces = useWorkspaces((s) => s.workspaces);
+  const wall = useSettings((s) => wallOn(s.settings));
   useEffect(() => {
     let over = false;
     let changed = false;
@@ -32,7 +35,7 @@ export function CardChecksLine() {
     };
   }, []);
 
-  const line = cardChecksLine(status, (id) => workspaces.find((w) => w.id === id)?.name);
+  const line = cardChecksLine(status, (id) => workspaces.find((w) => w.id === id)?.name, wall ? "projects" : "workspaces");
   if (!line) return null;
   return (
     <div className="ux-card-checks" title={line.title}>

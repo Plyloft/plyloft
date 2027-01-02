@@ -74,6 +74,7 @@ function copyRow(over: Partial<CopyView> = {}): CopyView {
     present: true,
     restorable: false,
     saved: 0,
+    unsaved: 0,
     open: "claude",
     ...over,
   };

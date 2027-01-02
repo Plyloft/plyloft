@@ -6,7 +6,7 @@
 //
 // Drawn over the tile grid, which stays mounted (hidden): no terminal is
 // unmounted to show this (PROJECT_RUNTIME_INVARIANTS).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   copyMakeCard,
   copyOpenPr,
@@ -20,8 +20,11 @@ import {
 import {
   BRING_IT_BACK,
   COPIES_EMPTY,
+  COPIES_EMPTY_ON_WALL,
   COPIES_LEDE,
+  TEAM_COPIES_LEDE,
   COPIES_STATUS,
+  SEE_THE_CHANGES,
   MAKE_IT_A_CARD,
   OPEN_A_PULL_REQUEST,
   copyOpenLabel,
@@ -44,10 +47,11 @@ import {
   throwAwayAsk,
   throwAwayHeldWords,
 } from "../lib/copyWords";
+import { focusIsNowhere } from "../lib/hiddenFocus";
 import { machineWords } from "../lib/platform";
 import { useCopies, useWorkspaceCopies } from "../store/copiesStore";
 import { showPlanRefusal } from "../store/planPrompts";
-import { pushToast, UNDO_TOAST_MS } from "../store/toastStore";
+import { dismissToast, pushToast, UNDO_TOAST_MS } from "../store/toastStore";
 import { useTiles } from "../store/tileStore";
 import { openNewTile } from "../store/tileActions";
 import { openCardStep } from "../store/uiStore";
@@ -77,18 +81,43 @@ function useKindsIn(workspaceId: string, path: string): string[] {
     .filter(Boolean);
 }
 
+/** The Undo each copy thrown away is offered with, by project and copy: it
+ *  outlives this view. */
+const undos = new Map<string, string>();
+
 export function CopiesView({
   workspaceId,
   env,
+  onWall = false,
+  only,
+  foot,
+  footHasNone = true,
   onShowTerminals,
 }: {
   workspaceId: string;
   env: ShellEnvInfo | null;
+  /** In the Wall's look: where a copy comes from is words, not a chip. */
+  onWall?: boolean;
+  /** A team's alone, each by its chat's name, and what changed in it first. */
+  only?: { names: ReadonlyMap<string, string>; onChanges: (copy: string) => void };
+  /** What else the page lists, under the copies. */
+  foot?: ReactNode;
+  /** No copy is listed there either: only then are there none. */
+  footHasNone?: boolean;
   /** Back to the grid, after Open a terminal (the header's crumb and the
    *  Copies toggle are the ways back; 1.174.0 E3). */
   onShowTerminals: () => void;
 }) {
-  const rows = useWorkspaceCopies(workspaceId);
+  const root = useRef<HTMLDivElement | null>(null);
+  /** The row that had the keyboard is gone: it stays on Copies. Two frames
+   *  on: a button that is still there takes it back first. */
+  const keepKeyboard = () =>
+    void requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!focusIsNowhere()) return;
+      (root.current?.closest<HTMLElement>(".wall-copies") ?? root.current)?.focus({ preventScroll: true });
+    }));
+  const all = useWorkspaceCopies(workspaceId);
+  const rows = only ? all.filter((r) => only.names.has(r.id) && r.state === "active") : all;
   const [prFor, setPrFor] = useState<CopyView | null>(null);
   const [askThrow, setAskThrow] = useState<CopyView | null>(null);
   const active = rows.filter((r) => r.state === "active");
@@ -103,6 +132,7 @@ export function CopiesView({
       await run();
     } finally {
       setBusyId(null);
+      keepKeyboard();
     }
   }
 
@@ -152,12 +182,22 @@ export function CopiesView({
     }
   }
 
+  /** What is in it now, not when the list was last read: a chat may have
+   *  written since. */
+  async function askOrThrow(copy: CopyView) {
+    const read = await useCopies.getState().refresh(workspaceId);
+    const its = useCopies.getState().byWorkspace[workspaceId]?.find((r) => r.id === copy.id) ?? copy;
+    const now = read ? its : { ...its, unsaved: null };
+    if (throwAwayAsk(now)) setAskThrow(now);
+    else await throwAway(now);
+  }
+
   async function throwAway(copy: CopyView) {
     setAskThrow(null);
     try {
       await copyThrowAway(workspaceId, copy.id);
       await useCopies.getState().refresh(workspaceId);
-      pushToast({
+      undos.set(`${workspaceId}:${copy.id}`, pushToast({
         kind: "info",
         title: THROWN_AWAY_TITLE,
         body: thrownAwayBody(copy.name),
@@ -166,9 +206,9 @@ export function CopiesView({
           // The ToastBar's Undo window (6 s, paused while the window is
           // hidden); Bring it back stays in Copies for the Trash's 7 days.
           ttlMs: UNDO_TOAST_MS,
-          onClick: () => void bringBack(copy),
+          onClick: () => void bringBack(copy).then(keepKeyboard),
         },
-      });
+      }));
     } catch (e) {
       sayFailure("Copy not thrown away", e);
     }
@@ -177,6 +217,9 @@ export function CopiesView({
   async function bringBack(copy: CopyView) {
     try {
       await copyRestore(workspaceId, copy.id);
+      // Back already: its Undo has nothing left to do.
+      const undo = undos.get(`${workspaceId}:${copy.id}`);
+      if (undo) dismissToast(undo);
       await useCopies.getState().refresh(workspaceId);
     } catch (e) {
       sayFailure("Copy not brought back", e);
@@ -206,15 +249,15 @@ export function CopiesView({
   }
 
   return (
-    <div className="copies-view">
+    <div ref={root} tabIndex={-1} className="copies-view">
       <Page>
         {/* 1.174.0 E3 (P24, CP-1, T8): the mode header's "Copies" is the one
             title; no inner title, back link or "Copies N" section head. */}
         {active.length === 0 && trashed.length === 0 ? (
-          <EmptyState>{COPIES_EMPTY}</EmptyState>
+          footHasNone && <EmptyState>{onWall ? COPIES_EMPTY_ON_WALL : COPIES_EMPTY}</EmptyState>
         ) : (
           <>
-            <p className="ux-page-lede copies-lede">{COPIES_LEDE}</p>
+            <p className={`ux-page-lede copies-lede${onWall ? " wall-copies-lede" : ""}`}>{only ? TEAM_COPIES_LEDE : COPIES_LEDE}</p>
             {active.length > 0 && (
               <Group label="Copies">
                 {active.map((copy) => (
@@ -222,6 +265,9 @@ export function CopiesView({
                     key={copy.id}
                     workspaceId={workspaceId}
                     copy={copy}
+                    onWall={onWall}
+                    name={only?.names.get(copy.id)}
+                    onChanges={only && (() => only.onChanges(copy.id))}
                     busy={busyId === copy.id}
                     onMakeCard={() => void holding(copy, () => makeCard(copy))}
                     onOpenPr={() => setPrFor(copy)}
@@ -231,9 +277,7 @@ export function CopiesView({
                       const kind = otherKind(copy);
                       return kind ? { label: copyOpenLabel(kind), onOpen: () => openOther(copy, kind) } : null;
                     })()}
-                    onThrowAway={() =>
-                      throwAwayAsk(copy.saved) ? setAskThrow(copy) : void holding(copy, () => throwAway(copy))
-                    }
+                    onThrowAway={() => void holding(copy, () => askOrThrow(copy))}
                   />
                 ))}
               </Group>
@@ -260,6 +304,7 @@ export function CopiesView({
             <p className="ux-footnote">{COPIES_STATUS}</p>
           </>
         )}
+        {foot}
       </Page>
       {prFor && (
         <CopyPrSheet
@@ -290,6 +335,9 @@ export function CopiesView({
 function CopyRow({
   workspaceId,
   copy,
+  onWall,
+  name = copy.name,
+  onChanges,
   busy,
   onMakeCard,
   onOpenPr,
@@ -300,6 +348,10 @@ function CopyRow({
 }: {
   workspaceId: string;
   copy: CopyView;
+  onWall: boolean;
+  name?: string;
+  /** What changed in it, as the row's own button. */
+  onChanges?: () => void;
   /** A press on this row is running: its buttons wait. */
   busy: boolean;
   onMakeCard: () => void;
@@ -318,10 +370,12 @@ function CopyRow({
   const prShown = copy.pr && copy.pr.url && copy.pr.state !== "closed";
   const setup =
     copy.setup?.state === "running" ? "Setting up…" : copy.setup?.state === "failed" ? "Setup failed — Retry from its terminal" : null;
+  const from = copyStartChip(copy, Date.now());
   const hint = [
+    onWall ? from[0].toUpperCase() + from.slice(1) : null,
     // Re-walk: this window's tiles are the truth for what is open (the
     // backend's count catches up on the next read).
-    copyTerminalWords(kinds, kinds.length),
+    onWall && kinds.length === 0 ? null : copyTerminalWords(kinds, kinds.length),
     setup,
     prShown ? copyPrWords(copy.pr!) : copyChangedWords(copy.changed),
     copy.pr && !prShown ? copyPrWords(copy.pr) : null,
@@ -352,20 +406,25 @@ function CopyRow({
     primary = { label: openLabel, onClick: onOpenTerminal };
     more.push(...otherItem, throwAwayItem, { label: MAKE_IT_A_CARD, onSelect: onMakeCard });
   }
+  if (onChanges && (changed || copy.saved > 0)) {
+    // What the button was is in the menu with the rest.
+    if (!more.some((m) => typeof m === "object" && "label" in m && m.label === primary.label)) more.unshift({ label: primary.label, onSelect: primary.onClick });
+    primary = { label: SEE_THE_CHANGES, onClick: onChanges };
+  }
   return (
     <Row
       kind="item"
-      label={<b>{copy.name}</b>}
-      chips={<PChip>{copyStartChip(copy, Date.now())}</PChip>}
+      label={<b title={name === copy.name ? undefined : copy.name}>{name}</b>}
+      chips={onWall ? undefined : <PChip>{from}</PChip>}
       hint={machineWords(hint)}
       action={
-        <CBtn tone={primary.strong ? "strong" : "ghost"} onClick={primary.onClick} disabled={busy}>
+        <CBtn tone={primary.strong ? "strong" : "ghost"} onClick={primary.onClick} disabled={busy} aria-label={onChanges ? `${primary.label}: ${name}` : undefined}>
           {primary.label}
         </CBtn>
       }
       more={
         <MoreMenu
-          label={`More for ${copy.name}`}
+          label={`More for ${name}`}
           items={more.map((m) => (typeof m === "object" && "onSelect" in m ? { ...m, disabled: busy || m.disabled } : m))}
         />
       }
@@ -453,10 +512,10 @@ export function CopyPrSheet({
   );
 }
 
-/** Throw away, asked only when the copy holds saved changes nowhere else. */
+/** Throw away, asked only when the copy holds work that is nowhere else. */
 function ThrowAwaySheet({ copy, onCancel, onConfirm }: { copy: CopyView; onCancel: () => void; onConfirm: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  const ask = throwAwayAsk(copy.saved)!;
+  const ask = throwAwayAsk(copy)!;
   return (
     <Sheet
       title={ask.title}

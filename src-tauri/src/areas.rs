@@ -1131,9 +1131,8 @@ pub fn workspace_prefix(cwd: &str) -> String {
     if let Some(known) = PREFIXES.lock().unwrap_or_else(|p| p.into_inner()).get(cwd) {
         return known.clone();
     }
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(["rev-parse", "--show-prefix"])
-        .current_dir(cwd)
         .output()
         .ok();
     let Some(out) = out.filter(|out| out.status.success()) else {

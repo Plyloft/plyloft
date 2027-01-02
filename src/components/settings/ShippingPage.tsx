@@ -226,44 +226,58 @@ function useAreaBranches(d: RepositoryDraft, workspaceId: string) {
 
 // ── Where cards go ──────────────────────────────────────────────────────
 
-function WhereCardsGo({
-  d,
-  workspaceId,
-  discovery,
-}: {
+interface CardsGoTo {
   d: RepositoryDraft;
   workspaceId: string;
   discovery: BranchChoices | null;
-}) {
-  const { list, branchOf } = useAreaBranches(d, workspaceId);
+}
+
+function WhereCardsGo(props: CardsGoTo) {
   return (
-    <Section title={WHERE_CARDS_GO} scope="repository" shared={d.repo.shared}>
+    <Section title={WHERE_CARDS_GO} scope="repository" shared={props.d.repo.shared}>
       <Group label={WHERE_CARDS_GO}>
-        {list.length >= 2 ? (
-          // With areas, each area's cards go where the area says: a summary
-          // here, the choice in Areas (P37).
-          <Row
-            kind="procedure"
-            label={rowLabel("integrationBranch")}
-            anchor={anchorOf("integrationBranch")}
-            hint={areasCardsGoHint(list.map((a) => ({ name: areaTitle(a), branch: branchOf(a.id, a.targetBranch) })))}
-            action={
-              <CBtn onClick={() => useUi.getState().openSettingsSection("areas", { workspaceId })}>
-                {CHANGE_IN_AREAS}
-              </CBtn>
-            }
-          />
-        ) : (
-          <IntegrationBranchRow draft={d} discovery={discovery} />
-        )}
+        <CardsGoToRow {...props} />
       </Group>
     </Section>
+  );
+}
+
+export function CardsGoToRow({ d, workspaceId, discovery }: CardsGoTo) {
+  const { list, branchOf } = useAreaBranches(d, workspaceId);
+  return list.length >= 2 ? (
+    // With areas, each area's cards go where the area says: a summary
+    // here, the choice in Areas (P37).
+    <Row
+      kind="procedure"
+      label={rowLabel("integrationBranch")}
+      anchor={anchorOf("integrationBranch")}
+      hint={areasCardsGoHint(list.map((a) => ({ name: areaTitle(a), branch: branchOf(a.id, a.targetBranch) })))}
+      action={
+        <CBtn onClick={() => useUi.getState().openSettingsSection("areas", { workspaceId })}>
+          {CHANGE_IN_AREAS}
+        </CBtn>
+      }
+    />
+  ) : (
+    <IntegrationBranchRow draft={d} discovery={discovery} />
   );
 }
 
 // ── Ship it ─────────────────────────────────────────────────────────────
 
 function ShipIt({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: boolean | null }) {
+  return (
+    <Section title={SHIP_IT_SECTION} scope="this-mac">
+      <Group label={SHIP_IT_SECTION}>
+        <ShipViaRow workspaceId={workspaceId} onGitHub={onGitHub} />
+        <FixChecksRow workspaceId={workspaceId} onGitHub={onGitHub} />
+      </Group>
+    </Section>
+  );
+}
+
+/** Fix failing checks by itself: what a new card starts with. */
+export function FixChecksRow({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: boolean | null }) {
   const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId));
   const fixFailingChecks = ws?.fixFailingChecks ?? false;
   // 1.172.0 (A2): said while new cards' Builder asks before every change.
@@ -271,34 +285,29 @@ function ShipIt({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: bool
   const newVendor = useSettings((s) => newCardBuilderVendor(s.settings.behavior));
   const asksHint = autoFixDefaultAsksHint(useSettings((s) => s.settings.behavior.builderPermissions), newVendor);
   return (
-    <Section title={SHIP_IT_SECTION} scope="this-mac">
-      <Group label={SHIP_IT_SECTION}>
-        <ShipViaRow workspaceId={workspaceId} onGitHub={onGitHub} />
-        {/* 1.175.0 F3: shown again, off, with why. */}
-        <Row
-          kind="toggle"
-          label={AUTO_FIX_DEFAULT_LABEL}
-          disabled={onGitHub === false}
-          hint={
-            onGitHub === false
-              ? FIX_CHECKS_NOT_ON_GITHUB
-              : fixFailingChecks && asksHint
-                ? `${FIX_FAILING_CHECKS_HINT} ${asksHint}`
-                : FIX_FAILING_CHECKS_HINT
-          }
-        >
-          <Toggle
-            disabled={onGitHub === false}
-            checked={onGitHub === false ? false : fixFailingChecks}
-            onChange={(next) =>
-              change("fix failing checks by itself", () =>
-                useWorkspaces.getState().setFixFailingChecks(workspaceId, next),
-              )
-            }
-          />
-        </Row>
-      </Group>
-    </Section>
+    // 1.175.0 F3: shown again, off, with why.
+    <Row
+      kind="toggle"
+      label={AUTO_FIX_DEFAULT_LABEL}
+      disabled={onGitHub === false}
+      hint={
+        onGitHub === false
+          ? FIX_CHECKS_NOT_ON_GITHUB
+          : fixFailingChecks && asksHint
+            ? `${FIX_FAILING_CHECKS_HINT} ${asksHint}`
+            : FIX_FAILING_CHECKS_HINT
+      }
+    >
+      <Toggle
+        disabled={onGitHub === false}
+        checked={onGitHub === false ? false : fixFailingChecks}
+        onChange={(next) =>
+          change("fix failing checks by itself", () =>
+            useWorkspaces.getState().setFixFailingChecks(workspaceId, next),
+          )
+        }
+      />
+    </Row>
   );
 }
 
@@ -311,7 +320,7 @@ function change(what: string, job: () => Promise<void>) {
  *  (`workspaces.json`), not in the shared definition. 1.174.0 (DS2, SL-5):
  *  its line says when the merge happens; there is no "Merge when checks
  *  pass" row any more. */
-function ShipViaRow({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: boolean | null }) {
+export function ShipViaRow({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: boolean | null }) {
   const saved = shipViaChoice(useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId)?.shipVia));
   const [value, setValue] = useState<ShipVia>(saved);
   useEffect(() => setValue(saved), [saved]);
@@ -359,26 +368,12 @@ function ShipViaRow({ workspaceId, onGitHub }: { workspaceId: string; onGitHub: 
 // ── Card branches ───────────────────────────────────────────────────────
 
 function CardBranches({ workspaceId, d }: { workspaceId: string; d: RepositoryDraft }) {
-  const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId));
-  const deleteBranches = !(ws?.keepCardBranches ?? false);
   const cards = useKanban((s) => s.byWorkspace[workspaceId]?.cards ?? EMPTY_ARRAY);
   const kept = keptBranches(cards);
   return (
     <Section title={CARD_BRANCHES} scope="this-mac">
       <Group label={CARD_BRANCHES}>
-        <Row
-          kind="toggle"
-          label="Delete card branches when their trash expires"
-          // DS2 round 1: with no kept branch, the GitHub half is said here.
-          hint={kept.length > 0 ? DELETE_CARD_BRANCHES_HINT : `${DELETE_CARD_BRANCHES_HINT} ${GITHUB_DELETES_OWN_BRANCH}`}
-        >
-          <Toggle
-            checked={deleteBranches}
-            onChange={(next) =>
-              change("deleting card branches", () => useWorkspaces.getState().setDeleteCardBranches(workspaceId, next))
-            }
-          />
-        </Row>
+        <DeleteBranchesRow workspaceId={workspaceId} />
         {/* SL-3: the branches the cleanup kept, moved here from Cards'
             copies — only when there are some. */}
         {kept.length > 0 && (
@@ -394,9 +389,30 @@ function CardBranches({ workspaceId, d }: { workspaceId: string; d: RepositoryDr
   );
 }
 
+export function DeleteBranchesRow({ workspaceId }: { workspaceId: string }) {
+  const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId));
+  const deleteBranches = !(ws?.keepCardBranches ?? false);
+  const cards = useKanban((s) => s.byWorkspace[workspaceId]?.cards ?? EMPTY_ARRAY);
+  return (
+    <Row
+      kind="toggle"
+      label="Delete card branches when their trash expires"
+      // DS2 round 1: with no kept branch, the GitHub half is said here.
+      hint={keptBranches(cards).length > 0 ? DELETE_CARD_BRANCHES_HINT : `${DELETE_CARD_BRANCHES_HINT} ${GITHUB_DELETES_OWN_BRANCH}`}
+    >
+      <Toggle
+        checked={deleteBranches}
+        onChange={(next) =>
+          change("deleting card branches", () => useWorkspaces.getState().setDeleteCardBranches(workspaceId, next))
+        }
+      />
+    </Row>
+  );
+}
+
 /** Kept after shipping's sub-page: one row per branch the cleanup kept, and
  *  GitHub's own setting for the branches Plyloft never touches. */
-function KeptBranchesPage({ workspaceId }: { workspaceId: string }) {
+export function KeptBranchesPage({ workspaceId }: { workspaceId: string }) {
   const cards = useKanban((s) => s.byWorkspace[workspaceId]?.cards ?? EMPTY_ARRAY);
   const kept = keptBranches(cards);
   // A local board's repository is its GitHub origin, when it has one.
@@ -458,7 +474,7 @@ function copy(text: string) {
 
 // ── Releases ────────────────────────────────────────────────────────────
 
-function Releases({ d, workspaceId, onGitHub }: { d: RepositoryDraft; workspaceId: string; onGitHub: boolean | null }) {
+export function Releases({ d, workspaceId, onGitHub }: { d: RepositoryDraft; workspaceId: string; onGitHub: boolean | null }) {
   const { view, list, workspaceBranch, branchOf } = useAreaBranches(d, workspaceId);
   // 1.174.0 (A1, SL-1c): a kind not chosen follows How Ship it ships; the
   // menu says so ("Same as Ship it (Tag and push)"), and nothing is saved
@@ -603,7 +619,16 @@ function Releases({ d, workspaceId, onGitHub }: { d: RepositoryDraft; workspaceI
 
 // ── How this goes live ──────────────────────────────────────────────────
 
-function GoLive({ workspaceId, shared }: { workspaceId: string; shared: boolean }) {
+export function GoLive({
+  workspaceId,
+  shared,
+  row = false,
+}: {
+  workspaceId: string;
+  shared: boolean;
+  /** Card 6.4: one row of a group, with no section of its own. */
+  row?: boolean;
+}) {
   const [reading, setReading] = useState<GoLiveReading>({ kind: "reading" });
   const [open, setOpen] = useState(false);
   const turn = useRef(0);
@@ -624,6 +649,33 @@ function GoLive({ workspaceId, shared }: { workspaceId: string; shared: boolean 
       turn.current++;
     };
   }, [read]);
+  const sheet = open && (
+      <GoLiveSheet
+        workspaceId={workspaceId}
+        onClose={() => {
+          setOpen(false);
+          read();
+        }}
+        beforeRelease={() => useUi.getState().setSettingsOverlayOpen(false)}
+      />
+    );
+  if (row) {
+    return (
+      <>
+        <Row
+          kind="procedure"
+          label="Going live"
+          hint={<span data-ply-shipping-go-live={reading.kind}>{goLiveSummary(reading, Date.now())}</span>}
+          action={
+            <CBtn onClick={() => setOpen(true)} aria-haspopup="dialog">
+              See how
+            </CBtn>
+          }
+        />
+        {sheet}
+      </>
+    );
+  }
   return (
     <Section
       title={GO_LIVE_TITLE}
@@ -646,16 +698,7 @@ function GoLive({ workspaceId, shared }: { workspaceId: string; shared: boolean 
           }
         />
       </Group>
-      {open && (
-        <GoLiveSheet
-          workspaceId={workspaceId}
-          onClose={() => {
-            setOpen(false);
-            read();
-          }}
-          beforeRelease={() => useUi.getState().setSettingsOverlayOpen(false)}
-        />
-      )}
+      {sheet}
     </Section>
   );
 }

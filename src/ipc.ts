@@ -4,6 +4,7 @@ import type { SetupRunEvidence } from "./lib/setupEvidence";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { markPtyClosing } from "./lib/ptyGone";
+import { askingAboutSubmodules, type SubmodulesSaid } from "./lib/submodulesUnread";
 import { normalizeCopyEntry, normalizeCopyStartPoint, normalizeCopyView, type ChangedFiles, type CopyEntry, type CopyStartPoint, type CopyView } from "./lib/copies";
 export type { ChangedFiles, CopyEntry, CopyPr, CopyStartPoint, CopyView, ProjectCopyState } from "./lib/copies";
 import type { TargetDirtyState } from "./lib/shipPreflight";
@@ -888,8 +889,10 @@ export function ptyPromptState(id: string) {
   return invoke<ShellPromptState | null>("pty_prompt_state", { id });
 }
 
-export function reviewerCapabilityProbe(provider: "claude" | "codex") {
-  return invoke<ReviewerCapability>("reviewer_capability_probe", { provider });
+/** `account`: the Claude account the review that asks runs on; absent, the
+ *  one new sessions start on. */
+export function reviewerCapabilityProbe(provider: "claude" | "codex", account?: string | null) {
+  return invoke<ReviewerCapability>("reviewer_capability_probe", account ? { provider, account } : { provider });
 }
 
 /** Mirrors `commands::ClaudeReviewTrust`: the folder Claude must trust once
@@ -900,8 +903,10 @@ export interface ClaudeReviewTrust {
   trusted: boolean | null;
 }
 
-export function claudeReviewTrustStatus() {
-  return invoke<ClaudeReviewTrust>("claude_review_trust_status");
+/** Each Claude account answers for itself: `account`, else the one new
+ *  sessions start on. */
+export function claudeReviewTrustStatus(account?: string | null) {
+  return invoke<ClaudeReviewTrust>("claude_review_trust_status", account ? { account } : {});
 }
 
 export type ReviewerRunStatus =
@@ -1591,6 +1596,7 @@ export type TileTitle = {
   /** 1.179.0 (C2): the Claude account the tile runs on (an
    *  `ai_accounts_list` id); absent: Main. */
   account?: string;
+  teamName?: string; // What its team called this conversation when it ended. To show only.
 };
 
 export type CodexChange = { generation: number; freshSince?: number };
@@ -1626,6 +1632,7 @@ export type TerminalSession = {
   endedAt?: number;
   title?: string;
   titleSource?: TileTitle["titleSource"];
+  teamName?: string; // `TileTitle.teamName`.
   resumedFrom?: string;
   /** QoL 1.168 (D11): its tile was running when Plyloft quit, at this time. */
   openAtQuit?: number;
@@ -1633,6 +1640,9 @@ export type TerminalSession = {
   live: boolean;
   /** 1.179.0 (C2): the Claude account the tile ran on; absent: Main. */
   account?: string;
+  /** Moved there with Continue on's steps since, and not open there yet
+   *  ("main": Main). */
+  movedTo?: string;
   /** 1.180.0 (E3, D1): on History's and Reopen's rows, the account a resume
    *  runs on (the one its conversation last ran on); null: Main. Absent on
    *  other payloads: resume on `account`. */
@@ -1667,7 +1677,8 @@ export type TerminalHistorySession = TerminalSession & {
   workspaceId: string;
   resumable: boolean;
   /** 1.179.0 (C2) "account": its Claude account was removed from Plyloft. */
-  gone?: "folder" | "conversation" | "account";
+  /** `orchestrator` (1.193.0): of one that was turned off, only read. */
+  gone?: "folder" | "conversation" | "account" | "orchestrator";
   /** 1.174.0 E9 round 1: when its conversation's transcript was last
    *  written (unix ms), from the lookup that decides `resumable`. */
   lastWriteAt?: number;
@@ -1722,7 +1733,9 @@ export type ResumeCheck =
   | { kind: "folderGone" }
   | { kind: "conversationGone" }
   /** 1.179.0 (C2): the Claude account it was kept on was removed. */
-  | { kind: "accountRemoved" };
+  | { kind: "accountRemoved" }
+  /** 1.193.0: an orchestrator's that was turned off: only read, in History. */
+  | { kind: "orchestrator" };
 
 /** 1.179.0 (C2): `account` is the one the conversation is kept on (its
  *  row's); absent: Main, and then not sent at all. */
@@ -1731,7 +1744,7 @@ export function terminalResumeCheck(kind: "claude" | "codex", cliSessionId: stri
 }
 
 /** Terminals block P3: what stops a tile's session, from its drawn screen. */
-export type TileBlock = { kind: "trust" | "bypass" | "usageLimit"; resetsAt?: string };
+export type TileBlock = { kind: "trust" | "bypass" | "usageLimit" | "account"; resetsAt?: string };
 
 export function tileScreenBlock(text: string) {
   return invoke<TileBlock | null>("tile_screen_block", { text });
@@ -2570,6 +2583,12 @@ export function onMenuShortcuts(handler: () => void): Promise<UnlistenFn> {
   return listen("menu://shortcuts", () => handler());
 }
 
+/** Card 4.4: a click on the menu bar's icon, or on the one beside Windows'
+ *  clock, while something waits (`waiting_badge.rs::PRESSED`). */
+export function onWaitingPressed(handler: () => void): Promise<UnlistenFn> {
+  return listen("tray://waiting", () => handler());
+}
+
 /** QoL 1.168 S3: a menu item the page answers — the Mac's Plyloft › Check
  *  for Updates… and Help items, the Windows tray's Check for Updates…. */
 export type MenuHelpAction = "check-updates" | "guide" | "whats-new" | "getting-started";
@@ -3217,6 +3236,9 @@ export interface BuilderReview {
   /** OB-14 (§13.2): the same-vendor review ran because the other vendor
    *  isn't installed — a one-AI setup, not a fault. Absent on older reviews. */
   singleVendor?: boolean;
+  /** The Claude account it ran on, or stopped on ("main": Main). Absent for
+   *  Codex and on reviews from before it. */
+  account?: string | null;
   status: "running" | "done" | "failed" | "skipped";
   /** GH #58: "incomplete" — the reviewer could not see enough of the
    *  change to judge it. Its own outcome: not a request for changes. */
@@ -3807,6 +3829,10 @@ export interface KanbanCard {
    *  Absent = the workspace's. Saved through `kanbanCardSetModels`; local
    *  only, never synced to GitHub. */
   models?: WorkspaceModels | null;
+  /** The account chosen for this card's Builder or Reviewer, by AI; absent:
+   *  where new chats start. Saved through `kanbanCardSetAccount`; on this
+   *  computer only, never on GitHub. */
+  accounts?: import("./lib/cardAccounts").CardAccounts | null;
   /** 1.169.0 (A3): each "Retry on…" of a round, oldest first. */
   modelRetries?: ModelRetry[];
   /** SL-4: what the setup of the card's worktree did — the files copied in
@@ -3836,6 +3862,7 @@ export interface KanbanCard {
    *  its Builder session closes and at launch. Backend-owned; absent on
    *  every card before it and whenever nothing was kept. */
   keptCopy?: KeptCopy | null;
+  submodulesUnread?: SubmodulesSaid | null;
   /** N19: the shipped card this one follows up (`Follow up` made it).
    *  Backend-owned; absent on every other card and every card before it. */
   followsUp?: CardFollowLink | null;
@@ -4168,6 +4195,10 @@ export interface BuildLane {
   /** CL-8: the model chosen for this build when Build with both started,
    *  used on its spawn and every Resume. Absent on builds from before CL-8. */
   chosenModel?: LaneModel | null;
+  /** The Claude account it runs on, as `BuilderState.account` (absent: Main). */
+  account?: string | null;
+  /** A Claude build's conversation. */
+  claudeSessionId?: string | null;
   ptyId?: string | null;
   sessionLost?: boolean;
   /** v1.154.1 round 2 (walk J1): Resume found no Codex conversation of this
@@ -7241,6 +7272,12 @@ export function kanbanCardSetModels(workspaceId: string, cardId: string, models:
   return invoke<KanbanCard>("kanban_card_set_models", { workspaceId, cardId, models });
 }
 
+/** The account of the card's Builder or Reviewer (null: where new chats
+ *  start). Refuses an account that isn't listed. */
+export function kanbanCardSetAccount(workspaceId: string, cardId: string, vendor: "claude" | "codex", role: "builder" | "challenger", account: string | null) {
+  return invoke<KanbanCard>("kanban_card_set_account", { workspaceId, cardId, vendor, role, account });
+}
+
 /** SL-5: add a line comment to the card; resolves with the card. */
 export function cardLineCommentAdd(workspaceId: string, cardId: string, draft: LineCommentDraft) {
   return invoke<KanbanCard>("card_line_comment_add", { workspaceId, cardId, draft });
@@ -7637,11 +7674,7 @@ export function cardReviewFollowupMessage(rejections: ReviewRejection[]) {
 export function cardReviewMerge(workspaceId: string, cardId: string, unreviewedOk = false) {
   // PR #375 review: `unreviewedOk` is the member's "Merge anyway" — a
   // Builder snapshot the Challenger has not approved is refused without it.
-  return invoke<ReviewMergeResult>("card_review_merge", {
-    workspaceId,
-    cardId,
-    unreviewedOk,
-  });
+  return askingAboutSubmodules(() => invoke<ReviewMergeResult>("card_review_merge", { workspaceId, cardId, unreviewedOk }));
 }
 
 /** v1.31.0 (Outcome screen): backend half of the outcome screen — the
@@ -7840,7 +7873,7 @@ export function cardShipWithFollowUp(
   mode: ShipMode,
   opts?: ShipOptions,
 ) {
-  return invoke<ShipOutcome>("card_ship_with_follow_up", shipArgs(workspaceId, cardId, mode, opts));
+  return askingAboutSubmodules(() => invoke<ShipOutcome>("card_ship_with_follow_up", shipArgs(workspaceId, cardId, mode, opts)));
 }
 
 /** v1.31.0: ship a card. `mode: "merge_live"` lands it into the build
@@ -8013,7 +8046,7 @@ export interface PushUpdateResult {
  *  refused by Rust (in `refused`, nothing pushed) unless every G7 condition
  *  holds (`pr_auto_fix::auto_push_refusal`). Absent: the person's press. */
 export function cardPrPushUpdate(workspaceId: string, cardId: string, auto = false) {
-  return invoke<PushUpdateResult>("card_pr_push_update", auto ? { workspaceId, cardId, auto } : { workspaceId, cardId });
+  return askingAboutSubmodules(() => invoke<PushUpdateResult>("card_pr_push_update", auto ? { workspaceId, cardId, auto } : { workspaceId, cardId }), auto);
 }
 
 /** G4: GitHub's current title and body of the card's open pull request. */
@@ -8047,7 +8080,7 @@ export function cardShip(
   mode: ShipMode,
   opts?: ShipOptions,
 ) {
-  return invoke<ShipOutcome>("card_ship", shipArgs(workspaceId, cardId, mode, opts));
+  return askingAboutSubmodules(() => invoke<ShipOutcome>("card_ship", shipArgs(workspaceId, cardId, mode, opts)));
 }
 
 // ── Project config (v1.12.0–v1.12.5 Cycle C) ──────────
@@ -8698,10 +8731,10 @@ export function workspaceDefinitionOpenPullRequest(
 }
 
 /** GH #81: what the board's adoption banner shows for a workspace. */
-export function workspaceAdoptionStatus(workspaceId: string, solo = false) {
+export function workspaceAdoptionStatus(workspaceId: string, solo = false, look = false) {
   // 1.171.0 (X2): solo mode reads only the setup found elsewhere, from the
   // cache, without asking GitHub anything.
-  return invoke<AdoptionStatus>("workspace_adoption_status", { workspaceId, solo });
+  return invoke<AdoptionStatus>("workspace_adoption_status", { workspaceId, solo, ...(look ? { look } : {}) });
 }
 
 /** GH #81: Share — seed `.atelier/workspace.json` from this Mac and publish
@@ -9455,7 +9488,7 @@ export function shipReleaseInstall(workspaceId: string, tag: string) {
 }
 
 export function shipCard(request: ShipRequest) {
-  return invoke<ShipResult>("ship_card", { request });
+  return askingAboutSubmodules(() => invoke<ShipResult>("ship_card", { request }));
 }
 
 export function shipPendingCount() {
@@ -9624,7 +9657,7 @@ export function releaseScopes(workspaceId: string) {
 }
 
 export function shipBatch(request: ShipBatchRequest) {
-  return invoke<ShipResult>("ship_batch", { request });
+  return askingAboutSubmodules(() => invoke<ShipResult>("ship_batch", { request }));
 }
 
 /** 1.174.0 (DR2, D1(b)): `ship::ReleaseAreaRequest` — Release Site… of one
@@ -9663,7 +9696,7 @@ export interface ReleaseStopped {
 /** 1.174.0 (DR2): the release of an area (`release_area`). Rejects with the
  *  same `ShipError` shapes as `shipBatch`, and `ReleaseStopped`. */
 export function releaseTheArea(request: ReleaseAreaRequest) {
-  return invoke<ShipResult>("release_area", { request });
+  return askingAboutSubmodules(() => invoke<ShipResult>("release_area", { request }));
 }
 
 /** 1.174.0 (DR2): `ship::ReleaseStopOutcome`. */
@@ -9888,8 +9921,8 @@ export function cardWorktreeSetupSkip(workspaceId: string, cardId: string, lane?
 
 /** Start Claude and Codex on the card, each in its own worktree. CL-8:
  *  `models` is each build's model, chosen at start for this card. */
-export function buildBothStart(workspaceId: string, cardId: string, bypass: boolean, models?: BuildBothModels) {
-  return invoke<KanbanCard>("build_both_start", { workspaceId, cardId, bypass, ...(models ? { models } : {}) });
+export function buildBothStart(workspaceId: string, cardId: string, bypass: boolean, models?: BuildBothModels, account?: string) {
+  return invoke<KanbanCard>("build_both_start", { workspaceId, cardId, bypass, ...(models ? { models } : {}), ...(account ? { account } : {}) });
 }
 
 /** CL-8: one build's changes (files, +/−, hunks) from the card's base. */
@@ -9897,18 +9930,20 @@ export function buildBothLaneDiff(workspaceId: string, cardId: string, lane: Bui
   return invoke<LaneDiff>("build_both_lane_diff", { workspaceId, cardId, lane });
 }
 
-/** Start the builds a setup held back (after Retry / Start anyway). */
-export function buildBothStartLanes(workspaceId: string, cardId: string) {
-  return invoke<KanbanCard>("build_both_start_lanes", { workspaceId, cardId });
+/** Start the builds a setup held back (after Retry / Start anyway).
+ *  `account`: another one for Claude's build, whose own was removed. */
+export function buildBothStartLanes(workspaceId: string, cardId: string, account?: string) {
+  return invoke<KanbanCard>("build_both_start_lanes", { workspaceId, cardId, ...(account ? { account } : {}) });
 }
 
-export function buildBothLaneResume(workspaceId: string, cardId: string, lane: BuildLaneId) {
-  return invoke<KanbanCard>("build_both_lane_resume", { workspaceId, cardId, lane });
+export function buildBothLaneResume(workspaceId: string, cardId: string, lane: BuildLaneId, account?: string) {
+  return invoke<KanbanCard>("build_both_lane_resume", { workspaceId, cardId, lane, ...(account ? { account } : {}) });
 }
 
-/** v1.154.1 round 2 (walk J1): a new session of one build, brief sent again. */
-export function buildBothLaneStartFresh(workspaceId: string, cardId: string, lane: BuildLaneId) {
-  return invoke<KanbanCard>("build_both_lane_start_fresh", { workspaceId, cardId, lane });
+/** v1.154.1 round 2 (walk J1): a new session of one build, brief sent again.
+ *  `account`: another Claude account for it from now on, as for Resume. */
+export function buildBothLaneStartFresh(workspaceId: string, cardId: string, lane: BuildLaneId, account?: string) {
+  return invoke<KanbanCard>("build_both_lane_start_fresh", { workspaceId, cardId, lane, ...(account ? { account } : {}) });
 }
 
 /** One build's Build done: its snapshot, then its checks. */
@@ -10452,7 +10487,7 @@ export type SessionBlock = {
   /** N14 walk F10: the card's intake conversation asks, not its Builder
    *  (`key` is the card). Always the trust question. */
   intake?: boolean;
-  kind: "trust" | "bypass" | "usageLimit";
+  kind: "trust" | "bypass" | "usageLimit" | "account";
   /** A usage limit's reset time as Claude wrote it ("3pm"), when it did. */
   resetsAt?: string;
   /** 1.179.0 (C2): the Claude account the stopped session runs on; absent:
@@ -11012,62 +11047,6 @@ export function cardComposeDispatchPrompt(workspaceId: string, cardId: string) {
 // GH #104 (ADR 0005): the post-ship lesson proposal's types, commands and
 // events are retired. Its files are left on disk in `memory/proposals`, unread.
 // What replaces it is the Challenger's improvement proposal, above.
-// ── User-defined workspace templates (v0.8.0) ──────────
-
-export type UserTileSeedKind = "shell" | "claude";
-
-export interface UserTileSeed {
-  kind: UserTileSeedKind;
-}
-
-export interface UserTemplate {
-  id: string;
-  label: string;
-  description: string;
-  tiles: UserTileSeed[];
-  createdAt: number;
-  updatedAt: number;
-  /** v1.49.0 (Team Mode Phase 0): see AgentConfig docs. */
-  author?: string | null;
-  lastEditedBy?: string | null;
-  /** v1.51.0 (Team Mode Phase 2.2): runtime-only scope tag. See
-   *  `Prompt.scope` for the contract. */
-  scope?: LibraryScope;
-}
-
-/** v1.51.0 (Team Mode Phase 2.2): pass `projectCwd` to additively merge
- *  `<cwd>/.atelier/library/templates.json` (tagged `scope: "shared"`)
- *  into the result. Omit for personal-only. */
-export function templatesList(projectCwd?: string | null) {
-  return invoke<UserTemplate[]>("templates_list", {
-    projectCwd: projectCwd ?? null,
-  });
-}
-
-export function templatesCreate(template: UserTemplate) {
-  return invoke<UserTemplate>("templates_create", { template });
-}
-
-export function templatesUpdate(template: UserTemplate) {
-  return invoke<UserTemplate>("templates_update", { template });
-}
-
-export function templatesDelete(id: string) {
-  return invoke<void>("templates_delete", { id });
-}
-
-/** v1.52.0 lifecycle for user (workspace-layout) templates. See
- *  `promptsPromote` family for the contract. */
-export function templatesPromote(projectCwd: string, id: string) {
-  return invoke<UserTemplate>("templates_promote", { projectCwd, id });
-}
-export function templatesDemote(projectCwd: string, id: string) {
-  return invoke<UserTemplate>("templates_demote", { projectCwd, id });
-}
-export function templatesFork(projectCwd: string, id: string) {
-  return invoke<UserTemplate>("templates_fork", { projectCwd, id });
-}
-
 // ── Swarm templates + role library (v1.2.0) ────────────
 
 export interface SwarmTemplateRoleStep {

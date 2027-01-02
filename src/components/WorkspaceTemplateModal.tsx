@@ -7,7 +7,7 @@ import {
 import { useUserTemplates } from "../store/templatesStore";
 import { pushToast } from "../store/toastStore";
 import { confirmSheet, useConfirmSheet } from "../store/confirmStore";
-import type { UserTemplate, UserTileSeedKind } from "../ipc";
+import type { UserTemplate, UserTileSeedKind } from "../lib/templatesIpc";
 import { CBtn, CIcon, Details, Icon, Sheet } from "./ux";
 import { rawError } from "../lib/cardPage";
 import { setupIsOpen } from "../store/setupStore";

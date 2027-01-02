@@ -283,6 +283,14 @@ describe("Setup step 4, your name and email", () => {
     expect(stub.callsOf("setup_identity_write")[0].args).toEqual({ name: "Matteo B", email: noreply });
   });
 
+  it("opened alone and already set: Done, which closes Setup", async () => {
+    const { user } = await openGit({ gitIdentity: identity("Matteo", "m@example.com") });
+    act(() => useSetup.setState({ alone: true }));
+    expect(within(footer()).queryByRole("button", { name: "Continue" })).toBeNull();
+    await user.click(footerButton("Done"));
+    await waitFor(() => expect(useSetup.getState().open).toBe(false));
+  });
+
   it("already set: Git knows you, Continue; Change opens the fields with what Git has", async () => {
     const { user, tauri: stub } = await openGit({ gitIdentity: identity("Matteo", "m@example.com") });
     expect(screen.getByText("Git knows you as Matteo <m@example.com>.")).toBeTruthy();

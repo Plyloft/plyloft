@@ -16,8 +16,11 @@ export function CardNowNote({
   actionId,
   noPullRequestWords,
   onlyHere,
+  brief = false,
 }: {
   card: KanbanCard;
+  /** The simple page: what its sentence says already isn't said again. */
+  brief?: boolean;
   /** Now's primary (`statePresentation.actionId`). */
   actionId: string | null | undefined;
   /** R10: Ready to ship where pull requests can't open says why. */
@@ -40,7 +43,7 @@ export function CardNowNote({
   });
   switch (id) {
     case "putOnGithub":
-      return <CardShipNote workspaceId={card.workspaceId} project={ws?.name ?? ""} words={null} noRemote={onlyHere === true} />;
+      return <CardShipNote workspaceId={card.workspaceId} project={ws?.name ?? ""} words={null} noRemote={onlyHere === true} brief={brief} />;
     case "noPullRequest":
       return (
         <p className="ux-card-muted" data-ply-no-remote="now">

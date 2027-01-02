@@ -5,6 +5,7 @@
 import { resetAreaListenersForTests } from "../store/areaStore";
 import { resetCardRemovalsForTests } from "../store/boardStore";
 import { resetPressesForTests } from "../lib/pressOnce";
+import { DEFAULT_SETTINGS } from "../lib/settingsShape";
 import { afterEach, beforeEach, vi } from "vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { installTauriStub, tauri } from "./tauri";
@@ -33,6 +34,12 @@ import { resetToastsForTests } from "../store/toastStore";
 import { resetBuilderAtDoneForTests } from "../store/builderAtDone";
 import { resetChecksConsentForTests } from "../store/checksConsentStore";
 import { resetVerifyForTests } from "../store/verifyStore";
+
+// ── The Wall ─────────────────────────────────────────────────────────────
+// It is on for everyone from 1.193.0 (`settingsFields.test.ts` holds that).
+// The pages from before it are still in the app with their tests, which start
+// with it off; each test of the Wall turns it on.
+DEFAULT_SETTINGS.behavior.wall = false;
 
 // ── The platform ─────────────────────────────────────────────────────────
 // Ply is a Mac app: CodeMirror reads `navigator.platform` once, when
@@ -169,6 +176,7 @@ beforeEach(() => {
     // Terminals asks once whether Connect kept links from the last launch.
     connect_control: null,
     terminal_grid_order: null,
+    terminal_paused_close: null,
     model_catalog_get: FALLBACK_CATALOG,
     team_models_get: { shared: false, readOnly: false, models: null },
     // 1.173.0 (B1): no areas — the implicit area — unless a test gives some.

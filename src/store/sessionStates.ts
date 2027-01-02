@@ -33,10 +33,11 @@ import {
   type BuilderRuntime,
 } from "./builderStore";
 import { useKanban } from "./kanbanStore";
-import { sessionQuitState } from "./quitGuardStore";
+import { onlyOpening, sessionQuitState } from "./quitGuardStore";
 import { useTiles } from "./tileStore";
 import { useTileSeen } from "./tileSeenStore";
 import { askedInInboxAt } from "./askedInInbox";
+import { turnOverAt } from "../lib/turnOver";
 
 type Hidden = {
   ptyId: string;
@@ -178,18 +179,27 @@ export function hiddenNotWorkingKey(s: { byKey: Readonly<Record<string, Hidden>>
   return Object.keys(s.byKey).filter((key) => s.byKey[key].state.kind !== "working").sort().join("\n");
 }
 
+/** Chats opened together, on a busy computer, take longer than one alone. */
+const OPENING_MS = 60_000;
+
+/** A new chat on a model the person chose is one with nothing sent, too. Not
+ *  for a quit: what waits for it to open would be lost (`wallBox.ts`). */
+const withoutModel = (args?: string[]) => (args?.length === 2 && (args[0] === "--model" || args[0] === "-m") ? [] : args);
+
 /** A tile's state; null for a shell and for one that isn't running. */
-export function tileState(t: WaitingTileInput & { sessionTurnStartedAt?: number }, seen: string | undefined, now: number): SessionState | null {
+export function tileState(t: WaitingTileInput & { sessionTurnStartedAt?: number; args?: string[]; openedAt?: number }, seen: string | undefined, now: number): SessionState | null {
   if (t.status !== "running" || (t.kind !== "claude" && t.kind !== "codex" && t.kind !== "codex-chat")) return null;
   const last = t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt;
   const busy = sessionQuitState(t, now);
   if (busy === "waiting") {
     const q = t.question;
-    return { kind: "asks", since: t.askedInInboxAt ?? last, question: q === "trust" || q === "bypass" || q === "usageLimit" ? q : "choice" };
+    return { kind: "asks", since: t.askedInInboxAt ?? last, question: q === "trust" || q === "bypass" || q === "account" || q === "usageLimit" ? q : "choice" };
   }
-  if (busy === "working") return { kind: "working", since: t.sessionTurnStartedAt ?? t.submittedAt ?? t.startedAt };
+  // Drawing its old conversation is no work, and nothing was asked of it yet.
+  if ((busy === "working" || (t.kind !== "codex-chat" && !t.readiness)) && onlyOpening({ ...t, args: withoutModel(t.args) }, now, OPENING_MS)) return { kind: "unknown", since: null, opening: true };
   const turn = tileTurnEpisode(t, now);
-  if (turn != null) return { kind: turn === seen ? "idle" : "yourTurn", since: last };
+  if (busy === "working" && turn === null) return { kind: "working", since: t.sessionTurnStartedAt ?? t.submittedAt ?? t.startedAt };
+  if (turn != null) return { kind: turn === seen ? "idle" : "yourTurn", since: turnOverAt(t) ?? last };
   if (t.kind !== "codex-chat" && !t.readiness) return { kind: "unknown", since: last };
   return { kind: "idle", since: last };
 }

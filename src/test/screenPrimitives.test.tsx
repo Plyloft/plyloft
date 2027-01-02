@@ -19,7 +19,7 @@ import {
   type ListSort,
 } from "../components/ux";
 import { CBtn } from "../components/ui/primitives";
-import { fireEvent, renderUi, screen, within } from "./render";
+import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
 describe("ScreenHeader", () => {
   it("links every crumb but the page itself", async () => {
@@ -109,6 +109,7 @@ describe("Popover", () => {
         trigger={<button type="button" onClick={() => setOpen((o) => !o)}>Lark</button>}
       >
         <p>atelier</p>
+        <button type="button">Open atelier</button>
       </Popover>
     );
   }
@@ -118,6 +119,34 @@ describe("Popover", () => {
     expect(screen.getByRole("dialog", { name: "Workspaces" })).toBeTruthy();
     await r.user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Workspaces" })).toBeNull();
+  });
+  // On a Mac a button pressed with the mouse takes no focus.
+  it("closes on Escape with the focus on nothing, but not where its workspace isn't shown", async () => {
+    const r = renderUi(<div data-testid="host"><Harness /></div>);
+    await r.user.click(screen.getByRole("button", { name: "Lark" }));
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    screen.getByTestId("host").style.visibility = "hidden";
+    await r.user.keyboard("{Escape}");
+    screen.getByTestId("host").style.visibility = "";
+    expect(screen.getByRole("dialog", { name: "Workspaces" })).toBeTruthy();
+    await r.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Workspaces" })).toBeNull();
+  });
+  it("closes when Tab leaves it, not while Tab moves in it", async () => {
+    const r = renderUi(<><Harness /><button type="button">After</button></>);
+    const lark = screen.getByRole("button", { name: "Lark" });
+    await r.user.click(lark);
+    await r.user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open atelier" }));
+    await r.user.tab({ shift: true });
+    expect(document.activeElement).toBe(lark);
+    await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    expect(screen.getByRole("dialog", { name: "Workspaces" })).toBeTruthy();
+    await r.user.tab();
+    await r.user.tab();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workspaces" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "After" }));
   });
 });
 

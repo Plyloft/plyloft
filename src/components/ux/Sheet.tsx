@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefO
 import { TidyShareContext } from "./useTidyTable";
 import { useDialogFocus } from "../../lib/dialogFocus";
 import { machineWords } from "../../lib/platform";
+import { Icon } from "./Icon";
 import { forMachine } from "./Page";
 import { holdSheetWhileVisible } from "../../store/sheetLayerStore";
 
@@ -26,13 +27,17 @@ export function Sheet({
   initialFocusRef,
   footNote,
   leadAction,
+  agree,
   actions,
   children,
   asIs,
+  cross,
 }: {
   /** 1.173.0 (C2): title and lede are this platform's words already
    *  (names quoted as they are): drawn without `machineWords`. */
   asIs?: boolean;
+  /** 1.193.0: a × at the top closes it, so its foot has only what it does. */
+  cross?: boolean;
   title: string;
   lede?: ReactNode;
   size?: "review" | "confirm" | "wide";
@@ -43,6 +48,10 @@ export function Sheet({
   footNote?: ReactNode;
   /** The way out that loses something, kept away from the safe ones. */
   leadAction?: ReactNode;
+  /** What the press agrees to, such as who receives what: between the body
+   *  and the foot, so it never scrolls out of sight. Short, and not the
+   *  place for what opens. */
+  agree?: ReactNode;
   /** The foot's buttons; none, and the sheet has no foot. */
   actions?: ReactNode;
   children?: ReactNode;
@@ -85,6 +94,11 @@ export function Sheet({
           <h2 id={titleId} className="ux-sheet-title">
             {asIs ? title : machineWords(title)}
           </h2>
+          {cross && (
+            <button type="button" className="ux-sheet-cross" aria-label="Close" disabled={!canDismiss} onClick={onClose}>
+              <Icon name="close" size="sm" />
+            </button>
+          )}
           {lede && <p className="ux-sheet-lede">{asIs ? lede : forMachine(lede)}</p>}
         </div>
         {children && (
@@ -95,6 +109,7 @@ export function Sheet({
             <TidyShareContext.Provider value={null}>{children}</TidyShareContext.Provider>
           </div>
         )}
+        {agree && <div className="ux-sheet-agree">{agree}</div>}
         {(actions || footNote || leadAction) && (
           <div className="ux-sheet-foot">
             {footNote && <span className="ux-sheet-note">{footNote}</span>}

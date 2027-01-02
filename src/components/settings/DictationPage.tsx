@@ -34,9 +34,12 @@ const MODEL_LABEL: Record<DictationModel, string> = {
 export function DictationPage({
   scope,
   hiddenNote,
+  onWall = false,
 }: {
   scope: Scope;
   hiddenNote?: string | null;
+  /** Card 6.4: whisper.cpp is said only while it is missing. */
+  onWall?: boolean;
 }) {
   const mac = useMacSettings();
   const which = mac.settings.behavior.dictation.model;
@@ -211,7 +214,7 @@ export function DictationPage({
             // GH #317: the file's place is behind ⋯, not in the line.
             more={model?.present ? copyWhere("the model file", model.path) : undefined}
           />
-          <Row
+          {(!onWall || (status && !status.whisperCli)) && <Row
             kind="value"
             label="whisper.cpp"
             hint={
@@ -224,7 +227,7 @@ export function DictationPage({
             more={status?.whisperCli ? copyWhere("whisper.cpp", status.whisperCli) : undefined}
           >
             {status && <RowValue>{status.whisperCli ? "Installed" : "Not found"}</RowValue>}
-          </Row>
+          </Row>}
         </Group>
         {error && (
           <Details summary="What went wrong">

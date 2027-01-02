@@ -377,7 +377,7 @@ fn git_works() -> bool {
 }
 
 fn production_git() -> Command {
-    crate::platform::git_command()
+    crate::platform::git_without_folder()
 }
 
 /// The prefill, read on a worker. GitHub is asked only when the global

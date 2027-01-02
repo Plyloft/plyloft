@@ -7,7 +7,7 @@ use super::*;
 const LEGACY: &str = ".atelier-worktrees";
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+    let out = crate::platform::git_command(dir).args(args).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

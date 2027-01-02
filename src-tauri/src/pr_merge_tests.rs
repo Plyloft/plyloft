@@ -73,6 +73,8 @@ struct Stub {
     /// Round 3 (S4): the card branch's tip on this computer. Unset: where
     /// GitHub has the pull request (the two in step, as they usually are).
     local: RefCell<Option<Option<String>>>,
+    /// The project is archived while the merge methods are read.
+    archived_meanwhile: bool,
 }
 
 impl Stub {
@@ -87,6 +89,7 @@ impl Stub {
             orders: RefCell::new(Vec::new()),
             required: RefCell::new(Some(true)),
             local: RefCell::new(None),
+            archived_meanwhile: false,
         }
     }
     fn with_required(self, required: Option<bool>) -> Self {
@@ -121,6 +124,9 @@ impl MergeEnv for Stub {
             *self.written.borrow_mut() = Some(card.clone());
         }
         read
+    }
+    fn archived(&self) -> bool {
+        self.archived_meanwhile && !self.method_reads.borrow().is_empty()
     }
     fn checks_required(&self, _url: &str) -> Option<bool> {
         *self.required.borrow()
@@ -1347,6 +1353,17 @@ fn plyloft_merges_only_once_the_checks_passed() {
     let pr = r.card.pr.unwrap();
     assert!(!pr.plyloft_auto_merge);
     assert_eq!(pr.auto_merge_refused.as_deref(), Some(BLOCKED));
+}
+
+/// 2.10: "Plyloft won't merge it while the project is archived".
+#[test]
+fn archived_while_github_is_read_merges_nothing_and_keeps_the_wish() {
+    let due = plyloft_card(APPROVED, PrChecks::Passing);
+    let mut stub = Stub::new(vec![], vec![]);
+    stub.archived_meanwhile = true;
+    assert!(merge_due(&due).is_some());
+    assert!(merge_when_due(&stub, &due).is_none());
+    assert!(stub.calls().is_empty() && stub.written.borrow().is_none());
 }
 
 #[test]

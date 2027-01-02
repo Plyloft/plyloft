@@ -120,12 +120,14 @@ const OLD_SECTION_ROWS: Record<string, EntryId> = {
   "behavior.cardChecksAtOnce": "claude-codex",
   "behavior.injectGlobalMemories": "claude-codex",
   "behavior.answerQuestionsInInbox": "claude-codex",
+  "behavior.answerQuestionsOnWall": "claude-codex",
   // 1.174.0 (DS1): Notifications is a page of its own, with its own reset.
   "behavior.notifyOnAgentDone": "notifications",
   "behavior.notifyOnSessionWaiting": "notifications",
   // G4 (launch D8): `maxConcurrentCardSwarms`, `advancedSwarms` and
   // `notifySwarmRoleBoundary` left with the swarm UI on purpose.
   "behavior.openOn": "appearance",
+  "behavior.showHowManyWait": "appearance",
   "behavior.dictation.enabled": "dictation",
   "behavior.dictation.model": "dictation",
   "behavior.dictation.language": "dictation",
@@ -133,6 +135,10 @@ const OLD_SECTION_ROWS: Record<string, EntryId> = {
 for (const [id, page] of Object.entries(OLD_SECTION_ROWS)) {
   assert.equal(pageOfField(id), page, `"${id}" lands on ${page}`);
 }
+
+// 1.193.0: the Wall is on for everyone, and no row has it: nothing to choose.
+assert.equal(DEFAULT_SETTINGS.behavior.wall, true);
+assert.ok(!fieldById("behavior.wall"));
 
 // ── 3. read / write round-trip ───────────────────────────────────────────
 for (const f of MAC_FIELDS) {
@@ -308,6 +314,9 @@ const changed: Settings = {
     commandBlocksEnabled: true,
     injectGlobalMemories: true,
     answerQuestionsInInbox: true,
+    wall: true,
+    showHowManyWait: false,
+    answerQuestionsOnWall: false,
     openOn: "board",
     runHistoryRetention: { days: 7, maxRuns: 42 },
     builderVendor: "codex",
@@ -634,12 +643,18 @@ assert.deepEqual(pageResetPaths("setup"), [], "Setup's answers outlive every res
 // but it throws the first time the page renders, and no type catches a typo in
 // a string. So the ids the pages ask for are read out of them here.
 const dir = new URL("../components/settings/", import.meta.url);
+// Card 6.4: the Wall's pages ask for the same fields, and for one of their own.
+const wallDir = new URL("../components/wallSettings/", import.meta.url);
 const asked = new Map<string, string[]>();
-for (const name of readdirSync(dir)) {
+const askedOnWall = new Map<string, string[]>();
+for (const [from, into, name] of [
+  ...readdirSync(dir).map((n) => [dir, asked, n] as const),
+  ...readdirSync(wallDir).map((n) => [wallDir, askedOnWall, n] as const),
+]) {
   if (!name.endsWith(".tsx") && !name.endsWith(".ts")) continue;
-  const text = readFileSync(new URL(name, dir), "utf8");
+  const text = readFileSync(new URL(name, from), "utf8");
   for (const m of text.matchAll(/\bfield\(\s*"([^"]+)"\s*\)/g)) {
-    asked.set(m[1], [...(asked.get(m[1]) ?? []), name]);
+    into.set(m[1], [...(into.get(m[1]) ?? []), name]);
   }
   // A template id would slip past the check above, so there are none.
   assert.doesNotMatch(
@@ -649,7 +664,7 @@ for (const name of readdirSync(dir)) {
   );
 }
 assert.ok(asked.size > 20, `the pages ask for ${asked.size} fields`);
-for (const [id, files] of asked) {
+for (const [id, files] of [...asked, ...askedOnWall]) {
   assert.ok(fieldById(id), `${files.join(", ")} asks for "${id}", which is not in the map`);
 }
 // And every field a page can reach has a control somewhere, or is listed here
@@ -665,12 +680,13 @@ const NO_CONTROL: Record<string, string> = {
     "Setup's own switch (OB-9): it shows the mode Plyloft follows and refuses solo while a board is on GitHub Issues, so it writes through the settings store, not `field()`.",
 };
 for (const f of MAC_FIELDS) {
-  const drawn = asked.has(f.id);
+  const drawn = asked.has(f.id) || askedOnWall.has(f.id);
   const excused = Object.prototype.hasOwnProperty.call(NO_CONTROL, f.id);
   if (drawn && excused) assert.fail(`"${f.id}" both has a control and claims none`);
   assert.ok(drawn || excused, `"${f.id}" has no control and no line saying why`);
 }
 
+assert.deepEqual(askedOnWall.get("behavior.answerQuestionsOnWall"), ["AiPage.tsx"]);
 assert.deepEqual(asked.get("behavior.discussionSynthesizer"), ["BuildsRunsPage.tsx"]);
 assert.equal(pageOfField("behavior.discussionSynthesizer"), "claude-codex");
 assert.equal(

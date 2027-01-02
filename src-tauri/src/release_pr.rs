@@ -51,6 +51,7 @@
 //! Verify's runner (Git Bash on Windows), a temporary folder from
 //! `tempfile`.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -595,7 +596,7 @@ fn release_live(key: &Path) {
 
 /// `git worktree remove --force`, tried once more after a moment when it
 /// fails (on Windows a process that just ended may still hold a file in
-/// it); then the folder itself, and git's record pruned.
+/// it); then the folder itself, and git's record of it.
 fn remove_tree(repo_root: &Path, path: &str) {
     if let Err(first) = git_run(repo_root, &["worktree", "remove", "--force", path]) {
         std::thread::sleep(std::time::Duration::from_millis(REMOVE_RETRY_MS));
@@ -604,7 +605,7 @@ fn remove_tree(repo_root: &Path, path: &str) {
             let _ = std::fs::remove_dir_all(path);
         }
     }
-    let _ = git_run(repo_root, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(repo_root, Path::new(path));
 }
 
 /// How long a failed removal of the release copy waits before its retry.
@@ -661,7 +662,6 @@ pub(crate) fn discard_local(repo_root: &Path, branch: &str) {
         return;
     }
     discard_tree_of(repo_root, branch);
-    let _ = git_run(repo_root, &["worktree", "prune"]);
     if resolve_commit(repo_root, &format!("refs/heads/{branch}")).is_some() {
         if let Err(e) = git_run(repo_root, &["branch", "-D", branch]) {
             log::warn!("release_pr: couldn't delete the local {branch}: {e}");
@@ -692,11 +692,10 @@ impl Drop for Unbuilt<'_> {
 
 /// `git ls-remote origin <refs…>`: each ref GitHub has, with its commit.
 pub(crate) fn remote_refs(repo_root: &Path, refs: &[&str]) -> Result<HashMap<String, String>, String> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo_root);
     crate::github_account::apply_to_network_git(&mut cmd, repo_root)?;
     cmd.args(["-c", "credential.interactive=never", "ls-remote", "origin"])
         .args(refs)
-        .current_dir(repo_root)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .env("LC_ALL", "C");
@@ -722,9 +721,8 @@ fn changed_paths(repo: &Path, from: &str, to: &str) -> Vec<String> {
 }
 
 fn staged_anything(repo: &Path) -> Result<bool, String> {
-    let staged = crate::platform::git_command()
-        .args(["diff", "--cached", "--quiet"])
-        .current_dir(repo)
+    let staged = crate::platform::git_command(repo)
+        .git_args(["diff", "--cached", "--quiet"])
         .status()
         .map_err(|e| format!("spawn git diff --cached: {e}"))?;
     match staged.code() {
@@ -867,6 +865,7 @@ pub(crate) fn build<R: tauri::Runtime>(
         if card.builder.is_some() {
             if b.skip_verify {
                 crate::builder::require_at_last_snapshot(card, copy)?;
+                crate::copy_git::ship::may_ship(card, copy)?;
             } else {
                 use tauri::Manager;
                 let in_flight = place
@@ -876,8 +875,9 @@ pub(crate) fn build<R: tauri::Runtime>(
                 crate::builder::require_verified_snapshot(card, copy, in_flight)?;
             }
         } else {
-            commit_card_edits(copy, &crate::commit_message::wip_subject(&card.title), &card.title)?;
+            commit_card_edits(copy, &crate::commit_message::wip_subject(&card.title), card)?;
         }
+        crate::copy_git::ship::note(place.kanban, card, copy);
         let publish = crate::builder::publish_rev(card, card_branch);
         if let Some(rev) = resolve_commit(repo_root, &publish) {
             record.card_revs.insert(card.id.clone(), rev);
@@ -1514,9 +1514,8 @@ fn tag_merge(repo_root: &Path, target: &str, tag: &str, commit: &str) -> Result<
             )))
         }
         None => {
-            let mut cmd = crate::platform::git_command();
+            let mut cmd = crate::platform::git_command(repo_root);
             cmd.args(["-c", "tag.gpgSign=false", "tag", tag, commit])
-                .current_dir(repo_root)
                 .env("GIT_TERMINAL_PROMPT", "0");
             crate::worktrees::run_bounded(&mut cmd, "git tag", super::TAG_TIMEOUT)
                 .map_err(|e| TagStop::Wait(format!("The release is merged; Plyloft couldn't tag it yet ({e}).")))?;
@@ -2309,7 +2308,7 @@ pub(crate) fn update<R: tauri::Runtime>(
 /// removed: one with `branch` checked out, or any in a release copy's
 /// temporary folder (the branch stays) that no release of this run is using.
 fn discard_tree_of(repo_root: &Path, branch: &str) {
-    let _ = git_run(repo_root, &["worktree", "prune"]);
+    crate::copy_git::forget::branch(repo_root, branch);
     if let Ok(list) = git_capture(repo_root, &["worktree", "list", "--porcelain"]) {
         let wanted = format!("branch refs/heads/{branch}");
         let mut leftovers: Vec<String> = Vec::new();
@@ -2322,7 +2321,7 @@ fn discard_tree_of(repo_root: &Path, branch: &str) {
                     leftovers.push(p.to_string());
                 }
             } else if line.trim() == wanted {
-                if let Some(p) = path.filter(|p| !is_release_copy(p)) {
+                if let Some(p) = path.filter(|p| !is_release_copy(p) && Path::new(p).exists()) {
                     leftovers.push(p.to_string());
                 }
             }

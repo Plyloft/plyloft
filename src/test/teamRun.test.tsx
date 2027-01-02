@@ -9,7 +9,7 @@ import { wakeMayFinish, wakesItself, wakingOn } from "../lib/connectWaking";
 import { setPlatformForTests } from "../lib/platform";
 import { runNeeds } from "../lib/connectRunView";
 import { copyNameOf, copyWaits, runWaits, seenOf, withHidden } from "../lib/teamRun";
-import { resumeMessage, runMessage } from "../lib/teamRunWords";
+import { NO_TOOLS_NEXT, resumeMessage, runMessage } from "../lib/teamRunWords";
 import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { TICK } from "../lib/connectTick";
 import { useWaking } from "../components/connect/Waking";
@@ -17,16 +17,18 @@ import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
 import { resetReopenForTests } from "../store/reopenStore";
 import { resetTeamRunForTests, teamOpened, useTeamRun, type TeamRunHandle } from "../store/teamRunStore";
+import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { ptyIdFor, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { boardWorkspace } from "./boardFixtures";
-import { act, renderUi } from "./render";
+import { RunStatus } from "../components/connect/RunStatus";
+import { act, renderUi, screen, waitFor } from "./render";
 
 const GOAL = "Make the list faster";
 const decode = (data: unknown) => new TextDecoder().decode(new Uint8Array(data as number[]));
 
 // ── The room ────────────────────────────────────────────────────────────
-type Place = RunSlot & { told?: boolean; conversation?: string };
+type Place = RunSlot & { told?: boolean };
 const place = (slot: string, part: RunPart, provider: Provider, at: RunPlace = "project"): Place =>
   ({ slot, part, provider, place: at, role: null, byLead: false, copyId: null, state: "toOpen", why: null, pty: null, chat: null });
 const NO = "This place changed meanwhile.";
@@ -48,7 +50,7 @@ class Room {
   todo(): RunTodo[] {
     if (!this.on || this.slots.some((s) => s.state === "opening" || s.state === "messaging")) return [];
     const step = (s: Place, what: RunTodo["do"]): RunTodo[] =>
-      [{ slot: s.slot, do: what, provider: s.provider, part: s.part, place: s.place, copyId: s.copyId, pty: s.pty, conversation: s.conversation ?? null }];
+      [{ slot: s.slot, do: what, provider: s.provider, part: s.part, place: s.place, copyId: s.copyId, pty: s.pty, conversation: s.conversation ?? null, account: s.account ?? null }];
     const lead = this.slots.find((s) => s.part === "lead");
     const write = this.slots.find((s) => s !== lead && s.state === "toMessage");
     if (write) return step(write, write.told ? "resume" : "message");
@@ -78,8 +80,10 @@ class Room {
       Object.assign(s, { state: "toOpen", why: null, pty: null, chat: null });
     } else if (a.op === "joinRun") {
       if (!["opening", "held"].includes(s.state) || s.chat) throw "This place isn’t waiting for a chat.";
-      if (!this.nodes.some((n) => n.pty === a.pty)) throw "This chat isn’t open yet.";
-      Object.assign(s, { pty: a.pty, copyId: a.copy ?? s.copyId, state: "toMessage", why: null, chat: `chat-${a.slot}` });
+      const node = this.nodes.find((n) => n.pty === a.pty);
+      if (!node) throw "This chat isn’t open yet.";
+      if (!node.capable) Object.assign(s, { pty: a.pty, copyId: a.copy ?? s.copyId, state: "held", why: node.trialAvailable ? "trial" : "noTools" });
+      else Object.assign(s, { pty: a.pty, copyId: a.copy ?? s.copyId, state: "toMessage", why: null, chat: `chat-${a.slot}` });
     } else if (a.op === "slotState") {
       if (a.state === "opening" && (s.state !== "opening" || (s.pty && a.pty && s.pty !== a.pty))) throw NO;
       if (a.state === "toOpen" && (!["opening", "held", "gone"].includes(s.state) || s.chat)) throw NO;
@@ -157,6 +161,7 @@ beforeEach(() => {
   hidden = false;
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
   useTiles.setState({ byWorkspace: {} });
+  useClaudeAccounts.setState({ rows: null, asked: false });
   useDoctor.setState({ env: { claudePath: "/c", codexPath: "/x", codexHealthy: true } as unknown as ShellEnvInfo } as never);
   useWorkspaces.setState({ workspaces: [{ ...boardWorkspace, id: "a", cwd: "/p" }], activeId: "a" });
 });
@@ -224,6 +229,68 @@ describe("opening a team", () => {
     expect(typed(r).filter(([id]) => id === pty).length).toBe(1);
   });
 
+  it.each<[string, Partial<TileScreenNow>, SlotWhy, Partial<Tile>]>([
+    ["at work", { promptIdle: false, readyBox: false, working: true }, "busy", { promptBoxIdle: false }],
+    ["a box Plyloft can't read", { readyBox: false }, "unclear", {}],
+    ["the person's text in its box", { draft: true }, "text", { inputEmpty: false, inputDraft: true }],
+    ["a screen it doesn't know", { promptIdle: false, readyBox: false, boxDrawn: false, working: true }, "unclear", { promptBoxIdle: false }],
+    ["nothing read yet", { promptIdle: false, readyBox: false, boxDrawn: false }, "unclear", { promptBoxIdle: false }],
+  ])("a question that is over is no longer said, also where nothing can be written yet: %s", async (_, screen, why, tile) => {
+    room = new Room([place("w1", "worker", "Codex")]);
+    const r = mount();
+    await pass();
+    const first = waiting()[0];
+    const pty = start(first, { ...PROMPT, promptBoxIdle: false }, idle({ promptIdle: false, readyBox: false, working: true }));
+    await pass(4000);
+    // In the team already, and then it asks.
+    screens.set(first.id, idle({ decision: true }));
+    patch(first.id, { menuInView: true });
+    await pass(3000);
+    expect([slot("w1").state, slot("w1").why, slot("w1").chat]).toEqual(["held", "question", "chat-w1"]);
+    screens.set(first.id, idle(screen));
+    patch(first.id, { ...PROMPT, menuInView: false, ...tile });
+    // Not for a moment between two drawings.
+    await pass(2000);
+    expect(slot("w1").why).toBe("question");
+    await pass(30_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", why]);
+    expect([typed(r), room.wakes]).toEqual([[], 0]);
+    // Said once, not at every look.
+    const said = room.log.length;
+    await pass(30_000);
+    expect(room.log.length).toBe(said);
+    // It asks again: that is said at once.
+    screens.set(first.id, idle({ decision: true }));
+    patch(first.id, { menuInView: true });
+    await pass(3000);
+    expect(slot("w1").why).toBe("question");
+    screens.set(first.id, idle());
+    patch(first.id, { ...PROMPT, menuInView: false });
+    await pass(12_000);
+    expect(slot("w1").state).toBe("on");
+    expect(typed(r).map(([id]) => id)).toEqual([pty]);
+  });
+
+  it("a sign-in that goes on in the browser still needs the person", async () => {
+    room = new Room([place("w1", "worker", "Codex")]);
+    const r = mount();
+    await pass();
+    const first = waiting()[0];
+    start(first, { ...PROMPT, promptBoxIdle: false }, idle({ promptIdle: false, readyBox: false, working: true }));
+    await pass(4000);
+    const signIn = { promptIdle: false, readyBox: false, boxDrawn: false };
+    screens.set(first.id, idle({ ...signIn, blockTail: "Sign in with ChatGPT" }));
+    await pass(3000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "signIn"]);
+    // Codex's own next screen, as the reader sees it.
+    const browser = ["  Finish signing in via your browser", " ", "  If the link doesn't open automatically, open the following link to authenticate:", " ", "  https://auth.openai.com/", " ", "  Press esc to cancel"];
+    screens.set(first.id, { ...idle(), ...liveScreenFacts("codex", browser, null) });
+    expect(screens.get(first.id)).toMatchObject({ working: true, boxDrawn: false });
+    await pass(60_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "signIn"]);
+    expect(typed(r)).toEqual([]);
+  });
+
   it("writes nothing over what the person typed, pays no wake for it, and goes on when the box is empty", async () => {
     room = new Room([place("w1", "worker", "Claude")]);
     const r = mount();
@@ -270,7 +337,7 @@ describe("opening a team", () => {
     room = new Room([place("w1", "worker", "Claude")]);
     hidden = true;
     mount();
-    act(() => useReopenAll.setState({ run: { queue: ["b"], now: null, done: 0, total: 1, stopping: false } }));
+    act(() => useReopenAll.setState({ run: { queue: ["b"], asked: [null], now: null, done: 0, total: 1, stopping: false } }));
     await pass(10_000);
     expect([tiles().length, room.log]).toEqual([0, []]);
     act(() => useReopenAll.setState({ run: null }));
@@ -282,7 +349,7 @@ describe("opening a team", () => {
   it("goes on at the backend's tick while the page's own timers stand still", async () => {
     room = new Room([place("w1", "worker", "Claude")]);
     const r = mount();
-    act(() => useReopenAll.setState({ run: { queue: ["b"], now: null, done: 0, total: 1, stopping: false } }));
+    act(() => useReopenAll.setState({ run: { queue: ["b"], asked: [null], now: null, done: 0, total: 1, stopping: false } }));
     await pass(4000);
     act(() => useReopenAll.setState({ run: null }));
     vi.setSystemTime(Date.now() + 5000);
@@ -643,6 +710,100 @@ describe("Resume", () => {
     expect(text).not.toContain(GOAL);
   });
 
+  it("opens each new chat on the account chosen for it, and names none where none was", async () => {
+    room = new Room([{ ...place("w1", "worker", "Claude"), account: "second" }, place("w2", "worker", "Claude"), { ...place("w3", "worker", "Claude"), account: "main" }]);
+    mount();
+    for (let n = 0; n < 3; n++) {
+      await pass(4000);
+      start(waiting()[0]);
+      await pass(6000);
+    }
+    expect(tiles().map((t) => t.account)).toEqual(["second", undefined, "main"]);
+  });
+
+  it("holds a chat that would come back on another account, also when the list of accounts wasn't read", async () => {
+    back();
+    // Its account was removed, and Main's folder has the conversation.
+    const astray = { ...rows[0], resumeAccount: null, resumeLastRanOn: false };
+    mount({ terminal_sessions_history_all: () => ({ sessions: [astray], unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass(3000);
+    expect(tiles()).toEqual([]);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "failed"]);
+    expect(handle!.said.w1).toBe("Its conversation can’t be opened on the account it last ran on. Press Stop, then Resume team: there you can choose another account");
+  });
+
+  // The sheet's own output, through the driver, with the record between them.
+  it.each([["in this project", "a"], ["with the newest row in another project on the same folder", "b"]])("opens a chat on the last account chosen, also after a pause before it opened, %s", async (_, newest) => {
+    vi.useRealTimers();
+    back();
+    room.slots[0].account = "work";
+    room.stop();
+    room.control = ((control) => (args: Record<string, unknown>) => {
+      const a = args.action as { op: string; chosen?: Record<string, { account?: string }> };
+      if (a.op !== "resumeRun") return control(args);
+      for (const [key, c] of Object.entries(a.chosen ?? {})) if (c.account) slot(key).account = c.account;
+      room.on = true;
+      room.version++;
+      return room.state();
+    })(room.control);
+    const record = [
+      { ...rows[0], account: "work", movedTo: undefined as string | undefined },
+      ...(newest === "b" ? [{ ...rows[0], id: "r2", workspaceId: "b", startedAt: 2, account: "work", movedTo: undefined as string | undefined }] : []),
+    ];
+    const account = (id: string | null, name: string, signedIn: string) => ({ id, name, signedIn, isCurrent: !id, folder: null, continueOnExplained: true });
+    let list = [account(null, "Main", "yes"), account("work", "Work", "no"), account("studio", "Studio", "yes")];
+    const said = (from: unknown) => ({ conversationId: "conv-1", firstTime: false, from });
+    // Its copy isn't ready the first time, so nothing opens before the pause.
+    let ready = false;
+    const Both = ({ state }: { state: ConnectState }) => <>
+      <RunStatus run={state.run!} act={async (a) => { const next = await handle!.act(a); r.rerender(<Both state={next} />); return true; }} onOpenChats={() => {}} onEnd={() => {}} />
+      {ready && <Host state={state} />}
+      {!ready && <Idle />}
+    </>;
+    const Idle = () => { handle = { act: async (action) => room.control({ action }), said: {}, hidden: [] }; return null; };
+    const r = renderUi(<Both state={room.state()} />, { fixtures: {
+      connect_control: (a: Record<string, unknown>) => room.control(a), connect_run_tools: { Claude: { version: "2", state: "ok" }, Codex: { version: "0", state: "ok" } },
+      ai_accounts_list: () => list, terminal_resume_check: { kind: "ready" }, copy_list: () => copies, terminal_reopen_dismiss: () => undefined,
+      // As the backend: every row resumes where the newest one says.
+      terminal_sessions_history_all: () => {
+        const last = record[record.length - 1];
+        const on = last.movedTo === "main" ? null : last.movedTo ?? last.account ?? null;
+        return { sessions: record.map((x) => ({ ...x, resumeAccount: on, resumeLastRanOn: true })), unreadable: [] };
+      },
+      continue_on_check: ({ request }: Record<string, unknown>) => said((request as { from: string }).from),
+      continue_on_close: ({ request }: Record<string, unknown>) => said((request as { from: string }).from),
+      continue_on_link: ({ request }: Record<string, unknown>) => {
+        const q = request as { to: string; record?: boolean };
+        if (q.record) record[record.length - 1].movedTo = q.to;
+        return null;
+      },
+    } });
+    r.tauri.allowUnhandled();
+    const choose = async (words: RegExp, id: string) => {
+      await screen.findByText(words);
+      await r.user.click(screen.getByRole("button", { name: /^Chat 1: / }));
+      await r.user.selectOptions(screen.getByRole("combobox", { name: "Account: Chat 1" }), id);
+      await r.user.keyboard("{Escape}");
+      await r.user.click(screen.getByRole("button", { name: "Resume team" }));
+      await waitFor(() => expect(room.on).toBe(true));
+    };
+    await choose(/^Work isn’t signed in/, "studio");
+    expect(slot("w1").account).toBe("studio");
+    room.stop();
+    list = [list[0], list[1], account("studio", "Studio", "no")];
+    await act(() => useClaudeAccounts.getState().refresh());
+    r.rerender(<Both state={room.state()} />);
+    await choose(/^Studio isn’t signed in/, "main");
+    ready = true;
+    r.rerender(<Both state={room.state()} />);
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    // None said: the record sends it to Main, as every other way of opening it.
+    expect(tiles()[0].account).toBeUndefined();
+    expect(record[record.length - 1].movedTo).toBe("main");
+    expect(r.tauri.callsOf("continue_on_link").map((c) => (c.args.request as { from: string }).from)).toEqual(["work", "studio"]);
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args.account ?? null).toBeNull();
+  });
+
   it.each([["Claude’s own title", "cli", "claude 1"], ["the person’s name", "user", "Work"]])("a chat that does the work comes back with %s only if it tells it apart", async (_, titleSource, label) => {
     back();
     mount({ terminal_sessions_history_all: () => ({ sessions: [{ ...rows[0], titleSource }], unreadable: [] }), terminal_resume_check: { kind: "ready" } });
@@ -707,6 +868,78 @@ describe("Resume", () => {
       expect(r.tauri.callsOf("pty_kill")).toEqual([]);
       expect([slot("w1").state, tiles().length]).toEqual(["held", 1]);
       expect(handle!.said.w1).toContain("busy");
+      // Free since: the words that were there didn't say it is closed.
+      screens.set(tiles()[0].id, idle());
+      await again();
+      expect(r.tauri.callsOf("pty_kill")).toEqual([]);
+      expect(handle!.said.w1).toContain("closes it");
+      await again();
+      expect(r.tauri.callsOf("pty_kill").length).toBe(1);
+    });
+  });
+
+  it("says that a conversation of before is the one opened again, or what to do first", async () => {
+    back();
+    mount({ ...history, terminal_resume_check: { kind: "ready" } });
+    await pass(3000);
+    start(tiles()[0]);
+    room.nodes[0].capable = false;
+    await pass(8000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "noTools"]);
+    expect(handle!.said.w1).toBe(NO_TOOLS_NEXT.same);
+    for (const [now, words] of [[idle({ promptIdle: false, decision: true }), NO_TOOLS_NEXT.asks], [idle({ promptIdle: false, working: true }), NO_TOOLS_NEXT.notFree], [idle(), NO_TOOLS_NEXT.same]] as const) {
+      screens.set(tiles()[0].id, now);
+      await pass(4000);
+      expect(handle!.said.w1).toBe(words);
+    }
+  });
+
+  describe("a new chat that opened without Connect", () => {
+    const open = async (screen = idle()) => {
+      room = new Room([{ ...place("lead", "lead", "Claude"), state: "gone" }, place("w1", "worker", "Codex")]);
+      const r = mount({ pty_kill: ({ id }: Record<string, unknown>) => { setTimeout(() => act(() => { const t = tiles().find((x) => x.ptyId === id); if (t) useTiles.getState().removeTile(t.id); }), 700); } });
+      await pass(3000);
+      const pty = start(tiles()[0], PROMPT, screen);
+      room.nodes[0].capable = false;
+      await pass(8000);
+      expect([slot("w1").state, slot("w1").why, tiles().length]).toEqual(["held", "noTools", 1]);
+      await pass(20_000);
+      expect(r.tauri.callsOf("pty_kill"), "never by itself").toEqual([]);
+      const [need] = runNeeds(room.state().run!);
+      expect([need.what, need.press.map((p) => p.do)]).toEqual(["Connect didn’t start in this chat", ["again", "skip"]]);
+      const again = async () => {
+        room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+        r.rerender(<Host state={room.state()} />);
+        await pass(6000);
+      };
+      return { r, pty, again };
+    };
+
+    it("is said as it is, and Try again closes it and opens one with Connect", async () => {
+      const { r, pty, again } = await open();
+      expect(handle!.said.w1).toBe("Try again closes it and opens a new, empty one");
+      await again();
+      expect(r.tauri.callsOf("pty_kill").map((c) => c.args.id)).toEqual([pty]);
+      expect(tiles().length).toBe(1);
+      start(tiles()[0]);
+      await pass(8000);
+      expect(slot("w1").state).toBe("on");
+    });
+
+    it("is left alone while something is typed in it", async () => {
+      const { r, again } = await open(idle({ draft: true }));
+      expect(handle!.said.w1).toBe("Something is typed in it. Send it or clear it, then press Try again");
+      await again();
+      expect(r.tauri.callsOf("pty_kill")).toEqual([]);
+      expect([slot("w1").state, slot("w1").why, tiles().length]).toEqual(["held", "noTools", 1]);
+      expect(handle!.said.w1).toBe("Something is typed in it. Send it or clear it, then press Try again");
+      // Empty again: it says so, and only the next press closes it.
+      screens.set(tiles()[0].id, idle());
+      await pass(4000);
+      expect(handle!.said.w1).toBe("Try again closes it and opens a new, empty one");
+      expect(r.tauri.callsOf("pty_kill")).toEqual([]);
+      await again();
+      expect(r.tauri.callsOf("pty_kill").length).toBe(1);
     });
   });
 
@@ -774,8 +1007,10 @@ it("tells a chat that works never to end in silence, and which failures stop it"
   // Only a failed call of Connect's own stops a chat, not a failed command.
   for (const text of [worker, runMessage("reviewer", ""), taskInstructions]) {
     // A refused text is put right and sent once more, never round and round.
-    expect(text).toMatch(/If ply_connect refuses a text and says why, correct it and call once more\. If a ply_connect call fails in any other way .*stop and tell me\.$/);
+    expect(text).toMatch(/If ply_connect refuses a text and says why, correct it and call once more\. If the same text is refused again and it is a report, report one short line in its place, with the same stage( and verdict)?, and say that the rest is in this chat\. If that is refused too, or another text is refused again, or a ply_connect call fails in any other way .*stop and tell me\.$/);
     expect(text).not.toContain("If a call fails");
+    // A review completed without its verdict is refused.
+    expect(text.includes("with the same stage and verdict")).toBe(text === runMessage("reviewer", ""));
   }
 });
 

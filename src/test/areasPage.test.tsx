@@ -469,6 +469,17 @@ describe("Settings › Areas", () => {
     expect((await textbox("Site: Version files")).value).toBe("site/other.json");
   });
 
+  it("is no change to enter an area's fields and leave them as they were", async () => {
+    open([APP, { id: "site", name: "Site", path: "site" }]);
+    await editArea("Site");
+    for (const el of screen.getAllByRole("textbox")) {
+      fireEvent.focus(el);
+      fireEvent.keyDown(el, { key: "Enter" });
+      fireEvent.blur(el);
+    }
+    expect(screen.queryByRole("button", { name: /^(Publish|Save)/ })).toBeNull();
+  });
+
   it("writes the Version files as they are read once the field is left", async () => {
     open([APP, SITE]);
     await editArea("Site");

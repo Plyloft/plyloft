@@ -23,9 +23,14 @@
 //! ended detached one used since the last look is lost, and programs run as
 //! another user count when they end.
 
-use crate::process_table::{Listed, Processes, Usage, THE_SYSTEM};
+use crate::process_table::{Listed, Place, Processes, Usage, THE_SYSTEM};
 use crate::session_mark::{Mark, Told};
 use std::collections::{HashMap, HashSet};
+
+#[path = "process_doing.rs"]
+mod doing;
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+pub use doing::{run_by, Doing};
 
 /// The processes at one look.
 pub struct Table {
@@ -60,7 +65,17 @@ struct Seen {
     ppid: u32,
     /// `Origin::id`; 0 when not known.
     id: u64,
+    runs: Runs,
 }
+
+/// Which known tool a language's program runs: asked while it computes, a few
+/// times, since a tool can name itself a moment after it started.
+#[derive(Debug, Clone, Copy, Default)]
+struct Runs {
+    known: Option<Doing>,
+    asked: u8,
+}
+const ASKS: u8 = 3;
 
 /// One of another user: its time can't be read.
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +106,8 @@ pub struct Look {
     pub work: u64,
     pub memory: u64,
     pub programs: Vec<Program>,
+    /// What that work was for, where a program says it.
+    pub doing: Vec<(Doing, u64)>,
 }
 
 /// A session's processes, from one look to the next.
@@ -135,6 +152,8 @@ pub struct Around<'a, S: Processes> {
     pub since: u64,
     /// What the whole computer can do in that time.
     pub most: u64,
+    /// The person has the figures open: arguments are looked at only then.
+    pub watched: bool,
 }
 
 impl<S: Processes> Around<'_, S> {
@@ -200,11 +219,12 @@ impl Tree {
         self.count(now, unread, around)
     }
 
-    fn count<S: Processes>(&mut self, now: HashMap<u32, Seen>, unread: HashMap<u32, Unread>, around: &Around<S>) -> Look {
+    fn count<S: Processes>(&mut self, mut now: HashMap<u32, Seen>, unread: HashMap<u32, Unread>, around: &Around<S>) -> Look {
         let mut owed = self.already_counted(&now, &unread);
         let mut programs: HashMap<String, Program> = HashMap::new();
         let mut look = Look::default();
-        for (&pid, seen) in &now {
+        let mut doing: HashMap<Doing, u64> = HashMap::new();
+        for (&pid, seen) in &mut now {
             let (own, reaped) = match self.seen.get(&pid) {
                 Some(last) if last.usage.born == seen.usage.born => (
                     seen.usage.own.saturating_sub(last.usage.own),
@@ -225,12 +245,27 @@ impl Tree {
             look.work += work;
             look.memory += seen.usage.memory;
             if let Some(name) = around.system.name(pid) {
+                // Under a twentieth of a core nobody asks what it does.
+                if work > 0 && work.saturating_mul(20) >= around.since {
+                    let kind = doing::by_name(&name).or_else(|| {
+                        let runs = &mut seen.runs;
+                        if around.watched && runs.known.is_none() && runs.asked < ASKS && doing::is_a_language(&name) {
+                            runs.asked += 1;
+                            runs.known = around.system.runs(pid);
+                        }
+                        runs.known
+                    });
+                    if let Some(kind) = kind {
+                        *doing.entry(kind).or_default() += work;
+                    }
+                }
                 let program = programs.entry(name.to_lowercase()).or_insert_with(|| Program { name, ..Program::default() });
                 program.work += work;
                 program.memory += seen.usage.memory;
             }
         }
         look.programs = programs.into_values().collect();
+        look.doing = doing.into_iter().collect();
         self.seen = now;
         self.unread = unread;
         look
@@ -267,9 +302,10 @@ impl Tree {
         if how != Joins::Job && now.get(&listed.ppid).is_some_and(|parent| parent.usage.born > usage.born) {
             return false;
         }
-        let id = self.seen.get(&pid).filter(|last| last.usage.born == usage.born).map(|last| last.id);
-        let id = id.unwrap_or_else(|| around.system.origin(pid).map_or(0, |origin| origin.id));
-        now.insert(pid, Seen { usage, ppid: listed.ppid, id });
+        let last = self.seen.get(&pid).filter(|last| last.usage.born == usage.born);
+        let id = last.map_or_else(|| around.system.origin(pid).map_or(0, |origin| origin.id), |last| last.id);
+        let runs = last.map(|last| last.runs).unwrap_or_default();
+        now.insert(pid, Seen { usage, ppid: listed.ppid, id, runs });
         true
     }
 
@@ -472,6 +508,11 @@ impl Strays {
         self.known.iter().filter(|(_, known)| known.mark == Some(mark)).map(|(pid, _)| *pid).collect()
     }
 
+    /// Found by the last look.
+    fn has(&self, pid: u32) -> bool {
+        self.plyloft.seen.contains_key(&pid) || self.unplaced.seen.contains_key(&pid)
+    }
+
     /// After every session's look: (Plyloft's own, not known whose).
     pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>) -> (Look, Look) {
         let mut unplaced = Vec::new();
@@ -484,6 +525,51 @@ impl Strays {
             }
         }
         (self.plyloft.look_under(&plyloft, around, claimed), self.unplaced.look_under(&unplaced, around, claimed))
+    }
+}
+
+/// What runs beside Plyloft, by the app it belongs to: looked at only while
+/// the person reads the figures. Only programs of this user can be read, and
+/// only while they run; the rest stays without a name.
+#[derive(Default)]
+pub struct Outside {
+    seen: HashMap<u32, (Usage, Option<Place>)>,
+    looked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub place: Place,
+    /// `None` at the first look.
+    pub work: Option<u64>,
+    pub memory: u64,
+}
+
+impl Outside {
+    /// After every session's look and `strays`'.
+    pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>, strays: &Strays) -> Vec<Beside> {
+        let mut now = HashMap::new();
+        let mut all: HashMap<Place, (u64, u64)> = HashMap::new();
+        for p in around.table.all.iter().filter(|p| p.mine && p.pid != around.own_pid) {
+            if claimed.contains(&p.pid) || strays.has(p.pid) {
+                continue;
+            }
+            let Some(usage) = around.system.usage(p.pid) else { continue };
+            let last = self.seen.remove(&p.pid).filter(|(last, _)| last.born == usage.born);
+            let (before, place) = match last {
+                Some((last, place)) => (last.own, place),
+                None => (if around.is_new(p.pid) { 0 } else { usage.own }, around.system.place(p.pid)),
+            };
+            if let Some(place) = &place {
+                let (work, memory) = all.entry(place.clone()).or_default();
+                *work += usage.own.saturating_sub(before);
+                *memory += usage.memory;
+            }
+            now.insert(p.pid, (usage, place));
+        }
+        self.seen = now;
+        let looked = std::mem::replace(&mut self.looked, true);
+        all.into_iter().map(|(place, (work, memory))| Beside { place, work: looked.then_some(work), memory }).collect()
     }
 }
 

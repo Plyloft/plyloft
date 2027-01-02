@@ -48,6 +48,15 @@ assert.deepEqual(sessionBlockWords("claude", "usageLimit", "Add a nod function",
 });
 assert.deepEqual(sessionBlockWords("claude", "usageLimit", "Add a nod function", null).detail, "In “Add a nod function”");
 
+// 1.193.0: a conversation of another account, on the card and in the Inbox.
+const account = sessionBlocksFrom([{ key: "c1", workspaceId: "w", vendor: "claude", kind: "account" }]);
+assert.deepEqual(cardSessionBlock("c1", account), { vendor: "claude", kind: "account", resetsAt: null });
+const asked = waitingSessions({ tilesByWorkspace: {}, builders: {}, cardTitle: () => "Add a nod function", now: 1, sessionBlocks: account });
+assert.deepEqual(asked.map((s) => waitingWords(s)), [{
+  title: "Claude asks about the account",
+  detail: "In “Add a nod function” — Claude asks before it continues on another account. Choose “Copy to …” to go on here.",
+}]);
+
 // The Inbox: a stopped session waits whatever it printed, attached here or
 // not, one row per session, and its turn-over row is not a second one.
 const now = 1_000_000;

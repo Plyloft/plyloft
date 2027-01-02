@@ -239,6 +239,8 @@ export function tileQuestionRowWords(question: TileQuestion, resetsAt?: string |
       return lowerFirst(pausedLabel(resetsAt));
     case "bypass":
       return "asks to work without asking";
+    case "account":
+      return "asks about the account";
     default:
       return lowerFirst(SESSION_WORDS.asks);
   }

@@ -1,15 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { SidebarSlot } from "./SidebarSlot";
 import { ModeHeader } from "./ModeHeader";
 import { CBtn } from "./ui/primitives";
 import { ADD_PROJECT_LABEL, useAddProject } from "../store/addProjectStore";
+import { openArchived, useArchive } from "../store/archiveStore";
 import { platform } from "../lib/platform";
 import { TileGrid, TileGridEmpty } from "./TileGrid";
 import { KanbanBoard } from "./KanbanBoard";
 import { CardDetailPanel } from "./CardDetailPanel";
+import { useWallOpen } from "../store/wallOpen";
+import { ProjectsPage } from "./projectsPage/ProjectsPage";
+import { useFirstShown, useProjectsPage } from "../store/projectsPage";
+import { WallFirst } from "./wallPage/WallFirst";
+import { WallPage } from "./wallPage/WallPage";
 import { InboxPanel } from "./InboxPanel";
 import { ActivityView } from "./ActivityView";
+import { escapeFiles, useCodeBeside } from "../store/chatFiles";
 import { CodeModeHost } from "./CodeModeHost";
 import { LibraryModeHost } from "./library/LibraryModeHost";
 import { AllSkillsPage } from "./allSkills/AllSkillsPage";
@@ -17,6 +24,7 @@ import { WorkspaceSkeleton } from "./WorkspaceSkeleton";
 import { CentreErrorBoundary } from "./CentreErrorBoundary";
 import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { settleFocus } from "../lib/hiddenFocus";
+import { lastWasEnter } from "../lib/lastInput";
 import { nextFrameOrTimer } from "../lib/nextFrame";
 import type { ShellEnvInfo } from "../ipc";
 import type { Workspace } from "../store/workspaceStore";
@@ -97,6 +105,10 @@ export function NewWorkspaceShell({
   const selectedCardIds = useUi((s) => s.selectedCardId);
   // Skills hub H7 (R4): All skills, the first app-level centre page.
   const allSkillsOpen = useUi((s) => s.allSkillsOpen);
+  // Projects (the Wall): the other one.
+  const projectsOpen = useProjectsPage((s) => s.open);
+  const archived = useArchive((s) => s.projects.length);
+  const first = useFirstShown();
   const activeWs = activeId
     ? workspaces.find((w) => w.id === activeId) ?? null
     : null;
@@ -112,11 +124,24 @@ export function NewWorkspaceShell({
   // or terminal. Whenever the visible host changes, release a hidden focus
   // and give it back when its host returns (see `lib/hiddenFocus`). After
   // the commit, so the `.hidden` classes of this render are what is probed.
-  const releasedFocus = useRef<HTMLElement | null>(null);
+  const releasedFocus = useRef<readonly HTMLElement[]>([]);
+  // Card 2.2: the chats open on the Wall. The Terminals host stays where it is
+  // in the page; only its class says where it is drawn.
+  const openChats = useWallOpen((s) => (activeId ? s.byWorkspace[activeId] : undefined));
   const openCardId = activeId != null ? selectedCardIds[activeId] : null;
+  const page = `${activeId} ${activeMode} ${openCardId} ${allSkillsOpen} ${projectsOpen}`;
+  const settledPage = useRef(page);
+  const settledOn = useRef({ activeId, openCardId });
   useLayoutEffect(() => {
-    releasedFocus.current = settleFocus(releasedFocus.current);
-  }, [activeId, activeMode, openCardId, allSkillsOpen]);
+    // Only other chats beside on the Wall: who opens one gives it the keyboard
+    // itself, and not while a key is still held (`whenKeysUp`).
+    const was = settledOn.current;
+    // A card's page closed, or the project gone (archived, removed).
+    const closed = (was.activeId === activeId && was.openCardId && !openCardId) || (was.activeId && !workspaces.some((w) => w.id === was.activeId));
+    releasedFocus.current = settleFocus(releasedFocus.current, settledPage.current !== page && (closed && lastWasEnter() ? "closed" : true));
+    settledPage.current = page;
+    settledOn.current = { activeId, openCardId };
+  }, [activeId, activeMode, openCardId, openChats, allSkillsOpen, projectsOpen]);
 
   // Choosing another workspace (the switcher, a row of the stack) is leaving
   // All skills, as choosing a mode is (`setCenterMode`).
@@ -144,8 +169,10 @@ export function NewWorkspaceShell({
    * `warmed`, alongside its mount stage.
    */
   const [stickyHosts, setStickyHosts] = useState<Record<string, true>>({});
+  // Card 3.6: the files of a chat of the Wall open in Code's editor too.
+  const filesOnWall = useUi((s) => activeMode === "wall" && activeId != null && !!s.readingPanel[activeId]?.filesOf);
   const stickyMode =
-    activeMode === "code" || activeMode === "library" ? activeMode : null;
+    activeMode === "code" || activeMode === "library" ? activeMode : filesOnWall ? "code" : null;
   useEffect(() => {
     if (activeId == null || stickyMode == null) return;
     const key = `${activeId}:${stickyMode}`;
@@ -263,12 +290,20 @@ export function NewWorkspaceShell({
             {/* Skills hub H7: with All skills open every host below stays
                 mounted and is hidden by visibility (App.css), never
                 unmounted — no terminal or editor dies to a visit there. */}
-            <div className={`center-stage${allSkillsOpen ? " center-stage--app-page" : ""}`}>
+            <div className={`center-stage${allSkillsOpen || projectsOpen ? " center-stage--app-page" : ""}`}>
               {/* v1.113.0: with no workspace the stage had nothing to
                   draw — the only hint was the sidebar's one-liner. The
                   global modes (Inbox, Activity) still own the center
                   when chosen. */}
+              {first && (
+                <div className="center-mode-host center-mode-wall">
+                  <CentreErrorBoundary view="The first screen">
+                    <WallFirst />
+                  </CentreErrorBoundary>
+                </div>
+              )}
               {workspaces.length === 0 &&
+                !first &&
                 activeMode !== "inbox" &&
                 activeMode !== "activity" && (
                   <div className="center-mode-host center-empty">
@@ -286,17 +321,32 @@ export function NewWorkspaceShell({
                     >
                       {ADD_PROJECT_LABEL}…
                     </CBtn>
+                    {archived > 0 && (
+                      <CBtn tone="quiet" onClick={openArchived}>
+                        {`Archived projects (${archived})`}
+                      </CBtn>
+                    )}
                   </div>
                 )}
+              {/* The Wall (`behavior.wall`). No PTY and no editor
+                  of its own, so it mounts while it is shown. Before the
+                  Terminals host, which is drawn over it with a chat open. */}
+              {activeMode === "wall" && activeWs && !allSkillsOpen && !projectsOpen && (
+                <div className="center-mode-host center-mode-wall">
+                  <CentreErrorBoundary view="The Wall" resetKey={activeWs.id}>
+                    <WallPage key={activeWs.id} workspaceId={activeWs.id} />
+                  </CentreErrorBoundary>
+                </div>
+              )}
               {/* Terminals mode = today's stack, mounted regardless
                   of mode (CSS-hidden only) so every PTY survives. */}
               <div
                 className={`center-mode-host${
-                  activeMode === "terminals" ? "" : " hidden"
+                  activeMode === "terminals" ? "" : activeMode !== "wall" ? " hidden" : openChats ? " terminals-on-wall" : " terminals-on-wall terminals-on-wall--parked"
                 }`}
               >
                 <div className="tile-grid-stack">
-                  {warmed.size === 0 && !warming && <TileGridEmpty />}
+                  {warmed.size === 0 && !warming && !first && <TileGridEmpty />}
                   {[...warmed].map((id) => {
                     const ws = workspaces.find((w) => w.id === id);
                     if (!ws) return null;
@@ -383,22 +433,23 @@ export function NewWorkspaceShell({
               {[...warmed].map((id) => {
                 const ws = workspaces.find((w) => w.id === id);
                 if (!ws || !stickyHosts[`${id}:code`]) return null;
-                const visible = id === activeId && activeMode === "code";
                 return (
-                  <div
-                    key={`code-${id}`}
-                    className={`center-mode-host center-mode-sticky${
-                      visible ? "" : " hidden"
-                    }`}
-                  >
+                  <CodePlace key={`code-${id}`} workspaceId={id} active={id === activeId} page={activeMode === "code"}>
                     <CentreErrorBoundary view="Code" reach="code">
-                      <CodeModeHost workspaceId={ws.id} cwd={ws.cwd} />
+                      <CodeModeHost workspaceId={ws.id} cwd={ws.cwd} inView={id === activeId && !allSkillsOpen && !projectsOpen && activeMode === "code"} />
                     </CentreErrorBoundary>
-                  </div>
+                  </CodePlace>
                 );
               })}
               {/* Skills hub H7 (R4): All skills — app-level, over every
                   workspace host. No PTY, no editor: mounted while open. */}
+              {projectsOpen && (
+                <div className="center-mode-host center-mode-allskills center-mode-wall">
+                  <CentreErrorBoundary view="Projects">
+                    <ProjectsPage />
+                  </CentreErrorBoundary>
+                </div>
+              )}
               {allSkillsOpen && (
                 <div className="center-mode-host center-mode-allskills">
                   <CentreErrorBoundary view="All skills">
@@ -442,6 +493,31 @@ export function NewWorkspaceShell({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Esc there is the text's, a field's or a menu's. */
+const TAKES_ESC = '.cm-editor, input, textarea, [role="menu"]';
+
+/** Where a project's Code is drawn: its own page, or beside a chat of the Wall
+ *  (card 3.6). Always this element, so the editor is never mounted again. */
+function CodePlace({ workspaceId, active, page, children }: { workspaceId: string; active: boolean; page: boolean; children: ReactNode }) {
+  const beside = useCodeBeside(workspaceId);
+  const at = active && !page ? beside?.at : undefined;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !beside || (e.target as Element).closest(TAKES_ESC)) return;
+    e.preventDefault();
+    escapeFiles(workspaceId);
+  };
+  return (
+    <div
+      className={`center-mode-host center-mode-sticky${at ? " code-beside" : active && page ? "" : " hidden"}`}
+      style={at?.kind === "beside" ? { width: at.width } : undefined}
+      data-code-beside={at && (at.kind === "half" ? at.side : at.kind)}
+      onKeyDown={at ? onKeyDown : undefined}
+    >
+      {children}
     </div>
   );
 }

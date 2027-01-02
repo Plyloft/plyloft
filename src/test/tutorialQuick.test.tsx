@@ -17,7 +17,7 @@ import { HelpMenu, TutorialStatusRow } from "../components/tutorial/HelpMenu";
 import { QuickTourLayer } from "../components/tutorial/QuickTourLayer";
 import { TutorialLayer } from "../components/tutorial/TutorialLayer";
 import { useKanban } from "../store/kanbanStore";
-import { startTourTipsSubscription, stopQuickTourForTests, useQuickTour } from "../store/quickTourStore";
+import { endQuickTour, nextQuickMark, startQuickTour, startTourTipsSubscription, stopQuickTourForTests, useQuickTour } from "../store/quickTourStore";
 import { DEFAULT_SETTINGS, useSettings, type Settings } from "../store/settingsStore";
 import {
   startGuideFromSetup,
@@ -28,10 +28,15 @@ import {
 import { openCenterMode, useUi, type CenterMode } from "../store/uiStore";
 import { useWorkMode } from "../store/workModeStore";
 import { useWorkspaces } from "../store/workspaceStore";
+import { useTiles } from "../store/tileStore";
+import { useWallCopies } from "../store/wallCopies";
+import { showNewTeam, showWallMap } from "../store/wallMap";
+import { putWallChats } from "../store/wallOpen";
+import { inFrontOfTiles, showWallTiles } from "../store/wallTiles";
 import { MoreMenu, SplitButton } from "../components/ux/MoreMenu";
 import { Popover } from "../components/ux/Screen";
 import { BOARD_WS, boardCard, boardWorkspace } from "./boardFixtures";
-import { act, renderUi, screen, waitFor, within } from "./render";
+import { act, renderUi, screen, tauri, waitFor, within } from "./render";
 
 afterEach(() => {
   stopQuickTourForTests();
@@ -120,7 +125,8 @@ describe("Help › Take a 1-minute tour (§6.4)", () => {
     try {
       await startFromHelp(user);
       await waitFor(() => expect(coach().className).toContain("ux-tour--quick"));
-      expect(coach().contains(document.activeElement)).toBe(true);
+      // The mark takes the keyboard in an effect, after it is drawn.
+      await waitFor(() => expect(coach().contains(document.activeElement)).toBe(true));
       expect(() => unmount()).not.toThrow();
     } finally {
       HTMLElement.prototype.focus = was;
@@ -513,4 +519,56 @@ describe("first-visit tips (§6.5)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(record()?.seenSections ?? []).toEqual([]);
   });
+});
+
+it("with the Wall on: five marks, from the Wall to Help", async () => {
+  seed({ cards: [boardCard("one")] });
+  act(() => useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: true } } })));
+  const { user } = renderQuick();
+  await startFromHelp(user);
+  const seen: [string, CenterMode][] = [];
+  for (let i = 0; i < 5; i++) {
+    await waitFor(() => expect(coach().textContent).toContain(`Step ${i + 1} of 5`));
+    seen.push([["The Wall", "Start here", "The Board", "Inbox", "Help"].find((t) => within(coach()).queryByText(t)) ?? "", mode()!]);
+    await user.click(within(coach()).getByRole("button", { name: i === 4 ? "Done" : "Next" }));
+  }
+  expect(seen).toEqual([["The Wall", "wall"], ["Start here", "wall"], ["The Board", "board"], ["Inbox", "board"], ["Help", "board"]]);
+  expect(mode()).toBe("code");
+});
+
+it("with a chat, a Map or Copies in front, the tour shows the tiles and puts it back", async () => {
+  tauri().allowUnhandled();
+  tauri().fixture("settings_set", ({ settings }: Record<string, unknown>) => settings);
+  for (const what of ["chats", "map", "new team", "copies"] as const) {
+    seed({ cards: [boardCard("one")], mode: "wall" } as never);
+    act(() => {
+      useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: true } } }));
+      useUi.setState({ centerMode: { [BOARD_WS]: "wall" } });
+      useTiles.setState({ byWorkspace: { [BOARD_WS]: { tiles: [{ id: "x" }, { id: "y" }] } } } as never);
+      if (what === "chats") putWallChats(BOARD_WS, { open: ["x", "y"], used: ["y", "x"] });
+      if (what === "map") showWallMap(BOARD_WS, true);
+      if (what === "new team") showNewTeam(BOARD_WS, true);
+      if (what === "copies") useWallCopies.setState({ of: BOARD_WS, from: "k" });
+    });
+    const was = inFrontOfTiles(BOARD_WS);
+    expect(was, what).not.toBeNull();
+    act(() => startQuickTour());
+    expect(inFrontOfTiles(BOARD_WS), what).toBeNull();
+    for (let i = 0; i < 5; i++) act(() => nextQuickMark());
+    expect(mode()).toBe("wall");
+    expect(inFrontOfTiles(BOARD_WS), what).toEqual(was);
+    act(() => showWallTiles(BOARD_WS));
+  }
+  // A chat closed meanwhile isn't given back; one opened meanwhile stays.
+  for (const [then, open] of [["closes y", ["x"]], ["opens z", ["z"]]] as const) {
+    act(() => putWallChats(BOARD_WS, { open: ["x", "y"], used: ["y", "x"] }));
+    act(() => startQuickTour());
+    act(() => {
+      if (then === "closes y") useTiles.setState({ byWorkspace: { [BOARD_WS]: { tiles: [{ id: "x" }] } } } as never);
+      else putWallChats(BOARD_WS, { open: ["z"], used: ["z"] });
+      endQuickTour();
+    });
+    expect(inFrontOfTiles(BOARD_WS)?.chats?.open, then).toEqual(open);
+    act(() => showWallTiles(BOARD_WS));
+  }
 });

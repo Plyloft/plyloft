@@ -86,9 +86,9 @@ fn codex_from_npm_is_told_by_its_package_and_its_only_program() {
     let behind = found.behind.as_ref().unwrap();
     let inside = it.root().join("node_modules").join("@openai");
     assert!(behind.native.starts_with(crate::platform::canonicalize(&inside).unwrap()) && behind.native.ends_with("codex.exe"));
-    assert_eq!((behind.version.as_str(), behind.read.len()), (VERSION, 3));
+    assert_eq!((behind.version.as_deref().unwrap(), behind.read.len()), (VERSION, 3));
     let name = it.cmd.to_str().unwrap();
-    assert!(codex_from_npm(name, &it.path) && !through_another(name, &it.path));
+    assert!(behind_its_launcher(name, &it.path) && !through_another(name, &it.path));
     // No `node` where Windows looks for it.
     assert!(it.path.is_empty() || Identity::read(name, "").is_none());
     // The program beside the package, as npm may also put it.

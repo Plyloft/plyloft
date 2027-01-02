@@ -22,9 +22,8 @@ use crate::workspace::WorkspaceStore;
 const CARD_ID: &str = "card-pe";
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(args)
-        .current_dir(cwd)
         .output()
         .expect("spawn git");
     assert!(
@@ -608,9 +607,8 @@ fn the_press_refuses_over_another_git_operation_under_way() {
     let fx = Fixture::new(true);
     fx.land();
     let main = git(&fx.ws, &["rev-parse", "main"]);
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(&fx.wt)
         .args(["cherry-pick", &main])
-        .current_dir(&fx.wt)
         .output()
         .unwrap();
     assert!(!out.status.success(), "the cherry-pick conflicts");

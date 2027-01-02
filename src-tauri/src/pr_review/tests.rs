@@ -367,6 +367,7 @@ fn terminal_cards() -> Vec<KanbanCard> {
         "plyloft/card-z-b",
         false,
         1,
+        None,
     ));
     vec![theirs, mine, protected, plain]
 }

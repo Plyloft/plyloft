@@ -25,6 +25,9 @@ export function retryCanHelp(cause: unknown): boolean {
   // The backend says it in a typed mark (`path_gone.rs`); the words below
   // are only the fallback for an error that comes without one.
   if (markedPathGone(raw)) return false;
+  // Said inside git's own "not a git repository" by a tool that reads git's
+  // error as it is: the repository is there, and the link can be restored.
+  if (/link to its project has changed/.test(raw)) return true;
   return !/os error (?:2|3|267)\b|ENOENT|ENOTDIR|no such file or directory|cannot find the (?:file|path)|not a directory|not a git repository|workspace cwd does not exist|workspace not found/i.test(
     raw,
   );

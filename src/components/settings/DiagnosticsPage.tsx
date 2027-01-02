@@ -13,7 +13,9 @@ import {
   Section,
   StatusLine,
   usePageReading,
+  useLandingNonce,
 } from "../ux";
+import { WALL_ROW } from "../../lib/wallSettings";
 import { SettingsPage } from "./rows";
 import { ResetThisMac } from "./ResetPage";
 import {
@@ -105,9 +107,12 @@ const RESPONSIVENESS_POLL_MS = 5_000;
 export function DiagnosticsPage({
   scope,
   hiddenNote,
+  onWall = false,
 }: {
   scope: Scope;
   hiddenNote?: string | null;
+  /** Card 6.4: what needs fixing first, the rest behind one press. */
+  onWall?: boolean;
 }) {
   const licenceKeyStatus = useLicense((st) => st.info?.status ?? "none");
   const licenceKeyTeam = useLicense((st) => st.info?.teamRepo ?? null);
@@ -375,99 +380,55 @@ export function DiagnosticsPage({
     [activeWs, closeSettings, mac, openSettingsSection, refresh, watch],
   );
 
-  return (
-    <SettingsPage
-      entry="diagnostics"
-      scope={scope}
-      hiddenNote={hiddenNote}
-      lede="What Plyloft needs on this Mac, whether it's there, and what to do when something is slow or missing."
-      status={
-        report == null ? (
-          <StatusLine state="running">Plyloft is looking at your tools…</StatusLine>
-        ) : report.allRequiredOk ? (
-          <StatusLine state="done">Everything Plyloft cannot work without is here.</StatusLine>
-        ) : (
-          <StatusLine state="aborted">
-            {/* 1.176.1 walk 2: with Program folders set, Plyloft looks only
-                there, so that is what the line names. */}
-            {override
-              ? "Your Program folders don't find what Plyloft needs."
-              : "Something Plyloft cannot work without is missing — the rows below say which."}
-          </StatusLine>
-        )
-      }
-    >
-      {report?.probeError && (override || !isNoAiProbeError(report.probeError)) && (
-        <ErrorBlock
-          error={probeFailedError(report.probeError, override, isWindows(), override ? overrideReason : null)}
-          onAction={(id) => {
-            if (id === "reprobe") void reprobe({ withAuth: true });
-            // 1.176.1: straight to the row, which names its corrections.
-            else if (override) openSettingsSection("editor-terminals", { row: "Program folders", focus: true });
-            else openSettingsSection("shell");
-          }}
-        />
-      )}
-      <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <CopyButton label="Copy report" announce="Report copied" text={buildReport} />
-      </div>
-      {failure && (
+  const lookAgain = () => {
+    readResponsiveness();
+    setLookKey((k) => k + 1);
+    void reprobe({ withAuth: true });
+  };
+  // A link to one of the rows behind "Show everything" opens it.
+  const landing = useLandingNonce();
+  const [everything, setEverything] = useState(false);
+  useEffect(() => {
+    if (landing !== null) setEverything(true);
+  }, [landing]);
+  const needsFixing = rows.filter((row) => row.signal === "error" || row.signal === "warn");
+  const checkRows = (shown: DiagnosticRow[]) =>
+    shown.map((row) => (
+      <CheckRow
+        key={row.id}
+        row={row}
+        busy={busy === row.id}
+        waiting={watching[row.id] != null}
+        onTake={() => void take(row)}
+        onSecondary={
+          row.secondary ? () => void take(row, row.secondary ?? undefined) : undefined
+        }
+      />
+    ));
+  const wrongSettings = settingProblems.length > 0 && (
+      <Section title="Settings that can't work as written" scope="this-mac">
         <Group>
-          <Row kind="value" label="That step didn't start" hint={failure} error={failure} />
-        </Group>
-      )}
-      {/* Launch G3 (Challenger P3-7): a team key from before Plyloft
-          accounts is reported here, never used. */}
-      {licenceKeyStatus !== "none" && (
-        <StatusLine state="empty">
-          {`A team key from before Plyloft accounts is stored on this Mac${licenceKeyTeam ? `, naming ${licenceKeyTeam}` : ""}. It unlocks nothing: your plan comes from your Plyloft account.`}
-        </StatusLine>
-      )}
-
-      <Section title="What Plyloft needs" scope="this-mac" count={report ? readyLine(rows) : undefined}>
-        <Group>
-          {report == null ? (
-            <Row kind="value" label="Checking…" hint={checkingHint(override)} />
-          ) : (
-            rows.map((row) => (
-              <CheckRow
-                key={row.id}
-                row={row}
-                busy={busy === row.id}
-                waiting={watching[row.id] != null}
-                onTake={() => void take(row)}
-                onSecondary={
-                  row.secondary ? () => void take(row, row.secondary ?? undefined) : undefined
-                }
-              />
-            ))
-          )}
+          {settingProblems.map((p) => (
+            <Row
+              key={p.id}
+              kind="procedure"
+              label={p.label}
+              hint={p.reason}
+              action={
+                <CBtn
+                  tone={p.signal === "error" ? "strong" : "ghost"}
+                  onClick={() => openSettingsSection(p.open.section, { row: p.open.row, focus: true })}
+                >
+                  Open the setting
+                </CBtn>
+              }
+            />
+          ))}
         </Group>
       </Section>
-
-      {settingProblems.length > 0 && (
-        <Section title="Settings that can't work as written" scope="this-mac">
-          <Group>
-            {settingProblems.map((p) => (
-              <Row
-                key={p.id}
-                kind="procedure"
-                label={p.label}
-                hint={p.reason}
-                action={
-                  <CBtn
-                    tone={p.signal === "error" ? "strong" : "ghost"}
-                    onClick={() => openSettingsSection(p.open.section, { row: p.open.row, focus: true })}
-                  >
-                    Open the setting
-                  </CBtn>
-                }
-              />
-            ))}
-          </Group>
-        </Section>
-      )}
-
+    );
+  const allElse = (
+    <>
       <RepairGroup lookKey={lookKey} />
 
       {(responsiveness ||
@@ -538,11 +499,132 @@ export function DiagnosticsPage({
           </Group>
         </Section>
       )}
+    </>
+  );
 
-      <BuildCache onFailure={setFailure} />
-
-      <Section title="If you need to show someone" scope="this-mac">
+  return (
+    <SettingsPage
+      entry="diagnostics"
+      scope={scope}
+      hiddenNote={hiddenNote}
+      lede="What Plyloft needs on this Mac, whether it's there, and what to do when something is slow or missing."
+      status={
+        report == null ? (
+          <StatusLine state="running">Plyloft is looking at your tools…</StatusLine>
+        ) : report.allRequiredOk ? (
+          <StatusLine state="done">Everything Plyloft cannot work without is here.</StatusLine>
+        ) : (
+          <StatusLine state="aborted">
+            {/* 1.176.1 walk 2: with Program folders set, Plyloft looks only
+                there, so that is what the line names. */}
+            {override
+              ? "Your Program folders don't find what Plyloft needs."
+              : "Something Plyloft cannot work without is missing — the rows below say which."}
+          </StatusLine>
+        )
+      }
+    >
+      {report?.probeError && (override || !isNoAiProbeError(report.probeError)) && (
+        <ErrorBlock
+          error={probeFailedError(report.probeError, override, isWindows(), override ? overrideReason : null)}
+          onAction={(id) => {
+            if (id === "reprobe") void reprobe({ withAuth: true });
+            // 1.176.1: straight to the row, which names its corrections.
+            else if (override) openSettingsSection("editor-terminals", { row: "Program folders", focus: true });
+            else openSettingsSection("shell");
+          }}
+        />
+      )}
+      {!onWall && (
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <CopyButton label="Copy report" announce="Report copied" text={buildReport} />
+        </div>
+      )}
+      {failure && (
         <Group>
+          <Row kind="value" label="That step didn't start" hint={failure} error={failure} />
+        </Group>
+      )}
+      {/* Launch G3 (Challenger P3-7): a team key from before Plyloft
+          accounts is reported here, never used. */}
+      {licenceKeyStatus !== "none" && (
+        <StatusLine state="empty">
+          {`A team key from before Plyloft accounts is stored on this Mac${licenceKeyTeam ? `, naming ${licenceKeyTeam}` : ""}. It unlocks nothing: your plan comes from your Plyloft account.`}
+        </StatusLine>
+      )}
+
+      {onWall && (
+        <Group>
+          <Row
+            kind="procedure"
+            label={WALL_ROW.checkAgain}
+            hint={lookAgainHint(override)}
+            action={
+              <CBtn disabled={loading} onClick={lookAgain}>
+                {loading ? "Checking…" : WALL_ROW.checkAgain}
+              </CBtn>
+            }
+          />
+          <Row
+            kind="procedure"
+            label={WALL_ROW.setup}
+            hint="Goes through everything Plyloft needs, one step at a time."
+            action={<CBtn onClick={() => useSetup.getState().openSetup("rerun")}>Open setup</CBtn>}
+          />
+        </Group>
+      )}
+      {onWall && needsFixing.length > 0 && (
+        <Section title="Needs fixing" scope="this-mac">
+          <Group>{checkRows(needsFixing)}</Group>
+        </Section>
+      )}
+      {onWall && wrongSettings}
+      {onWall && !everything && (
+        <div className="ux-section-note-action">
+          <CBtn onClick={() => setEverything(true)}>Show everything</CBtn>
+        </div>
+      )}
+      {(!onWall || everything) && (
+        <>
+      <Section title={onWall ? "Ready" : "What Plyloft needs"} scope="this-mac" count={report ? readyLine(rows) : undefined}>
+        <Group>
+          {report == null ? (
+            <Row kind="value" label="Checking…" hint={checkingHint(override)} />
+          ) : (
+            checkRows(onWall ? rows.filter((row) => !needsFixing.includes(row)) : rows)
+          )}
+        </Group>
+      </Section>
+          {!onWall && wrongSettings}
+          {allElse}
+        </>
+      )}
+
+      {!onWall && <BuildCache onFailure={setFailure} />}
+
+      <Section title={onWall ? "To show someone" : "If you need to show someone"} scope="this-mac">
+        <Group>
+          {onWall && (
+            <Row
+              kind="procedure"
+              label="Copy report"
+              hint="What Plyloft found here, in words. Nothing is sent anywhere."
+              action={
+                <CBtn
+                  onClick={() =>
+                    void buildReport()
+                      .then((text) => navigator.clipboard.writeText(text))
+                      .then(
+                        () => pushToast({ kind: "info", title: "Report copied" }),
+                        (e) => pushErrorToast("Couldn't copy the report", e),
+                      )
+                  }
+                >
+                  Copy
+                </CBtn>
+              }
+            />
+          )}
           <Row
             kind="procedure"
             label="Reveal log folder"
@@ -574,23 +656,21 @@ export function DiagnosticsPage({
               </CBtn>
             }
           />
-          <Row
-            kind="procedure"
-            label="Look again, from scratch"
-            hint={lookAgainHint(override)}
-            action={
-              <CBtn
-                disabled={loading}
-                onClick={() => {
-                  readResponsiveness();
-                  setLookKey((k) => k + 1);
-                  void reprobe({ withAuth: true });
-                }}
-              >
-                {loading ? "Looking…" : "Look again"}
-              </CBtn>
-            }
-          />
+          {!onWall && (
+            <Row
+              kind="procedure"
+              label="Look again, from scratch"
+              hint={lookAgainHint(override)}
+              action={
+                <CBtn
+                  disabled={loading}
+                  onClick={lookAgain}
+                >
+                  {loading ? "Looking…" : "Look again"}
+                </CBtn>
+              }
+            />
+          )}
         </Group>
         {(report || responsiveness) && (
           <Details summary="Details">
@@ -606,7 +686,7 @@ export function DiagnosticsPage({
         )}
       </Section>
       {/* UX-9.3: Reset is no page of its own; it is this page's danger zone. */}
-      <ResetThisMac />
+      {!onWall && <ResetThisMac />}
     </SettingsPage>
   );
 }
@@ -790,7 +870,7 @@ function CheckRow({
  * there decides whether the cache is used; this says how big it got and throws
  * it away. The words are the row's own, unchanged.
  */
-function BuildCache({ onFailure }: { onFailure: (message: string | null) => void }) {
+export function BuildCache({ onFailure }: { onFailure: (message: string | null) => void }) {
   const activeId = useWorkspaces((s) => s.activeId);
   const [row, setRow] = useState<BuildCacheRowData | null>(null);
   const [busy, setBusy] = useState(false);

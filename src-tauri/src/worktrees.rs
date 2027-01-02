@@ -11,7 +11,7 @@
 //!
 //! Pruned worktrees are renamed into the `.trash/` of the root they live in,
 //! `<workspace_cwd>/.plyloft-worktrees/.trash/<card_id>-<unix_ms>/`, and
-//! `git worktree prune` is run so git forgets the moved tree. The
+//! git forgets the moved tree (`copy_git/forget.rs`). The
 //! branch itself is preserved; Cycle B's GC pass (`gc_trash`) reaps
 //! trash entries older than `TRASH_TTL_SECS`. `gc_trash` deletes no branch:
 //! N18's `branch_cleanup` sweep, run right after it, deletes the branch of a
@@ -41,6 +41,7 @@
 //! ([`SHARED_TARGET_DIR`]) instead of one per card; `build_cache` resets it
 //! for each run.
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -221,6 +222,13 @@ fn short_id_before_1175(card_id: &str) -> String {
     }
 }
 
+/// Every short id a card's branch may carry: today's, the one before 1.175.0,
+/// and the one before the `card-` of the id was left out.
+pub(crate) fn branch_short_ids(card_id: &str) -> [String; 3] {
+    let whole = card_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(SHORT_ID_LEN).collect();
+    [branch_short_id(card_id), short_id_before_1175(card_id), whole]
+}
+
 /// 1.175.0 (TM-2): the names a card's branch was made with before its short
 /// id changed — `<prefix>ghissue<d>-<slug>` for a GitHub Issues card, under
 /// the current prefix and each legacy one. Empty for every other card. A
@@ -388,7 +396,7 @@ fn cache_rel_paths(extra: &[String]) -> Vec<String> {
 }
 
 /// The copy of a card's index kept beside its trash entry:
-/// `.trash/<entry>.index`. `git worktree prune` deletes the worktree's admin
+/// `.trash/<entry>.index`. Forgetting the worktree deletes its admin
 /// directory, index included, and only that index knows what the card
 /// tracked (a file force-added under an ignored directory, say).
 fn trash_index_path(entry: &Path) -> PathBuf {
@@ -429,7 +437,7 @@ fn kept_marker(entry: &Path) -> PathBuf {
 /// as "unchanged".
 ///
 /// None of these commands consults `HEAD`, which is what makes the
-/// question answerable at all after `git worktree prune`: the entry's own
+/// question answerable at all once git forgot it: the entry's own
 /// HEAD went with its admin directory, and the common one belongs to the
 /// main checkout. They compare the kept index with the work tree, and the
 /// index matched that tree when the entry was staged.
@@ -451,7 +459,15 @@ fn changed_since_staging(
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     };
     let any = |args: &[&str]| lines(args).map(|out| out.split_whitespace().next().is_some());
-    if any(&["diff-files", "--name-only"])? || any(&["ls-files", "--others", "--exclude-standard"])?
+    // Not read by their own settings, so not known to be unchanged.
+    let submodule = |line: &str| {
+        line.starts_with("160000 ")
+            && line.split_once('\t').is_some_and(|(_, path)| entry.join(path).join(".git").symlink_metadata().is_ok())
+    };
+    if lines(&["ls-files", "--stage", "-z"])?.split('\0').any(submodule) {
+        return Some(true);
+    }
+    if any(&["diff-files", "--name-only", "--ignore-submodules=dirty"])? || any(&["ls-files", "--others", "--exclude-standard"])?
     {
         return Some(true);
     }
@@ -473,7 +489,7 @@ fn changed_since_staging(
 }
 
 /// Copy the index of the trashed checkout at `entry` beside it, while git
-/// still registers the checkout (before `git worktree prune`). Without the
+/// still registers the checkout (before it is forgotten). Without the
 /// copy, [`gc_trash`] leaves the entry's caches alone.
 fn keep_card_index(entry: &Path) {
     let kept = run_git(entry, &["rev-parse", "--path-format=absolute", "--git-path", "index"])
@@ -486,7 +502,7 @@ fn keep_card_index(entry: &Path) {
 }
 
 /// How git is asked about a checkout. A live worktree answers for itself. A
-/// trash entry can't (`git worktree prune` removed its admin directory), so
+/// trash entry can't (its admin directory went when git forgot it), so
 /// it is read as a work tree of the workspace's repository with the card's
 /// own index, kept beside it ([`keep_card_index`]). An entry without that
 /// copy has no view: nothing in it is judged disposable.
@@ -519,19 +535,17 @@ impl GitView {
     }
 
     fn output(&self, args: &[&str]) -> Option<std::process::Output> {
-        let mut cmd = crate::platform::git_command();
+        let (GitView::Checkout(dir) | GitView::Detached { work_tree: dir, .. }) = self;
+        let mut cmd = crate::platform::git_command(dir);
         match self {
-            GitView::Checkout(dir) => {
-                cmd.current_dir(dir);
-            }
+            GitView::Checkout(_) => {}
             GitView::Detached { git_dir, work_tree, index } => {
                 cmd.arg("--git-dir").arg(git_dir);
                 cmd.arg("--work-tree").arg(work_tree);
                 cmd.env("GIT_INDEX_FILE", index);
-                cmd.current_dir(work_tree);
             }
         }
-        cmd.args(args).output().ok()
+        cmd.git_args(args).output().ok()
     }
 
     /// True only when git ignores the directory `rel` and tracks nothing in
@@ -693,15 +707,14 @@ pub fn ensure_root_ignored(root: &Path) {
     }
 }
 
-fn branch_exists(workspace_cwd: &Path, branch: &str) -> bool {
-    crate::platform::git_command()
+pub(crate) fn branch_exists(workspace_cwd: &Path, branch: &str) -> bool {
+    crate::platform::git_command(workspace_cwd)
         .args([
             "show-ref",
             "--verify",
             "--quiet",
             &format!("refs/heads/{branch}"),
         ])
-        .current_dir(workspace_cwd)
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
@@ -841,9 +854,8 @@ pub(crate) fn resolve_commit(repo: &Path, rev: &str) -> Option<String> {
 }
 
 pub(crate) fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
-    crate::platform::git_command()
+    crate::platform::git_command(repo)
         .args(["merge-base", "--is-ancestor", ancestor, descendant])
-        .current_dir(repo)
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
@@ -1210,16 +1222,14 @@ fn run_bounded_git_in(
     fetches: &FetchRegistry,
     envs: &[(&str, &str)],
 ) -> Result<(), String> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo);
     for (key, value) in envs {
         cmd.env(key, value);
     }
     // OB-7b: every caller is a fetch or a push to origin — the workspace's
     // chosen GitHub account when the caller's scope has one.
     crate::github_account::apply_to_network_git(&mut cmd, repo).map_err(|words| format!("{label}: {words}"))?;
-    cmd.args(args)
-        .current_dir(repo)
-        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd.git_args(args).env("GIT_TERMINAL_PROMPT", "0");
     // GH #204 review 2: git's stdout is not read here, and an ssh
     // ControlPersist master that daemonises keeps the pipes in its own
     // session: a fetch or push that succeeded is never failed for that.
@@ -1544,14 +1554,13 @@ pub(crate) fn run_bounded_network_git_in(
     timeout: Duration,
     fetches: &FetchRegistry,
 ) -> Result<std::process::Output, BoundedFailure> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo);
     // OB-7b: the workspace's chosen GitHub account, when the caller's scope
     // has one (the `-c` helper override goes before the subcommand).
     crate::github_account::apply_to_network_git(&mut cmd, repo).map_err(BoundedFailure::Spawn)?;
     // R11 (Challenger): a push's stderr is read by the card's GitHub
     // classifier (`githubCause`), so git says it in English, as a fetch's.
-    cmd.args(args)
-        .current_dir(repo)
+    cmd.git_args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(FETCH_LOCALE);
     run_bounded_output_in(&mut cmd, timeout, fetches, StdoutUse::Ignored)
@@ -1766,10 +1775,10 @@ pub fn reuse_card_worktree(
 }
 
 /// N14 F8 (Challenger P2): the card records a branch whose worktree is gone
-/// — the folder deleted, the worktree pruned or left prunable, the Codex
+/// — the folder deleted, git's record of it gone or left behind, the Codex
 /// build's `<id>-b` folder missing. The branch still holds the work, so it
-/// is checked out again where the card's worktree lives (`git worktree
-/// prune`, then `git worktree add <dir> <branch>`, no `-b`). `created` is
+/// is checked out again where the card's worktree lives (that record
+/// forgotten, then `git worktree add <dir> <branch>`, no `-b`). `created` is
 /// true: the folder is new and the workspace's setup runs in it; `base` is
 /// `None` (the card keeps the one it records). `None` when the branch is gone
 /// or the folder is taken: the start then makes the card's worktree afresh.
@@ -1792,7 +1801,8 @@ pub fn reattach_card_branch(
     }
     // A worktree git still lists at a folder that is gone, or one holding
     // the branch elsewhere that is gone, would refuse the add.
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &path);
+    crate::copy_git::forget::branch(workspace_cwd, branch);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).ok()?;
     }
@@ -1834,7 +1844,7 @@ pub fn reattach_possible(
 /// its edits not yet committed included — as the card's worktree on
 /// `branch` again.
 ///
-/// `git worktree prune` removed the entry's admin directory when it went to
+/// Git forgot the entry, admin directory included, when it went to
 /// the Trash, so the entry can't be renamed back and used as it is. Instead:
 /// a fresh admin directory for `branch` is made with
 /// `git worktree add --no-checkout` at a scratch folder beside the card's
@@ -1882,7 +1892,8 @@ pub fn restore_card_copy_from_trash(
         .to_path_buf();
     fs::create_dir_all(&root).map_err(|e| format!("create {}: {e}", root.display()))?;
     ensure_root_ignored(&root);
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &dest);
+    crate::copy_git::forget::branch(workspace_cwd, branch);
     let scratch = root.join(format!(".restore-{card_id}-{}", now_unix_ms()));
     let scratch_str = scratch.to_str().ok_or("the scratch path is not UTF-8")?;
     run_git(workspace_cwd, &["worktree", "add", "--no-checkout", scratch_str, branch])
@@ -1890,7 +1901,7 @@ pub fn restore_card_copy_from_trash(
     let undo_scratch = || {
         let _ = run_git(workspace_cwd, &["worktree", "remove", "--force", scratch_str]);
         let _ = fs::remove_dir_all(&scratch);
-        let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+        crate::copy_git::forget::folder(workspace_cwd, &scratch);
     };
     if let Err(e) = crate::platform::rename(entry, &dest) {
         undo_scratch();
@@ -1915,7 +1926,6 @@ pub fn restore_card_copy_from_trash(
             log::warn!("worktrees: restore {card_id}: repair: {e}");
         }
     }
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
     let kept_index = trash_index_path(entry);
     let index_back = run_git(&dest, &["rev-parse", "--path-format=absolute", "--git-path", "index"])
         .ok()
@@ -2012,6 +2022,9 @@ pub(crate) fn ensure_worktree_from(
     let path = worktree_path_for_card(workspace_cwd, dir);
     let branch = branch.to_string();
 
+    if path.join(".git").symlink_metadata().is_ok() || worktree_registered(workspace_cwd, &path) {
+        crate::copy_git::may_start(&path)?;
+    }
     if path.exists() && worktree_registered(workspace_cwd, &path) {
         let head = run_git(&path, &["rev-parse", "--abbrev-ref", "HEAD"])
             .map_err(|e| format!("read HEAD of existing worktree: {e}"))?;
@@ -2041,6 +2054,7 @@ pub(crate) fn ensure_worktree_from(
         ));
     }
 
+    crate::copy_git::forget::make_room(workspace_cwd, &path, &branch)?;
     // SP-7 review: a leftover card branch under a legacy prefix is refused the
     // way the new name is — never a second branch for the same card.
     if branch_exists(workspace_cwd, &branch) {
@@ -2100,6 +2114,7 @@ pub fn ensure_variant_for_card(
     if path.exists() {
         return Err(format!("{} already exists; refusing to overwrite", path.display()));
     }
+    crate::copy_git::forget::make_room(workspace_cwd, &path, &branch)?;
     if branch_exists(workspace_cwd, &branch) {
         return Err(format!("branch {branch} already exists; refusing to overwrite"));
     }
@@ -2163,6 +2178,7 @@ pub fn ensure_for_pr_card(
     if path.exists() {
         return Err(format!("{} already exists; refusing to overwrite", path.display()));
     }
+    crate::copy_git::forget::make_room(workspace_cwd, &path, &branch)?;
     if branch_exists(workspace_cwd, &branch) {
         return Err(format!("branch {branch} already exists; refusing to overwrite"));
     }
@@ -2199,8 +2215,9 @@ pub fn remake_for_pr_card(
     }
     // The trashed checkout is no longer registered; a stale entry would
     // make git refuse the branch.
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &path);
     if let Some(branch) = branch.filter(|b| is_card_owned_branch(b) && branch_exists(workspace_cwd, b)) {
+        crate::copy_git::forget::branch(workspace_cwd, branch);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create worktrees dir: {e}"))?;
         }
@@ -2287,9 +2304,8 @@ pub fn merge_pr_head_into_card(worktree: &Path, head: &str, last_head: Option<&s
     if worktree_is_dirty(worktree)? {
         return Err("The card's worktree has uncommitted edits. Commit or discard them first.".into());
     }
-    let mut cmd = crate::platform::git_command();
-    cmd.args(["merge", "--no-ff", "--no-edit", "-m", "Merge the pull request's new commits", head])
-        .current_dir(worktree)
+    let mut cmd = crate::platform::git_command(worktree);
+    cmd.git_args(["merge", "--no-ff", "--no-edit", "-m", "Merge the pull request's new commits", head])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true");
     let failed = match run_bounded_output(&mut cmd, PR_MERGE_TIMEOUT) {
@@ -3105,9 +3121,8 @@ pub(crate) fn pending_operation(toplevel: &Path) -> Option<&'static str> {
 
 /// `git` against an alternate index file (our lock's contents).
 fn git_with_index(repo: &Path, index: &Path, args: &[&str]) -> Result<String, String> {
-    let out = crate::platform::git_command()
-        .args(args)
-        .current_dir(repo)
+    let out = crate::platform::git_command(repo)
+        .git_args(args)
         .env("GIT_INDEX_FILE", index)
         .output()
         .map_err(|e| format!("spawn git {}: {e}", args.join(" ")))?;
@@ -3437,9 +3452,8 @@ fn capitalise(words: &str) -> String {
 /// included: Details never shows a command that was not the one run.
 fn read_tree_refusal_output(toplevel: &Path, index: &Path, local: &str, remote: &str) -> String {
     let command = format!("git read-tree -m -u --dry-run {local} {remote}");
-    match crate::platform::git_command()
+    match crate::platform::git_command(toplevel)
         .args(["read-tree", "-m", "-u", "--dry-run", local, remote])
-        .current_dir(toplevel)
         .env("GIT_INDEX_FILE", index)
         .output()
     {
@@ -3562,9 +3576,8 @@ fn identical_to_remote(
         mode == "120000" && {
             let target = fs::read_link(toplevel.join(path))
                 .map_err(|e| format!("read link {path}: {e}"))?;
-            let out = crate::platform::git_command()
+            let out = crate::platform::git_command(toplevel)
                 .args(["cat-file", "blob", &blob])
-                .current_dir(toplevel)
                 .output()
                 .map_err(|e| format!("spawn git cat-file: {e}"))?;
             out.status.success() && out.stdout[..] == *crate::platform::os_bytes(target.as_os_str())
@@ -3945,8 +3958,8 @@ pub fn trash_untracked_then_sync_for(
     Ok(synced(asked.to_vec(), in_trash, false))
 }
 
-/// Move a card's worktree to `.trash/<card_id>-<unix_ms>/` and run
-/// `git worktree prune` so git forgets the moved tree. The branch is
+/// Move a card's worktree to `.trash/<card_id>-<unix_ms>/` and have git
+/// forget the moved tree. The branch is
 /// preserved: `gc_trash` never deletes a branch. A card that shipped,
 /// landed, merged or was archived records its branch and tip
 /// (`KanbanCard::branch_cleanup`), and N18's sweep
@@ -3954,6 +3967,8 @@ pub fn trash_untracked_then_sync_for(
 /// entry has expired.
 /// Its git-ignored build caches ([`strip_caches`], with the project's
 /// `cache_paths`) are removed first: the trash keeps work, not build output.
+///
+/// A copy whose work is only in it stays where it is (`copy_git::may_go`).
 ///
 /// Idempotent: missing or already-pruned worktrees return Ok(None).
 pub fn prune_for_card(
@@ -3975,6 +3990,10 @@ pub fn prune_worktree_at(
     cache_paths: &[String],
 ) -> Result<Option<PathBuf>, String> {
     let card_id = card_worktree_location(workspace_cwd, path)?;
+    // First: a copy that stays keeps its caches and its preview too.
+    if path.is_dir() {
+        crate::copy_git::may_go(path)?;
+    }
     // Try it (TI-2): the net behind every caller's own stop — no Try
     // session keeps running in a copy that is going away.
     crate::try_session::stop_in_dir(path, crate::try_session::TryStopReason::CopyRemoved);
@@ -3987,13 +4006,15 @@ pub fn prune_worktree_at(
                 freed.dirs,
                 freed.bytes
             );
+            // That took a while.
+            crate::copy_git::may_go(&path)?;
         }
     }
     let moved = move_to_trash(workspace_cwd, &path)?;
     if let Some(entry) = &moved {
         keep_card_index(entry);
     }
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &path);
     Ok(moved)
 }
 
@@ -4027,7 +4048,7 @@ pub fn card_worktree_location(workspace_cwd: &Path, path: &Path) -> Result<Strin
     Ok(name)
 }
 
-/// The move half of [`prune_for_card`]. Until `git worktree prune` runs,
+/// The move half of [`prune_for_card`]. Until it is forgotten,
 /// git still records the worktree at its old path and the moved checkout
 /// still works, so renaming it back restores it whole.
 fn move_to_trash(workspace_cwd: &Path, path: &Path) -> Result<Option<PathBuf>, String> {
@@ -4202,12 +4223,15 @@ pub fn is_own_worktree_root(path: &Path) -> bool {
 ///   ignored counts, so such a folder asks instead of going quietly.
 ///   `matching` is also the cheap mode: it collapses a wholly ignored
 ///   directory into one record instead of walking `node_modules`.
-/// - `--ignore-submodules=none` — `submodule.<name>.ignore` and
-///   `diff.ignoreSubmodules` otherwise hide a dirty submodule.
+/// - `--ignore-submodules` — `submodule.<name>.ignore` and
+///   `diff.ignoreSubmodules` otherwise hide a dirty submodule. In a copy
+///   each one that may hold work found nowhere else counts: it is read
+///   without going by its own settings (`copy_git`).
 /// - `-z` — a path containing a newline would otherwise read as two
 ///   changed files. A rename records the old path as a record of its
 ///   own, which is the same file, so it is not counted twice.
 pub fn dirty_file_count(worktree_path: &Path, cache_paths: &[String]) -> Result<u32, String> {
+    let copy = matches!(crate::copy_git::at(worktree_path), crate::copy_git::At::Copy(_));
     let status = run_git(
         worktree_path,
         &[
@@ -4216,11 +4240,11 @@ pub fn dirty_file_count(worktree_path: &Path, cache_paths: &[String]) -> Result<
             "-z",
             "--untracked-files=all",
             "--ignored=matching",
-            "--ignore-submodules=none",
+            if copy { "--ignore-submodules=dirty" } else { "--ignore-submodules=none" },
         ],
     )?;
     let caches = cache_rel_paths(cache_paths);
-    let mut count = 0u32;
+    let mut count = if copy { crate::copy_git::submodules_with_work_only_here(worktree_path)?.len() as u32 } else { 0 };
     let mut records = status.split('\0').filter(|r| !r.is_empty());
     while let Some(record) = records.next() {
         let code = record.as_bytes();
@@ -4257,6 +4281,9 @@ fn is_under_cache(path: &str, caches: &[String]) -> bool {
 /// question; this one counts dirt through [`dirty_file_count`], whose
 /// options no git setting can soften.
 fn delete_blocker(checkout: &Path, branch: &str, cache_paths: &[String]) -> Option<String> {
+    if crate::copy_git::at(checkout) == crate::copy_git::At::Changed {
+        return Some(crate::copy_git::CHANGED.to_string());
+    }
     match checked_out_branch(checkout) {
         Some(b) if b == branch => {}
         Some(b) => return Some(format!("its folder is on {b}, not {branch}")),
@@ -4507,7 +4534,7 @@ pub fn remove_card_worktree_at(
     remove_card_worktree_hooked(workspace_cwd, path, branch, expected_tip, disposal, cache_paths, &mut |_| {})
 }
 
-fn remove_card_worktree_hooked(
+pub(crate) fn remove_card_worktree_hooked(
     workspace_cwd: &Path,
     path: &Path,
     branch: Option<&str>,
@@ -4547,12 +4574,15 @@ fn remove_card_worktree_hooked(
     }
     let mut done = CardWorktreeRemoval::default();
     if !path.exists() {
-        let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+        crate::copy_git::forget::folder(workspace_cwd, &path);
         done.folder_removed = true;
         drop_card_branch(workspace_cwd, card_id, branch, branch_ref.as_deref(), pinned.as_deref(), &mut done);
         return Ok(done);
     }
     hook(PruneStep::BeforeMove);
+    // Read before the copy is judged. Moved, its submodules can't be read.
+    let submodules = || crate::copy_git::forget::repositories_at(workspace_cwd, &path);
+    let judged = if guarded { submodules().map_err(|e| format!("Plyloft couldn't read the submodules of this copy: {e}"))? } else { Vec::new() };
     if guarded {
         if let Some(why) = branch.and_then(|b| delete_blocker(&path, b, cache_paths)) {
             return Err(why);
@@ -4580,6 +4610,16 @@ fn remove_card_worktree_hooked(
         return Err(format!("{} is still on disk", path.display()));
     };
     hook(PruneStep::AfterMove);
+    // A commit that came meanwhile goes with the record git has of the copy.
+    if guarded && !submodules().is_ok_and(|now| now == judged) {
+        let why = move_back(card_id, &trash_path, &path, "its submodules changed while Plyloft was deleting it");
+        if trash_path.exists() {
+            keep_card_index(&trash_path);
+            return Err(why);
+        }
+        let _ = fs::remove_file(kept_marker(&trash_path));
+        return Err(crate::copy_git::may_go(&path).err().unwrap_or(why));
+    }
     if !guarded {
         // `Delete everything` is not judged later, so its entry only
         // gets the best-effort index copy every trash entry has had
@@ -4606,7 +4646,7 @@ fn remove_card_worktree_hooked(
         // will also never expire, and a kept `node_modules` would sit
         // there for good.
         keep_card_index(&trash_path);
-        let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+        crate::copy_git::forget::folder(workspace_cwd, &path);
         done.folder_removed = true;
         done.kept = Some(trash_path);
         done.kept_reason = Some(why);
@@ -4618,11 +4658,11 @@ fn remove_card_worktree_hooked(
     if let (true, Some(e)) = (guarded, done.branch_error.as_deref()) {
         return Err(move_back(card_id, &trash_path, &path, e));
     }
-    // The index is copied while git still registers the checkout: `git
-    // worktree prune` takes the admin directory with it, and without
+    // The index is copied while git still registers the checkout:
+    // forgetting it takes the admin directory with it, and without
     // that copy `gc_trash` can neither read the entry nor strip its
     // caches ([`keep_card_index`]).
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &path);
     done.folder_removed = true;
     // Last, once nothing can send the folder back: until here every
     // refusal restores it whole, and build output deleted from a
@@ -4700,9 +4740,8 @@ fn earn_reap_eligibility(
     let Some(pinned) = pinned else {
         return undo("there is no verified commit to check its index against".to_string());
     };
-    let verified = crate::platform::git_command()
-        .args(["diff-index", "--cached", "--quiet", pinned])
-        .current_dir(worktree)
+    let verified = crate::platform::git_command(worktree)
+        .git_args(["diff-index", "--cached", "--quiet", pinned])
         .env("GIT_INDEX_FILE", &kept)
         .status()
         .map(|s| s.success())
@@ -4737,7 +4776,7 @@ fn drop_card_branch(
         done.branch_removed = true;
         return;
     };
-    match run_git(workspace_cwd, &["update-ref", "-d", branch_ref, pinned]) {
+    match run_git(workspace_cwd, &["update-ref", "--no-deref", "-d", branch_ref, pinned]) {
         Ok(_) => done.branch_removed = true,
         Err(e) => {
             let e = format!("{branch} moved past what Plyloft checked ({})", e.trim());
@@ -4965,7 +5004,7 @@ fn merged_tip(
 
 /// Where [`prune_merged_card_worktrees_hooked`] calls its test seam.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PruneStep {
+pub(crate) enum PruneStep {
     /// First checks done; next are the tip and cleanliness re-checks and
     /// the move to trash.
     BeforeMove,
@@ -5054,6 +5093,14 @@ pub fn prune_merged_card_worktrees(
 /// on another branch (or detached), or it has uncommitted or untracked
 /// changes. `None` when it is a clean checkout of `branch`.
 fn checkout_blocker(checkout: &Path, branch: &str) -> Option<String> {
+    if crate::copy_git::at(checkout) == crate::copy_git::At::Changed {
+        return Some(crate::copy_git::CHANGED.to_string());
+    }
+    match crate::copy_git::submodules_with_work_only_here(checkout) {
+        Ok(inside) if inside.is_empty() => {}
+        Ok(inside) => return Some(format!("the submodule in {} may have work that is only in it", inside[0])),
+        Err(e) => return Some(format!("couldn't read its submodules: {e}")),
+    }
     match checked_out_branch(checkout) {
         Some(b) if b == branch => {}
         Some(b) => return Some(format!("its worktree is on {b}, not {branch}")),
@@ -5275,7 +5322,7 @@ fn prune_one_at_tip(
         return;
     }
     keep_card_index(&trash_path);
-    let _ = run_git(workspace_cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(workspace_cwd, &path);
     report.pruned.push(c.card_id.clone());
     report.trash_entries.push(PrunedWorktree {
         card_id: c.card_id.clone(),
@@ -5293,6 +5340,9 @@ pub struct PrunedWorktree {
     pub tip: String,
 }
 
+/// How long staging a whole copy may take.
+const STAGE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// Best-effort: in the given worktree path, run `git add -A && git commit`
 /// to capture any uncommitted edits. Returns Ok(()) when there is nothing
 /// to commit; only surfaces real errors. Used by ship.rs to flush the
@@ -5305,20 +5355,25 @@ pub fn commit_pending_in_worktree(
     if !worktree_path.exists() {
         return Err(format!("worktree path {} not found", worktree_path.display()));
     }
+    // Before anything is staged: only its own branch takes the commit.
+    crate::copy_git::own_branch(worktree_path)?;
     // R8: the index as it was, so a refused or stopped commit puts it back
     // (no write-tree while a merge leaves entries unmerged: then the merge's
     // own index is left as git has it).
     let merging = run_git(worktree_path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
     let before = if merging { None } else { run_git(worktree_path, &["write-tree"]).ok() };
-    // Ignore add-stage errors — `git add -A` only fails on truly broken
-    // working trees, and we'll catch that on the next git call anyway.
-    let _ = run_git(worktree_path, &["add", "-A"]);
+    // Said, not left for the commit: what wasn't staged would be left out.
+    if let Err(e) = crate::copy_git::add_all(worktree_path, None, STAGE_TIMEOUT) {
+        if let Some(tree) = before {
+            let _ = run_git(worktree_path, &["read-tree", tree.trim()]);
+        }
+        return Err(e);
+    }
     // R8: nothing staged, nothing to commit — and no hook is run for it
     // (git runs `pre-commit` before it finds there is nothing).
     if !merging
-        && crate::platform::git_command()
-            .args(["diff", "--cached", "--quiet"])
-            .current_dir(worktree_path)
+        && crate::platform::git_command(worktree_path)
+            .git_args(["diff", "--cached", "--quiet"])
             .status()
             .is_ok_and(|s| s.success())
     {
@@ -5336,6 +5391,16 @@ pub fn commit_pending_in_worktree(
             })
         }
     }
+}
+
+/// [`commit_pending_in_worktree`] before a copy goes to the trash. `Err`: it
+/// stays where it is, its work being in no commit.
+pub fn save_before_trash(path: &Path, message: &str) -> Result<(), String> {
+    // A folder left behind that is no checkout has nothing to commit.
+    if path.join(".git").symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    commit_pending_in_worktree(path, message)
 }
 
 /// True when the worktree has anything `commit_pending_in_worktree` would
@@ -5382,10 +5447,9 @@ pub fn content_tree_sha(worktree_path: &Path) -> Result<String, String> {
     // A missing index (fresh repo) is fine: `add -A` builds one from scratch.
     let _ = fs::copy(&index, &scratch);
     let git = |args: &[&str]| -> Result<String, String> {
-        let output = crate::platform::git_command()
-            .args(args)
+        let output = crate::platform::git_command(worktree_path)
+            .git_args(args)
             .env("GIT_INDEX_FILE", &scratch)
-            .current_dir(worktree_path)
             .output()
             .map_err(|e| format!("spawn git {}: {e}", args.join(" ")))?;
         if !output.status.success() {
@@ -5397,7 +5461,7 @@ pub fn content_tree_sha(worktree_path: &Path) -> Result<String, String> {
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     };
-    git(&["add", "-A"]).and_then(|_| git(&["write-tree"]))
+    crate::copy_git::add_all(worktree_path, Some(&scratch), STAGE_TIMEOUT).and_then(|_| git(&["write-tree"]))
 }
 
 /// Run `git merge --squash <branch>` from `workspace_cwd`. Stages the
@@ -6122,35 +6186,28 @@ mod tests {
 
     fn git_init_with_commit(dir: &Path, branch: &str) {
         // Best-effort: skip the test if git isn't on PATH (CI sandboxes).
-        let st = crate::platform::git_command()
+        let st = crate::platform::git_command(dir)
             .args(["init", "-b", branch])
-            .current_dir(dir)
             .status();
         assert!(st.map(|s| s.success()).unwrap_or(false), "git init -b failed");
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["config", "user.email", "test@atelier.test"])
-            .current_dir(dir)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["config", "user.name", "atelier-test"])
-            .current_dir(dir)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["config", "commit.gpgsign", "false"])
-            .current_dir(dir)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["config", "core.autocrlf", "false"])
-            .current_dir(dir)
             .status();
         fs::write(dir.join("README.md"), "init\n").unwrap();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["add", "README.md"])
-            .current_dir(dir)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(dir)
             .args(["commit", "-m", "init"])
-            .current_dir(dir)
             .status();
     }
 
@@ -6219,9 +6276,8 @@ mod tests {
     fn ensure_for_card_rejects_branch_collision() {
         let tmp = tempfile::tempdir().unwrap();
         git_init_with_commit(tmp.path(), "main");
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(tmp.path())
             .args(["branch", "plyloft/card-card1-title"])
-            .current_dir(tmp.path())
             .status();
         let err = ensure_for_card(tmp.path(), "card1", "title", "main").unwrap_err();
         assert!(err.contains("already exists"), "got {err:?}");
@@ -6276,13 +6332,11 @@ mod tests {
         let r = ensure_for_card(tmp.path(), "card1", "T", "main").unwrap();
         // Make a commit in the worktree that isn't on main yet.
         fs::write(r.worktree_path.join("new.txt"), "hello\n").unwrap();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(&r.worktree_path)
             .args(["add", "new.txt"])
-            .current_dir(&r.worktree_path)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(&r.worktree_path)
             .args(["commit", "-m", "add new.txt"])
-            .current_dir(&r.worktree_path)
             .status();
         let merged = branch_is_merged_into(tmp.path(), &r.branch_name, "main").unwrap();
         assert!(!merged, "branch should not be merged into main yet");
@@ -6439,9 +6493,8 @@ mod tests {
     // ── Cards start from the fetched default branch ──────────────────
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(args)
-            .current_dir(dir)
             .output()
             .expect("spawn git");
         assert!(
@@ -7639,9 +7692,8 @@ mod tests {
         let mut racer_succeeded = None;
         let out = fast_forward_local_hooked(&ws, "main", &mut || {
             racer_succeeded = Some(
-                crate::platform::git_command()
+                crate::platform::git_command(&ws)
                     .args(["checkout", "-q", "-b", "racer"])
-                    .current_dir(&ws)
                     .status()
                     .unwrap()
                     .success(),
@@ -7725,9 +7777,8 @@ mod tests {
         let (_tmp, ws, other) = two_machine_fixture();
         let old = git(&ws, &["rev-parse", "main"]);
         // Stops after replaying the root commit, leaving the rebase open.
-        let stopped = crate::platform::git_command()
+        let stopped = crate::platform::git_command(&ws)
             .args(["rebase", "-q", "--force-rebase", "--root", "--exec", "exit 1"])
-            .current_dir(&ws)
             .status()
             .unwrap();
         assert!(!stopped.success(), "fixture: the rebase must stop");
@@ -9931,10 +9982,9 @@ bring its work back, before starting the card again."
         git_init_with_commit(ws, "main");
         commit_file(ws, "one.txt");
         commit_file(ws, "two.txt");
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(ws)
             .args(["rebase", "-i", "HEAD~1"])
             .env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 's/^pick/edit/'")
-            .current_dir(ws)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

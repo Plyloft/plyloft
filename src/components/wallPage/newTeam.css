@@ -1,0 +1,175 @@
+/* A team before it starts, in its Map's own places (teamMap.css): only what
+   it writes and chooses is here. Colours and sizes are ../wall/wall.css's. */
+/* All of it scrolls, so a chat's menu isn't cut by the lanes; what is agreed
+   and Start stay in sight. */
+.wall-new {
+  overflow: auto;
+}
+.wall-new > :is(.wall-map-top, .wall-map-lanes) {
+  flex: none;
+  overflow: visible;
+}
+.wall-new-goal > span {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 20px;
+  font-weight: var(--wall-strong);
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+.wall-new-text {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 30vh;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-tile);
+  color: var(--wall-ink);
+  font: inherit;
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+}
+.wall-new-text::placeholder {
+  color: var(--wall-soft);
+  opacity: 1;
+}
+.wall-new-text:focus-visible {
+  outline: 1px solid var(--wall-ink);
+  outline-offset: -1px;
+}
+.wall-new-whole {
+  max-height: none;
+  resize: none;
+  overflow: auto;
+}
+/* What one chat does, where the orchestrator proposed it. */
+.wall-map-tile > .wall-new-task {
+  display: block;
+  width: calc(100% - var(--wall-mark) - var(--wall-gap));
+  margin: 8px 0 0 calc(var(--wall-mark) + var(--wall-gap));
+  padding: 6px 10px;
+  font-size: inherit;
+  line-height: var(--wall-text-line);
+}
+/* Its name, and what it runs on at the end, or under it where both don't fit:
+   nothing here is cut. */
+.wall-new-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--wall-gap);
+  margin: -6px -8px -6px 0;
+  min-height: var(--wall-act-h);
+}
+.wall-new-head > h3 {
+  flex: 1 0 auto;
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--wall-strong);
+}
+.wall-new-head .wall-act {
+  max-width: 100%;
+  padding-inline: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.wall-new-head > .wall-new-on {
+  padding-right: 8px;
+}
+.wall-new-on {
+  min-width: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+.wall-new-does,
+.wall-new-asks > p {
+  margin: 4px 0 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+.wall-map-tile > :is(.wall-new-does, .wall-new-asks) {
+  margin-left: calc(var(--wall-mark) + var(--wall-gap));
+}
+.wall-new :is(.wall-new-asks, .wall-new-agree):focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 2px;
+}
+.wall-new-asks > p {
+  color: var(--wall-ink);
+}
+.wall-new-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: start;
+  gap: 4px var(--wall-gap);
+  color: var(--wall-soft);
+}
+/* What it will do and what is agreed, always whole, with Start beside it. */
+.wall-new-foot {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  margin-top: auto;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--wall-line);
+  background: var(--wall-tile);
+}
+.wall-new-foot > p,
+.wall-new-agree > p {
+  margin: 8px 0 0;
+  color: var(--wall-soft);
+}
+.wall-new-foot > .wall-new-asks {
+  max-height: 34vh;
+  overflow: auto;
+  margin-bottom: 14px;
+}
+.wall-new-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--wall-gap);
+}
+.wall-new-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 24px;
+}
+.wall-new-agree {
+  flex: 1 1 420px;
+}
+/* Only this scrolls: who receives what is never out of sight. */
+.wall-new-more {
+  max-height: 18vh;
+  overflow: auto;
+}
+.wall-new-agree > .wall-receives {
+  margin-top: 8px;
+}
+.wall-new-agree > .wall-fold {
+  min-height: 0;
+  padding: 6px 0;
+}
+.wall-new-go > .wall-act {
+  margin-left: auto;
+}
+.wall-new-limits {
+  display: grid;
+  gap: 16px;
+}
+.wall-new-two {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--wall-gap);
+  margin-top: 8px;
+}
+/* A narrow page: one column, as its Map (teamMap.css). */
+@container wall-map (max-width: 940px) {
+  .wall-map-lanes > .wall-new-add {
+    grid-area: auto !important;
+  }
+}

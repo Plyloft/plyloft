@@ -351,6 +351,16 @@ describe("the Board's header", () => {
     );
   });
 
+  it.each(["{Escape}", "A card{Enter}"])("gives the keyboard back to New card after %s", async (keys) => {
+    act(() => seedBoard([boardCard("draft", { title: "Existing" })]));
+    const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />);
+    r.tauri.allowUnhandled();
+    r.tauri.fixture("kanban_card_create", () => boardCard("made", { title: "A card" }));
+    await r.user.click(screen.getByRole("button", { name: "New card" }));
+    await r.user.type(await screen.findByRole("textbox", { name: "New card title" }), keys);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New card" })));
+  });
+
   // SP-1 walk: back from the List to the columns, an empty "New card
   // title" field opened by itself — the columns remount and the earlier
   // New card's request was still counted. A request opens the field once.

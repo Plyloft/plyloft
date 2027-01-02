@@ -387,6 +387,7 @@ pub(crate) fn inject_session(
     session_cwd: Option<&Path>,
     interactive: bool,
 ) -> Result<SessionInjection, String> {
+    crate::codex_home::before_resume(&args);
     let Some(context) = context else {
         return Ok(SessionInjection {
             args,
@@ -911,10 +912,9 @@ mod tests {
     }
 
     fn git_out(dir: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
             .args(args)
-            .current_dir(dir)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1114,6 +1114,11 @@ mod tests {
         let pty = include_str!("pty.rs");
         assert_eq!(pty.matches("crate::mcp_launch::inject_session(").count(), 3);
         assert_eq!(pty.matches("cwd.as_deref().map(std::path::Path::new),").count(), 3);
+        // Where a resumed Codex conversation gets its lost link back, before
+        // anything is built for it.
+        let own = include_str!("mcp_launch.rs");
+        let body = &own[own.find("pub(crate) fn inject_session(").unwrap()..];
+        assert!(body.find("codex_home::before_resume(&args);").unwrap() < body.find("let Some(context)").unwrap());
         // And the Builder starts Claude in the worktree.
         let builder = include_str!("builder.rs");
         assert!(builder.contains("Some(worktree.clone()),\n            Some(knowledge_mcp),"));

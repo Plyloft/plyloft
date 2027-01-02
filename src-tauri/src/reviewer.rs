@@ -349,7 +349,7 @@ impl ReviewSlots {
 /// before the worktree's own cleanup (`DetachedReadWorktree`'s drop) ran.
 /// At the next launch each worktree of a review that was still running is
 /// removed from its repository (`git worktree remove --force`, then
-/// `prune`) and from disk, whatever its age: it belongs to this profile's
+/// its record) and from disk, whatever its age: it belongs to this profile's
 /// own records, so no other Plyloft is reading it. Only a direct child of
 /// `root` is touched.
 pub(crate) fn retire_interrupted_worktrees(root: &Path, trees: &[(PathBuf, PathBuf)]) {
@@ -384,7 +384,7 @@ pub(crate) fn retire_interrupted_worktrees_with(
             let _ = fs::remove_file(&link);
         }
         if source.is_dir() {
-            let _ = git(source, &["worktree", "prune"]);
+            crate::copy_git::forget::folder(source, tree);
         }
         log::info!("reviewer: retired the worktree of a review a quit interrupted: {tree_str}");
     }
@@ -726,6 +726,9 @@ pub fn run_review(
     on_retry: &dyn Fn(RetryEvent),
     // 1.169.0 (A3): a "Retry on…" of this review: its model, this once.
     model_override: Option<crate::settings::ModelChoice>,
+    // Where a Claude review runs (`card_accounts::for_review`): every pass
+    // of it on the same one. `None`: Main.
+    account: Option<String>,
 ) -> Result<ReviewerView, String> {
     if !matches!(provider, Provider::Claude | Provider::Codex) {
         return Err("reviewer provider must be Claude or Codex".into());
@@ -897,6 +900,7 @@ pub fn run_review(
         prior_ledger.as_ref(),
         &schema_path,
         on_retry,
+        account.as_deref(),
     );
     let mut settle: Option<LedgerSettle> = None;
     match result {
@@ -1294,6 +1298,7 @@ fn run_review_inner(
     ledger: Option<&crate::review_ledger::CardLedger>,
     schema_path: &Path,
     on_retry: &dyn Fn(RetryEvent),
+    account: Option<&str>,
 ) -> Result<ReviewOutcome, String> {
     // 1.175.0 (B3 round 2): an issue's title is its author's text; in the
     // Reviewer's own sentences the card is its issue's number.
@@ -1515,6 +1520,7 @@ fn run_review_inner(
                 model,
                 timeout_secs,
                 schema,
+                account,
             )
         },
         || {
@@ -1642,6 +1648,7 @@ fn run_pass(
     model: &crate::settings::ModelChoice,
     timeout_secs: u64,
     schema: Option<&Path>,
+    account: Option<&str>,
 ) -> crate::review_passes::PassRun {
     let objective = match pass_label {
         Some(label) => format!("Review card: {card_title} ({label})"),
@@ -1660,6 +1667,7 @@ fn run_pass(
         args,
         timeout_secs,
         &objective,
+        account,
     )
 }
 
@@ -1686,6 +1694,7 @@ pub(crate) fn run_read_only_pass(
     model: &crate::settings::ModelChoice,
     timeout_secs: u64,
     objective: &str,
+    account: Option<&str>,
 ) -> crate::review_passes::PassRun {
     let args = reviewer_argv(provider, prompt, isolated, model, None);
     run_collected_pass(
@@ -1700,6 +1709,7 @@ pub(crate) fn run_read_only_pass(
         args,
         timeout_secs,
         objective,
+        account,
     )
 }
 
@@ -1718,6 +1728,7 @@ fn run_collected_pass(
     args: Vec<String>,
     timeout_secs: u64,
     objective: &str,
+    account: Option<&str>,
 ) -> crate::review_passes::PassRun {
     let knowledge = match crate::mcp_launch::KnowledgeMcpContext::new(
         app,
@@ -1761,9 +1772,8 @@ fn run_collected_pass(
             run_id: None,
             retention_class: RetentionClass::Unattended,
             objective: Some(objective.to_string()),
-            // 1.179.0: a Claude pass starts on the account new sessions
-            // start on now (nothing of a review is resumed later).
-            account: crate::ai_accounts::for_new_session(app, provider),
+            // Decided once, before the review (nothing of it is resumed later).
+            account: account.map(str::to_string),
         },
         timeout_secs,
     ) {

@@ -5,7 +5,7 @@ import {
   templatesList,
   templatesUpdate,
   type UserTemplate,
-} from "../ipc";
+} from "../lib/templatesIpc";
 
 type TemplatesState = {
   userTemplates: UserTemplate[];

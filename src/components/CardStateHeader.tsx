@@ -118,6 +118,8 @@ export type SecondaryAction = {
   title?: string;
   disabled?: boolean;
   onAction: () => void;
+  /** It stops something: never the button that leads. */
+  stops?: boolean;
   /** A small mark after the label (the plan mark, such as "Team"). */
   badge?: string;
   /** Its tour anchor (TUTORIAL_SPEC §4.3), when the tour points at it. */

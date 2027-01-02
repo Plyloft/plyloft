@@ -318,7 +318,7 @@
   flex: none;
   border-radius: 50%;
 }
-.ux-connect-graph-node-status[data-tone="ready"] i {
+.ux-connect-graph-node-status[data-tone="ok"] i {
   background: var(--ok);
 }
 .ux-connect-graph-node-status[data-tone="attention"],

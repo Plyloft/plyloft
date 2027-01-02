@@ -6,7 +6,7 @@ import { modelDetailWords, modelLabel, type AgentVendor } from "./roleModels";
 // choose is the catalog's, as for a card.
 
 export const vendorOf = (p: Provider): AgentVendor => (p === "Codex" ? "codex" : "claude");
-export const samePick = (a: RunPick, b: RunPick) => a.provider === b.provider && (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "");
+export const samePick = (a: RunPick, b: RunPick) => a.provider === b.provider && (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "") && (a.account ?? "") === (b.account ?? "");
 export const asSetIn = (p: Provider) => `As you set it in ${p}`;
 
 export const labelOf = (catalog: ModelCatalog, p: Provider, model: string) => catalogModel(catalog, vendorOf(p), model)?.label || model;
@@ -34,13 +34,19 @@ function stillThere(catalog: ModelCatalog, p: Provider, model: string): boolean 
   return !!known && !known.unlisted && (!known.hidden || !latestPerFamily([...offered, model]).includes(model));
 }
 
-/** Why this chat can't start as chosen, and what to do. Until the catalog was read there is
- *  nothing to judge by: the backend looks once more at Start. */
-export function pickTrouble(catalog: ModelCatalog, pick: RunPick, who: string): string | null {
+/** What of it can't run as chosen. Until the catalog was read there is nothing
+ *  to judge by: the backend looks once more at Start. */
+export function modelTrouble(catalog: ModelCatalog, pick: RunPick): "model" | "effort" | null {
   const vendor = vendorOf(pick.provider);
   if (!pick.model || !catalog[vendor].models.length) return null;
-  const name = labelOf(catalog, pick.provider, pick.model);
-  if (!stillThere(catalog, pick.provider, pick.model)) return `${name} isn’t available now. Choose another model for ${who}.`;
+  if (!stillThere(catalog, pick.provider, pick.model)) return "model";
   const fit = effortFit(catalog, vendor, pick.model, pick.effort);
-  return fit === "unsupported" || fit === "cli" ? `${name} can’t run with ${pick.effort} effort now. Choose another effort for ${who}.` : null;
+  return fit === "unsupported" || fit === "cli" ? "effort" : null;
+}
+/** Why this chat can't start as chosen, and what to do. */
+export function pickTrouble(catalog: ModelCatalog, pick: RunPick, who: string): string | null {
+  const wrong = modelTrouble(catalog, pick);
+  const name = pick.model && labelOf(catalog, pick.provider, pick.model);
+  return !wrong ? null : wrong === "model" ? `${name} isn’t available now. Choose another model for ${who}.`
+    : `${name} can’t run with ${pick.effort} effort now. Choose another effort for ${who}.`;
 }

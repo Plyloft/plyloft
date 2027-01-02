@@ -1,3 +1,4 @@
+import { TRADEMARKS } from "../../lib/trademarks";
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { CBtn, Details, Group, Row, RowValue, Section, StatusLine } from "../ux";
@@ -90,7 +91,7 @@ export function ProfilePage({
             kind="value"
             label="Trademarks"
             readOnly
-            hint="Claude and Claude Code are trademarks of Anthropic, PBC; ChatGPT and Codex are trademarks of OpenAI; GitHub is a trademark of GitHub, Inc.; Git is a trademark of Software Freedom Conservancy. Plyloft is not affiliated with or endorsed by them."
+            hint={TRADEMARKS}
           />
         </Group>
         <Details summary="Details">

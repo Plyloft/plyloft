@@ -40,6 +40,8 @@ export interface TileScreenNow {
   decision: boolean | null;
   /** Codex's transcript search is drawn over the composer. */
   overlay: boolean;
+  /** Codex only: its start screen (`codexScreenFacts`), with nothing said yet. */
+  startScreen?: boolean;
   /** Claude only: the screen proves the last turn is over (`claudeTurnOver`);
    *  null for Codex or when the screen can't say. */
   turnOver?: boolean | null;
@@ -209,7 +211,8 @@ export function liveScreenFacts(
     draft: box.textUnder ? true : emptyNow && !box.byCells ? false : cells ? inputRowHasDraft(cells) : null,
     // Round 9: Claude's box drawn with a turn running on screen — at 35
     // columns its footer's words are cut (`· es…`) where the probe can't read them.
-    working: vendor === "claude" && box.running === true ? true : liveWorking(probe),
+    // Codex: its sandbox is being set up, without a word of a turn.
+    working: box.running === true ? true : liveWorking(probe),
     // A numbered menu is never an idle box: the decision matcher and the
     // choice-menu shape both count.
     decision:
@@ -268,7 +271,8 @@ export interface BoxProof {
    *  just started looks so, as does a prompt Esc took back. Never proof that
    *  the box is idle after a turn (`compareView.openTurnStale`). */
   promptLast?: boolean;
-  /** Round 9, Claude: its box is drawn and the screen shows a turn running
+  /** Codex: its sandbox is being set up and its box takes no text.
+   *  Round 9, Claude: its box is drawn and the screen shows a turn running
    *  (its footer's running words, cut short or not; a spinner after the last
    *  finished turn; `⎿ Running…`). */
   running?: boolean;
@@ -768,6 +772,24 @@ const CODEX_DOTS_ROW = /^[\s⠁⠂⠄⡀⠈⠐⠠⢀]*$/;
 /** The start screen's one hint above its box, from 0.178.0 (`ctrl+x` on
  *  Windows). */
 const CODEX_LOCAL_HINT = /^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/;
+/** Codex on Windows, set up for its first use (0.180.0, `windows_sandbox_prompts.rs`
+ *  and `event_dispatch.rs` of its source): while it prepares its sandbox its box
+ *  takes no text, and after that, whichever of the two sandboxes the person
+ *  chose, this notice stands over the empty box until the first turn. */
+const CODEX_SANDBOX_SETTING_UP = /^• Setting up sandbox\.\.\./;
+const CODEX_BOX_DISABLED = /^›\s+Input disabled\b/;
+const CODEX_SANDBOX_TITLE = /^• Sandbox ready\s*$/;
+const CODEX_SANDBOX_READY = /^• Sandbox ready Codex can now safely edit files and execute commands in your computer$/;
+/** The row after that notice, which starts at `first` and is all of it, with
+ *  nothing right under it; else null. Its second sentence wraps, and then goes
+ *  on at the first column. */
+function codexSandboxReadyEnd(read: (i: number) => string, first: number, end: number): number | null {
+  if (!CODEX_SANDBOX_TITLE.test(read(first))) return null;
+  let i = first;
+  const words: string[] = [];
+  for (; i < end && read(i).trim() !== ""; i++) words.push(read(i).trim());
+  return CODEX_SANDBOX_READY.test(words.join(" ").replace(/\s+/g, " ")) ? i : null;
+}
 /** Rows that are no content: blank, Codex 0.154's composer animation, its
  *  braille logo. */
 const CODEX_EMPTY_ROW = /^[\s·.•*+˙⠀-⣿]*$/;
@@ -866,6 +888,9 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   if (footer.some((r) => r.trim() !== "" && !/^\s/.test(r))) return NO_BOX;
   const footerText = footer.join(" ").replace(/\s+/g, " ");
   if (CODEX_FOOTER_NOT_IDLE.test(footerText)) return NO_BOX;
+  if (CODEX_BOX_DISABLED.test(rows[box]) && rows.slice(0, box).some((r) => CODEX_SANDBOX_SETTING_UP.test(r))) {
+    return { ...NO_BOX, drawn: true, running: true };
+  }
   const running = rows.some((r) => /esc to interrupt/i.test(r) || /^• (Working|Booting|Starting)\b/.test(r));
   let above = box - 1;
   while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above])) above--;
@@ -873,11 +898,14 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   // a page scrolled away there is unknown.
   const hinted = above >= 0 && CODEX_LOCAL_HINT.test(rows[above]);
   if (hinted) do above--; while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above]));
-  const ended = hinted ? above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1]))) :
-    above < 0 ||
-    CODEX_TURN_END_ROW.test(rows[above]) ||
-    CODEX_BANNER_ROW.test(rows[above]) ||
-    (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1]));
+  // The sandbox's notice counts for nothing there, right under the banner only.
+  let top = above;
+  while (top >= 0 && rows[top].trim() !== "") top--;
+  if (above >= 0 && codexSandboxReadyEnd((i) => rows[i], top + 1, rows.length) === above + 1) {
+    while (top >= 0 && CODEX_EMPTY_ROW.test(rows[top])) top--;
+  } else top = above;
+  const start = top >= 0 && (CODEX_BANNER_ROW.test(rows[top]) || (top > 0 && CODEX_BANNER_ROW.test(rows[top - 1])));
+  const ended = start || (!hinted && (above < 0 || CODEX_TURN_END_ROW.test(rows[above])));
   // The idle footer: its model and folder row (wrapped over more rows on a
   // long folder), then the hints ending `? for shortcuts`. Codex's start-up
   // splash draws the hints alone, right before its trust question (real
@@ -893,7 +921,6 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   // work: only with the turn's end in view and no prompt after it, or the
   // start screen.
   if (dropped !== null && !idleFooter) {
-    const start = above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1])));
     return { ...NO_BOX, drawn: true, ready: !running && start, idleShape: !running && (start || codexEndedSince(rows, above)), byCells: true };
   }
   return {
@@ -1002,7 +1029,7 @@ export const CODEX_SCAN_CAP = 2000;
 const CODEX_BANNER = ">_ OpenAI Codex (v";
 /** A live status row (`• Working (1s • esc to interrupt)`, `• Booting MCP
  *  server …`): drawn above the box and gone after, never an answer. */
-const CODEX_STATUS_ROW = /esc to interrupt\)|^• Working \(|^• (Booting|Starting)\b/;
+const CODEX_STATUS_ROW = /esc to interrupt\)|^• Working \(|^• (Booting|Starting)\b|^• Setting up sandbox\.\.\./;
 
 /** An answer's own row: a `• ` at the first column that is no status row, or
  *  the `Worked for` row. Indented rows are a box's continuation, never one. */
@@ -1043,7 +1070,7 @@ export function codexScreenFacts(
       break;
     }
     // A turn settles it (never the start screen): no need to reach the banner.
-    if (codexTurnRow(r)) {
+    if (codexTurnRow(r) && codexSandboxReadyEnd(read, i, box) === null) {
       turn = true;
       break;
     }
@@ -1055,9 +1082,17 @@ export function codexScreenFacts(
   // 0.178.0 on Mac also shows a single local-mode hint immediately
   // before the box (`ctrl+x` on Windows, 0.179.0). It may revoke the old identity, never authorize input.
   let localHint = false;
+  // On Windows the notice that its sandbox is ready can come first, once.
+  let noticed = false;
   for (let i = banner + 2; i < box; i++) {
     const row = read(i);
     if (CODEX_DOTS_ROW.test(row)) continue;
+    const ready = noticed || localHint ? null : codexSandboxReadyEnd(read, i, box);
+    if (ready !== null) {
+      noticed = true;
+      i = ready - 1;
+      continue;
+    }
     if (localHint) return { turn, start: false };
     if (CODEX_LOCAL_HINT.test(row)) localHint = true;
     else if (!/^[\s\u2800-\u28ff]*$/.test(row)) return { turn, start: false };

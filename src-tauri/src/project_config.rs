@@ -765,9 +765,8 @@ pub struct ProjectConfigProposal {
 }
 
 fn detect_target_branch(cwd: &Path) -> String {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(cwd)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
         .output();
     match output {
         Ok(o) if o.status.success() => {
@@ -2254,22 +2253,19 @@ mod tests {
         let project = tempdir().unwrap();
         let cwd = project.path();
         // Init git repo on a non-default branch
-        let _ = crate::platform::git_command().args(["init", "-b", "trunk"]).current_dir(cwd).status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(cwd).args(["init", "-b", "trunk"]).status();
+        let _ = crate::platform::git_command(cwd)
             .args(["config", "user.email", "test@test.com"])
-            .current_dir(cwd)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(cwd)
             .args(["config", "user.name", "test"])
-            .current_dir(cwd)
             .status();
-        let _ = crate::platform::git_command()
+        let _ = crate::platform::git_command(cwd)
             .args(["config", "commit.gpgsign", "false"])
-            .current_dir(cwd)
             .status();
         fs::write(cwd.join("README.md"), "init\n").unwrap();
-        let _ = crate::platform::git_command().args(["add", "README.md"]).current_dir(cwd).status();
-        let _ = crate::platform::git_command().args(["commit", "-m", "init"]).current_dir(cwd).status();
+        let _ = crate::platform::git_command(cwd).args(["add", "README.md"]).status();
+        let _ = crate::platform::git_command(cwd).args(["commit", "-m", "init"]).status();
 
         let proposal = detect_from_filesystem(cwd);
         assert_eq!(proposal.config.target_branch, "trunk");

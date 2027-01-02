@@ -7,7 +7,9 @@ import { seenBuildersNow } from "./sessionStates";
 /** `earlyFinishSheet` on what is known of the session now: with its card
  *  closed, what the backend reads of its screen. */
 export function finishSheetNow(key: string): EarlyFinishSheet | null {
-  const { byCard, sentAt, submittedAt } = useBuilder.getState();
+  const { byCard, sentAt, submittedAt, sessionBlocks } = useBuilder.getState();
+  // Held whatever the person answers: `done` says why.
+  if (sessionBlocks[key]?.kind === "account") return null;
   const rt = seenBuildersNow()[key] ?? byCard[key];
   if (!rt) return null;
   const over = typingAtPrompt({ ...rt, promptBoxIdle: true }, sentAt[key], submittedAt[key]);

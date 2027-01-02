@@ -54,6 +54,8 @@ const CLEAN = {
     "\t\t${item('inbox', 'Inbox', `<span class=\"n\">2</span>`)}",
     "\t\t${item('history', 'History')}",
     "\t\t${item('layers', 'All skills')}",
+    "\t\t${item('folder', 'Projects')}",
+    "\t\t${item('grid', 'Wall')}",
     "\t\t${item('board', 'Board')}",
     "\t\t${item('code', 'Code')}",
     "\t\t${item('term', 'Terminals')}",
@@ -351,6 +353,13 @@ test("a sidebar drift: a full sidebar without All skills, and a row the app does
     ["sidebar", 2, "(missing)", "All skills"],
     ["sidebar", 5, "Activity", "a row of the app's sidebar (sidebarNav.ts)"],
   ]);
+});
+
+test("a sidebar from before the Wall is said to lack it; a cropped one isn't judged", () => {
+  const without = (...names) => CLEAN["src/scripts/appParts.ts"].split("\n").filter((l) => !names.some((n) => l.includes(`'${n}'`))).join("\n");
+  const before = run(site({ ...CLEAN, "src/scripts/appParts.ts": without("Projects", "Wall") }));
+  assert.deepEqual(before.map((f) => [f.rule, f.found, f.expected]), [["sidebar", "(missing)", "Projects"], ["sidebar", "(missing)", "Wall"]]);
+  assert.deepEqual(run(site({ ...CLEAN, "src/scripts/appParts.ts": without("Projects", "Wall", "Code") })), []);
 });
 
 test("the scanner: plain-string arrays and tuple heads; prose apostrophes and comments aren't strings", () => {

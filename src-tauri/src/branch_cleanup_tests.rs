@@ -17,8 +17,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// `git` with a fixed committer date (unix seconds) when given.
 fn git_at(dir: &Path, args: &[&str], date: Option<i64>) -> String {
-    let mut cmd = crate::platform::git_command();
-    cmd.args(args).current_dir(dir);
+    let mut cmd = crate::platform::git_command(dir);
+    cmd.args(args);
     if let Some(secs) = date {
         let stamp = format!("@{secs} +0000");
         cmd.env("GIT_COMMITTER_DATE", &stamp).env("GIT_AUTHOR_DATE", &stamp);
@@ -159,6 +159,23 @@ fn a_branch_checked_out_anywhere_is_kept() {
     assert!(matches!(sweep_card(&env(&f.repo, &no_session), &c), Verdict::Held(_)));
     assert!(branch_exists(&f.repo, BRANCH));
     git(&f.repo, &["checkout", "-q", "main"]);
+    assert_eq!(sweep_card(&env(&f.repo, &no_session), &c), Verdict::Deleted);
+}
+
+/// A record git kept of a folder that is gone holds no branch; one a copy on
+/// its way to the trash still names does.
+#[test]
+fn a_branch_whose_folder_was_deleted_by_hand_goes_when_it_is_due() {
+    let f = fixture();
+    let tip = repo_with_branch(&f.repo, BRANCH, 1_700_000_000);
+    let c = shipped_card(CARD, BRANCH, &tip, NOW - 8 * DAY_MS);
+    let wt = f.repo.join(".plyloft-worktrees").join(CARD);
+    git(&f.repo, &["worktree", "add", "-q", wt.to_str().unwrap(), BRANCH]);
+    let trashed = f.repo.join(".plyloft-worktrees/.trash/x-1");
+    std::fs::create_dir_all(trashed.parent().unwrap()).unwrap();
+    std::fs::rename(&wt, &trashed).unwrap();
+    assert!(matches!(sweep_card(&env(&f.repo, &no_session), &c), Verdict::Held(_)));
+    std::fs::remove_dir_all(&trashed).unwrap();
     assert_eq!(sweep_card(&env(&f.repo, &no_session), &c), Verdict::Deleted);
 }
 

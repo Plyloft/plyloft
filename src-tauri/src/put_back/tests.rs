@@ -67,7 +67,7 @@ fn what_can_be_put_back_and_what_refuses_in_words() {
     history.worktree_path = None;
     assert!(refusal(&history, false).unwrap().contains("no work in progress"));
     let mut comparing = c.clone();
-    let mut bb = crate::build_both::new_record("/w/a", "b-a", "/w/a-b", "b-b", false, 1);
+    let mut bb = crate::build_both::new_record("/w/a", "b-a", "/w/a-b", "b-b", false, 1, None);
     bb.compare = Some(crate::build_both::BuildCompare { status: "running".into(), ..Default::default() });
     comparing.build_both = Some(bb);
     assert!(refusal(&comparing, false).unwrap().contains("comparing the two builds"));
@@ -110,9 +110,8 @@ fn the_write_reads_as_to_do_and_keeps_the_branch_worktree_and_history() {
 // ── Over real stores and repositories ────────────────────────────────
 
 fn git(dir: &Path, args: &[&str]) {
-    let ok = crate::platform::git_command()
+    let ok = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .status()
         .is_ok_and(|s| s.success());
     assert!(ok, "git {args:?} failed");
@@ -368,6 +367,16 @@ fn put_back_then_start_build_continues_on_the_same_branch() {
 /// Stop both does.
 #[test]
 fn a_card_built_by_both_stops_both_builds_and_keeps_its_own_worktree() {
+    both_put_back(false);
+}
+
+/// And the one set aside keeps its copy when its work is only there.
+#[test]
+fn a_build_set_aside_whose_work_is_only_there_keeps_its_copy() {
+    both_put_back(true);
+}
+
+fn both_put_back(only_there: bool) {
     use crate::build_both::{lane_key, new_record, LANE_A, LANE_B};
     let r = rig();
     let ws_cwd = r.cwd(&r.w1);
@@ -375,6 +384,7 @@ fn a_card_built_by_both_stops_both_builds_and_keeps_its_own_worktree() {
     let base = a.base.as_ref().unwrap().commit.clone();
     let b = crate::worktrees::ensure_variant_for_card(&ws_cwd, "a1", &a.branch_name, &base).unwrap();
     std::fs::write(b.worktree_path.join("codex.txt"), "x").unwrap();
+    let work = only_there.then(|| crate::copy_git::stay_tests::work_only_in(&b.worktree_path));
     r.kanban
         .with_card(&r.w1, "a1", |c| {
             c.column_id = KanbanColumnId::InProgress;
@@ -388,6 +398,7 @@ fn a_card_built_by_both_stops_both_builds_and_keeps_its_own_worktree() {
                 &b.branch_name,
                 false,
                 10,
+                None,
             );
             for lane in [LANE_A, LANE_B] {
                 bb.lane_mut(lane).unwrap().pty_id = Some(format!("pty-{lane}"));
@@ -407,7 +418,10 @@ fn a_card_built_by_both_stops_both_builds_and_keeps_its_own_worktree() {
     assert_eq!(back.build_both.as_ref().unwrap().outcome.as_ref().unwrap().kind, "stopped");
     assert!(a.worktree_path.is_dir(), "the card's own worktree stays");
     assert_eq!(back.worktree_path.as_deref(), Some(a.worktree_path.to_string_lossy().as_ref()));
-    assert!(!b.worktree_path.exists(), "Codex's build is set aside");
+    assert_eq!(b.worktree_path.exists(), only_there, "Codex's build is set aside");
+    if let Some(work) = work {
+        work.is_there();
+    }
     git(&ws_cwd, &["rev-parse", "--verify", "-q", &b.branch_name]);
     git(&ws_cwd, &["show", &format!("{}:codex.txt", b.branch_name)]);
 }

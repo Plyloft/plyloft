@@ -694,6 +694,11 @@ impl PlanExchanges {
         self.inner.notify();
     }
 
+    /// Two AIs are planning a card of this project now.
+    pub(crate) fn any_in(&self, workspace_id: &str) -> bool {
+        self.inner.state.lock().running.as_ref().is_some_and(|r| r.workspace_id == workspace_id)
+    }
+
     pub(crate) fn forget_workspace(&self, workspace_id: &str) {
         let mut state = self.inner.state.lock();
         state.forgotten_workspaces.insert(workspace_id.to_string());
@@ -1906,7 +1911,7 @@ pub(crate) fn kind_of(reason: &str) -> PauseKind {
         || reason.to_lowercase().contains("unauthorized")
     {
         PauseKind::SignIn
-    } else if reason == cs::API_KEY_QUESTION || reason == cs::FIRST_RUN_SETUP || reason == cs::BYPASS_QUESTION || reason.contains("screen") {
+    } else if reason == cs::API_KEY_QUESTION || reason == cs::FIRST_RUN_SETUP || reason == cs::BYPASS_QUESTION || reason == cs::ACCOUNT_QUESTION || reason.contains("screen") {
         PauseKind::Screen
     } else if reason == crate::pty::PTY_REGISTRY_CLOSED {
         PauseKind::Quit
@@ -2053,7 +2058,10 @@ pub async fn plan_exchange_discard(app: tauri::AppHandle, workspace_id: String, 
 pub async fn plan_exchange_open_cards(app: tauri::AppHandle) -> Result<Vec<PlanOpenCard>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
-        app.state::<PlanExchanges>().open_cards()
+        let mut open = app.state::<PlanExchanges>().open_cards();
+        // One of an archived project asks for nothing until it is back.
+        open.retain(|o| !crate::workspace_archive::is_archived(&o.workspace_id));
+        open
     })
     .await
     .map_err(|e| format!("plan list worker failed: {e}"))

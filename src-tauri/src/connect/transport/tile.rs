@@ -1,7 +1,7 @@
 //! A terminal of Windows' own (ConPTY) with a pretend CLI in it, which starts
 //! the real helper the way a CLI does. This test's own program plays the CLI.
 use super::*;
-use crate::connect::compatibility::windows::{npm::{self, checks::Installed}, proved};
+use crate::connect::compatibility::windows::{checks::scoop, npm::{self, checks::Installed}, proved};
 use portable_pty::{CommandBuilder, PtySize};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -43,6 +43,13 @@ const THREAD: &str = "11111111-2222-4333-8444-555555555555";
 #[ignore = "plays the CLI for the tests below"]
 fn pretend_cli() {
     let get = |k: &str| std::env::var(k).ok();
+    // Scoop's launcher: it starts the program its file names, and waits.
+    let me = std::env::current_exe().unwrap();
+    if let Ok(named) = std::fs::read_to_string(me.with_extension("shim")) {
+        let program = named.trim().strip_prefix("path = \"").unwrap().strip_suffix('"').unwrap();
+        crate::platform::new_command(program).args(ROLE).status().unwrap();
+        return;
+    }
     let (Some(pipe), Some(out)) = (get("PLY_PRETEND_PIPE"), get("PLY_PRETEND_OUT")) else { return };
     // The tile joins its group right after it starts. A CLI takes longer than
     // this before it starts its tools.
@@ -102,7 +109,9 @@ fn open_from(dir: &Path, through: &str, other: Option<PathBuf>) -> Tile {
         .unwrap();
     // As `pty::builder_for`: npm's launcher is `node` and its script.
     let npm = through.starts_with("npm").then(|| Installed::here(dir));
+    let scoop = through.starts_with("scoop").then(|| scoop(dir, &std::env::current_exe().unwrap()).0);
     let mut command = match &npm {
+        None if scoop.is_some() => CommandBuilder::new(scoop.as_ref().unwrap()),
         Some(npm) => CommandBuilder::from_argv(crate::platform::launch_argv(npm.cmd.to_str().unwrap(), &npm.path)),
         None => CommandBuilder::new(std::env::current_exe().unwrap()),
     };
@@ -117,12 +126,15 @@ fn open_from(dir: &Path, through: &str, other: Option<PathBuf>) -> Tile {
     crate::platform::adopt_tile(pid, child.as_raw_handle().unwrap());
     assert!(super::super::caller::has_group(pid));
     let mut proof = npm.as_ref().and_then(|npm| proved(&npm.cmd, &npm.path, npm::checks::VERSION));
-    assert_eq!(proof.is_some(), npm.is_some());
+    if let Some(launcher) = &scoop {
+        proof = proved(launcher, "", npm::checks::VERSION);
+    }
+    assert_eq!(proof.is_some(), npm.is_some() || scoop.is_some());
     if through == "npm changed" {
         let script = npm.as_ref().unwrap().script();
         std::fs::write(&script, std::fs::read(&script).unwrap()).unwrap();
     }
-    let behind = npm.is_some();
+    let behind = npm.is_some() || scoop.is_some();
     let cli = if other.is_some() {
         other
     } else if let Some(proof) = &proof {
@@ -197,6 +209,13 @@ fn so_is_one_started_through_node() {
 #[ignore = "requires ply-mcp via PLY_CONNECT_TEST_SIDECAR, and node"]
 fn so_is_the_one_of_a_codex_from_npm() {
     works_and_leaves_nothing("npm");
+}
+
+/// Scoop's launcher and the program its file names, both this one.
+#[test]
+#[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
+fn so_is_the_one_of_a_codex_from_scoop() {
+    works_and_leaves_nothing("scoop");
 }
 
 #[test]

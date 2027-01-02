@@ -3,7 +3,7 @@ import { RepairFor } from "./ux/RepairFor";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { modelSentenceWords } from "../lib/roleModels";
-import { buildBothLaneDiff, type BuildLaneId, type KanbanCard, type LaneDiff } from "../ipc";
+import { buildBothLaneDiff, type BuildLane, type BuildLaneId, type KanbanCard, type LaneDiff } from "../ipc";
 import {
   compareLegend,
   compareWords,
@@ -23,11 +23,19 @@ import {
   pickOffer,
 } from "../lib/buildBoth";
 import { DiffFiles } from "./CardReviewPanel";
+import { AccountSelect, AccountWayOn, choosesAccount } from "./AccountChoice";
+import { buildsOnWords, MAIN_ACCOUNT_ID, shownAccountName } from "../lib/claudeAccountNames";
+import { accountTrouble, isRemoved } from "../lib/connectAccounts";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { useTeamAccounts } from "../store/teamAccounts";
 import { shownLaneKey, useBuildBoth } from "../store/buildBothStore";
 import { useBuilder } from "../store/builderStore";
 import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import { actorStateWords, laneActor, type ActorWords } from "../lib/sessionActor";
+import { cardPick } from "../lib/cardAccounts";
+import { isFolderTrustRefusal } from "../lib/claudeReviewTrust";
 import { TRUST_LABEL, trustHelper } from "../lib/trustQuestion";
+import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { sessionBlockHeadline, sessionBlockSentence } from "../lib/sessionBlock";
 import { FINISH_AGAIN_LABEL, FINISH_BUSY_LABEL, FINISH_LABEL, resumeFailedHelper } from "../lib/cardLifecycle";
 import { ago } from "../lib/cardPage";
@@ -128,9 +136,9 @@ export function BuildBothStep({ card }: { card: KanbanCard }) {
               return b ? sessionBlockSentence(b.kind, b.vendor, b.resetsAt) : null;
             })()}
             busy={busy}
-            onStartLanes={() => startLanes(ws, card.id)}
-            onResume={() => resume(ws, card.id, id)}
-            onStartFresh={() => startFresh(ws, card.id, id)}
+            onStartLanes={(account) => startLanes(ws, card.id, account)}
+            onResume={(account) => resume(ws, card.id, id, account)}
+            onStartFresh={(account) => startFresh(ws, card.id, id, account)}
             onDone={() => done(ws, card.id, id)}
             onStop={async () => {
               const name = laneVendorName(laneOf(bb, id), id);
@@ -248,6 +256,9 @@ export function BuildBothCards({
           ) : undefined
         }
       />
+      {bb.compare?.status === "failed" && isFolderTrustRefusal(bb.compare.error) && (
+        <ClaudeReviewTrustStep refused workspaceId={ws} account={cardPick(card, "claude", "challenger").account} density="dense" />
+      )}
       {judge && (
         <p className="ux-card-muted" data-ply-build-both-judge="">
           {judge}
@@ -286,6 +297,80 @@ export function BuildBothCards({
   );
 }
 
+/** The Claude account a build runs on, named only with more than one. */
+function useLaneAccountName(lane: BuildLane | undefined): string | null {
+  const rows = useClaudeAccountRows();
+  return lane?.vendor === "claude" ? shownAccountName(rows, lane.account) : null;
+}
+
+/** A build whose session ended: Resume, Start fresh where it is needed and,
+ *  with more than one Claude account, the one it goes on with. */
+function LaneAgain({ lane, busy, onResume, onStartFresh }: {
+  lane: BuildLane;
+  busy: string | null;
+  onResume: (account?: string) => Promise<void>;
+  onStartFresh: (account?: string) => Promise<void>;
+}) {
+  const isClaude = lane.vendor === "claude";
+  const { rows, limits } = useTeamAccounts(isClaude);
+  const own = lane.account ?? MAIN_ACCOUNT_ID;
+  const [chosen, setChosen] = useState<string>();
+  const [anyway, setAnyway] = useState<ReadonlySet<string>>(new Set());
+  const pick = { provider: "Claude" as const, account: chosen ?? own };
+  const several = isClaude && (choosesAccount(rows, pick) || choosesAccount(rows, { ...pick, account: own }));
+  const trouble = several ? accountTrouble(rows, limits, pick, "Claude’s build", null, anyway) : null;
+  const other = pick.account !== own ? pick.account : undefined;
+  return (
+    <>
+      {several && <AccountSelect label="Account of Claude’s build" rows={rows} pick={pick} disabled={busy !== null} onChange={setChosen} />}
+      <CBtn disabled={busy !== null || !!trouble} onClick={() => void onResume(other)}>
+        Resume
+      </CBtn>
+      {(lane.resumeFailed || other) && (
+        <CBtn
+          disabled={busy !== null || !!trouble}
+          title="A new session in this build's folder with the brief sent again. Its changes and saved work stay."
+          onClick={() => void onStartFresh(other)}
+        >
+          {busy === "Start fresh" ? "Starting…" : "Start fresh"}
+        </CBtn>
+      )}
+      {trouble && <AccountWayOn trouble={trouble} disabled={busy !== null} onAnyway={(key) => setAnyway(new Set([...anyway, key]))} />}
+      {trouble && (
+        <p className="ux-card-muted" role="status" data-ply-build-both-account={trouble.why}>
+          {trouble.words}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Its account was removed while the build waited for its setup: it starts
+ *  on the one chosen here. */
+function LaneAccountGone({ lane, busy, onStart }: { lane: BuildLane; busy: string | null; onStart: (account: string) => Promise<void> }) {
+  const { rows, limits } = useTeamAccounts();
+  const own = { provider: "Claude" as const, account: lane.account };
+  const [chosen, setChosen] = useState<string>();
+  const [anyway, setAnyway] = useState<ReadonlySet<string>>(new Set());
+  if (!isRemoved(rows, own)) return null;
+  const pick = { ...own, account: chosen ?? own.account };
+  const trouble = accountTrouble(rows, limits, pick, "Claude’s build", null, anyway);
+  return (
+    <>
+      <AccountSelect label="Account of Claude’s build" rows={rows} pick={pick} disabled={busy !== null} onChange={setChosen} />
+      <CBtn disabled={busy !== null || !!trouble} onClick={() => void onStart(chosen!)}>
+        Start this build
+      </CBtn>
+      {trouble && <AccountWayOn trouble={trouble} disabled={busy !== null} onAnyway={(key) => setAnyway(new Set([...anyway, key]))} />}
+      {trouble && (
+        <p className="ux-card-muted" role="status" data-ply-build-both-account={trouble.why}>
+          {trouble.words}
+        </p>
+      )}
+    </>
+  );
+}
+
 function LanePanel({
   card,
   id,
@@ -311,13 +396,14 @@ function LanePanel({
    *  stopping its session, if one does. */
   stoppedWords?: string | null;
   busy: string | null;
-  onStartLanes: () => Promise<void>;
-  onResume: () => Promise<void>;
-  onStartFresh: () => Promise<void>;
+  onStartLanes: (account?: string) => Promise<void>;
+  onResume: (account?: string) => Promise<void>;
+  onStartFresh: (account?: string) => Promise<void>;
   onDone: () => Promise<void>;
   onStop: () => Promise<void>;
 }) {
   const lane = laneOf(card.buildBoth, id);
+  const account = useLaneAccountName(lane);
   if (!lane) return null;
   const name = laneVendorName(lane, id);
   // 1.169.0 walk: "builds on gpt-6-astra with high effort".
@@ -348,13 +434,13 @@ function LanePanel({
             {actorStateWords(actor)}
           </StateWord>
           <span>
-            {name} builds{laneSentence ? ` on ${laneSentence}` : ""}
+            {account ? buildsOnWords(account, laneSentence) : `${name} builds${laneSentence ? ` on ${laneSentence}` : ""}`}
           </span>
           {lane.bypass && <span title="Started with the AI's own permission bypass">without asking</span>}
         </p>
         {/* A build started anyway keeps saying so once it runs (F4). */}
         {setup && setup.state !== "done" && (lane.startedAt == null || setup.state === "skipped") && (
-          <WorktreeSetupNote card={card} busy={busy !== null} onStart={onStartLanes} lane={id} record={setup} />
+          <WorktreeSetupNote card={card} busy={busy !== null} onStart={() => onStartLanes()} lane={id} record={setup} />
         )}
         {asksTrust && <Callout kind="warn" text={trustHelper(lane.vendor)} />}
         {!asksTrust && stoppedWords && <Callout kind="warn" text={stoppedWords} />}
@@ -375,18 +461,10 @@ function LanePanel({
         ) : null}
         <div className="ux-card-section-actions">
           {lane.startedAt != null && !lane.failed && !lane.ptyId && (
-            <CBtn disabled={busy !== null} onClick={() => void onResume()}>
-              Resume
-            </CBtn>
+            <LaneAgain lane={lane} busy={busy} onResume={onResume} onStartFresh={onStartFresh} />
           )}
-          {lane.startedAt != null && !lane.failed && !lane.ptyId && lane.resumeFailed && (
-            <CBtn
-              disabled={busy !== null}
-              title="A new session in this build's folder with the brief sent again. Its changes and saved work stay."
-              onClick={() => void onStartFresh()}
-            >
-              {busy === "Start fresh" ? "Starting…" : "Start fresh"}
-            </CBtn>
+          {lane.vendor === "claude" && stage === "not-started" && (
+            <LaneAccountGone lane={lane} busy={busy} onStart={onStartLanes} />
           )}
           {canDone && (
             <CBtn
@@ -472,6 +550,7 @@ function BuildCard({
   const bb = card.buildBoth!;
   const lane = laneOf(bb, id);
   const name = laneVendorName(lane, id);
+  const account = useLaneAccountName(lane);
   const sha = lane?.done?.sha ?? null;
   const read = useLaneDiff(card.workspaceId, card.id, id, sha);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -500,7 +579,10 @@ function BuildCard({
         <StateWord state={actor.dot} live={actor.dot === "running"}>
           {actorStateWords(actor)}
         </StateWord>
-        <span>{laneModelWords(lane)}</span>
+        <span>
+          {laneModelWords(lane)}
+          {account && ` · ${account}`}
+        </span>
       </p>
       {building && lane?.startedAt != null && (
         <p className="ux-card-muted" data-ply-build-both-started={id}>

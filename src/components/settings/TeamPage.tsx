@@ -1,6 +1,6 @@
 import { useSkillsHub } from "../../store/skillsHubStore";
 import { useWorkMode } from "../../store/workModeStore";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAccount, useTeamAllowed } from "../../store/accountStore";
 import {
   COULD_NOT_LEAVE,
@@ -126,6 +126,8 @@ import {
   revealElement,
   settleReveal,
   useReveal,
+  type MenuItem,
+  RowSays,
 } from "../ux";
 import { SettingsPage } from "./rows";
 import { useCheckedField } from "./CheckedField";
@@ -209,9 +211,13 @@ function errorText(e: unknown): string {
 export function TeamPage({
   scope,
   hiddenNote,
+  wall,
 }: {
   scope: Scope;
   hiddenNote?: string | null;
+  /** Card 6.4: the people first, a place of its own for adding a project, and
+   *  the rest at the foot. `menu` puts the page's own ⋯ where the page is named. */
+  wall?: { adding: boolean; add: () => void; menu: (items: MenuItem[]) => ReactNode };
 }) {
   const licensed = useTeamAllowed();
   // Launch G3: creating a team needs the Team plan (T1 makes it pay first).
@@ -610,7 +616,24 @@ export function TeamPage({
           </StatusLine>
         }
       >
-        <Section title="Joining a team" scope="team">
+        <Section title={wall ? "Start" : "Joining a team"} scope="team">
+          {wall ? (
+            <Group>
+              <Row
+                kind="procedure"
+                label="Create a team"
+                findAs="Join or create a team"
+                hint="You are its owner. It runs on the Team plan, one seat for each person."
+                action={<CBtn onClick={() => openFlow("create-team")}>Create…</CBtn>}
+              />
+              <Row
+                kind="procedure"
+                label="Join a team"
+                hint="With the invite code somebody sent you."
+                action={<CBtn onClick={() => openFlow("join-team")}>Join…</CBtn>}
+              />
+            </Group>
+          ) : (
           <Group>
             <Row
               kind="procedure"
@@ -623,6 +646,7 @@ export function TeamPage({
               }
             />
           </Group>
+          )}
         </Section>
       </SettingsPage>
     );
@@ -662,84 +686,11 @@ export function TeamPage({
     (status?.libraryInterruption ? interruptionError(status.libraryInterruption) : null) ??
     (status?.libraryDivergence ? divergenceError(status.libraryDivergence) : null);
 
-  return (
-    <SettingsPage
-      entry="team-workspaces"
-      scope={scope}
-      hiddenNote={hiddenNote}
-      title={status?.teamName ?? "Team"}
-      lede="The team this Mac is in, who is in it, which of its workspaces are on this Mac, and its library."
-      status={
-        <>
-          <StatusLine state={MEMBERSHIP_STATE[membership]}>
-            {checking
-              ? "Checking membership of "
-              : notChecked
-                ? "Membership of "
-                : `${MEMBERSHIP_LABEL[membership]} of `}
-            <span className="ux-mono-fg">{teamRepo}</span>
-            {checking ? `${checkingAs ? ` as ${checkingAs}` : ""}…` : ""}
-            {notChecked ? " not checked" : ""}
-            {checking
-              ? ""
-              : status?.login
-                ? `, as ${status.login}`
-                : notChecked || teamAccount
-                  ? ""
-                  : ", GitHub account unknown"}
-            {status?.ownerLogin ? ` · owned by ${status.ownerLogin}` : ""}
-            {/* A read under way is about to answer; if it fails, it says so here. */}
-            {status?.membershipStale && !syncing ? " · this is the last answer GitHub gave" : ""}
-          </StatusLine>
-          {status?.membershipReason && (
-            <StatusLine state="aborted">{status.membershipReason}</StatusLine>
-          )}
-          {trouble ? (
-            <GhTroubleStatus trouble={trouble} />
-          ) : (
-            status?.error && <TeamReadError error={status.error} />
-          )}
-        </>
-      }
-    >
-      <TeamPlanNotice ownerLogin={status?.ownerLogin ?? null} isOwner={status?.isOwner ?? false} />
-      {/* Skills hub H2: GitHub no longer lets this account read the library
-          (R16, asks), or this Mac is no longer in the team (R17). */}
-      <TeamLibraryNotices onChanged={() => void load(true)} />
-      {recovery && (
-        <ErrorBlock
-          error={recovery}
-          busy={reapplying ? REAPPLY_ACTION : null}
-          onAction={(id) => {
-            if (id === REAPPLY_ACTION || id === PUBLISH_ACTION) void reapply();
-            if (id === UNDO_ACTION) void undoResolved();
-            if (id === MOVE_ASIDE_ACTION) void moveAside();
-            if (id === REVEAL_ACTION) {
-              teamLibraryReveal().catch((e) =>
-                pushErrorToast("Couldn't show the team clone", e),
-              );
-            }
-          }}
-        />
-      )}
-      {/* QoL 13.3: a collision is chosen here, file by file. */}
-      {reapplied?.result === "collision" && reapplied.paths.length > 0 && (
-        <TeamConflictChooser
-          key={reapplied.paths.join("\n")}
-          paths={reapplied.paths}
-          busy={reapplying}
-          initial={chosen}
-          onSettle={(choices) => {
-            setChosen(choices);
-            void reapply(choices);
-          }}
-        />
-      )}
-      <Section title={`${platformWord("thisMachine")} and the team`} scope="this-mac">
-        <Group>
+  const cloneRootRow = (
           <Row
             kind="text"
             label="Where team workspaces are cloned"
+            noticeBelow={root.hasNotice}
             hint={`Team workspaces land here${
               status?.cloneRootIsDefault ? ", which is the default" : ""
             }: ${status?.cloneRoot ?? defaultRoot}`}
@@ -755,37 +706,14 @@ export function TeamPage({
               mono
               wide
             />
-            {root.line && <RowValue>{root.line}</RowValue>}
+            <RowSays text={root.line} warn={root.warns} />
           </Row>
-          <Row
-            kind="procedure"
-            label="Read the team again"
-            hint="Plyloft pulls the team repository, asks GitHub what your account can reach, and reads this project's shared setup again."
-            action={
-              <CBtn
-                disabled={syncing || holdingProject}
-                aria-busy={syncing || holdingProject || undefined}
-                onClick={() => void readAgain()}
-              >
-                {syncing || holdingProject ? "Reading…" : "Read it again"}
-              </CBtn>
-            }
-          >
-            {/* N14 walk F22: a read that went through says so, quietly. */}
-            {!syncing &&
-              !readingProject &&
-              (projectRead === "unreached" || projectRead === "failed" ? (
-                <RowValue>{PROJECT_READ_FAILED_WORDS}</RowValue>
-              ) : (
-                readAt !== null && <ReadWhen at={readAt} />
-              ))}
-          </Row>
-        </Group>
-        {root.notice}
-      </Section>
-
+  );
+  const members = (
+    <>
       {isOwner && status && (
         <Members
+          onWall={!!wall}
           status={status}
           teamRepo={teamRepo}
           githubReads={githubReads}
@@ -796,16 +724,19 @@ export function TeamPage({
           onChanged={() => load(false)}
         />
       )}
-
+    </>
+  );
+  const projects = (
+    <>
       <Section
-        title="Team workspaces"
+        title={wall ? "Projects" : "Team workspaces"}
         scope="team"
         count={
           workspaces.length === 0
             ? status?.hasClone
-              ? "none in the manifest yet"
+              ? wall ? "none yet" : "none in the manifest yet"
               : "not read yet"
-            : `${workspaces.length} in the manifest`
+            : wall ? `${workspaces.length}` : `${workspaces.length} in the manifest`
         }
       >
         {!canAdd && workspaces.length > 0 && (
@@ -891,6 +822,11 @@ export function TeamPage({
             ))}
           </Group>
         )}
+        {wall && isOwner && (
+          <div className="ux-section-note-action">
+            <CBtn onClick={wall.add}>Add a project…</CBtn>
+          </div>
+        )}
       </Section>
 
       {unlisting && (
@@ -935,7 +871,10 @@ export function TeamPage({
           }
         />
       )}
-
+    </>
+  );
+  const giving = (
+    <>
       {isOwner && status && (
         <GiveWorkspace
           teamRepo={teamRepo}
@@ -961,13 +900,10 @@ export function TeamPage({
           }
         />
       )}
-
-      <TeamLibraryLink
-        skills={status?.skills ?? []}
-        refused={status?.refusedSkills ?? []}
-        hasClone={status?.hasClone ?? false}
-      />
-
+    </>
+  );
+  const leaving = (
+    <>
       {/* Onboarding §11.1 / launch G3: leaving is this one row (a key never
           kept a Mac in a team after the beta). */}
       <LeaveTeam
@@ -978,6 +914,164 @@ export function TeamPage({
           void load(false);
         }}
       />
+    </>
+  );
+  const pageStatus = (
+        <>
+          <StatusLine state={MEMBERSHIP_STATE[membership]}>
+            {checking
+              ? "Checking membership of "
+              : notChecked
+                ? "Membership of "
+                : `${MEMBERSHIP_LABEL[membership]} of `}
+            <span className="ux-mono-fg">{teamRepo}</span>
+            {checking ? `${checkingAs ? ` as ${checkingAs}` : ""}…` : ""}
+            {notChecked ? " not checked" : ""}
+            {checking
+              ? ""
+              : status?.login
+                ? `, as ${status.login}`
+                : notChecked || teamAccount
+                  ? ""
+                  : ", GitHub account unknown"}
+            {status?.ownerLogin ? ` · owned by ${status.ownerLogin}` : ""}
+            {/* A read under way is about to answer; if it fails, it says so here. */}
+            {status?.membershipStale && !syncing ? " · this is the last answer GitHub gave" : ""}
+          </StatusLine>
+          {status?.membershipReason && (
+            <StatusLine state="aborted">{status.membershipReason}</StatusLine>
+          )}
+          {trouble ? (
+            <GhTroubleStatus trouble={trouble} />
+          ) : (
+            status?.error && <TeamReadError error={status.error} />
+          )}
+        </>
+  );
+  const notices = (
+    <>
+      <TeamPlanNotice ownerLogin={status?.ownerLogin ?? null} isOwner={status?.isOwner ?? false} />
+      {/* Skills hub H2: GitHub no longer lets this account read the library
+          (R16, asks), or this Mac is no longer in the team (R17). */}
+      <TeamLibraryNotices onChanged={() => void load(true)} />
+      {recovery && (
+        <ErrorBlock
+          error={recovery}
+          busy={reapplying ? REAPPLY_ACTION : null}
+          onAction={(id) => {
+            if (id === REAPPLY_ACTION || id === PUBLISH_ACTION) void reapply();
+            if (id === UNDO_ACTION) void undoResolved();
+            if (id === MOVE_ASIDE_ACTION) void moveAside();
+            if (id === REVEAL_ACTION) {
+              teamLibraryReveal().catch((e) =>
+                pushErrorToast("Couldn't show the team clone", e),
+              );
+            }
+          }}
+        />
+      )}
+      {/* QoL 13.3: a collision is chosen here, file by file. */}
+      {reapplied?.result === "collision" && reapplied.paths.length > 0 && (
+        <TeamConflictChooser
+          key={reapplied.paths.join("\n")}
+          paths={reapplied.paths}
+          busy={reapplying}
+          initial={chosen}
+          onSettle={(choices) => {
+            setChosen(choices);
+            void reapply(choices);
+          }}
+        />
+      )}
+    </>
+  );
+
+  if (wall) {
+    return (
+      <SettingsPage
+        entry="team-workspaces"
+        scope={scope}
+        hiddenNote={hiddenNote}
+        status={pageStatus}
+      >
+        {notices}
+        {wall.menu([
+          {
+            label: syncing || holdingProject ? "Reading…" : "Read the team again",
+            disabled: syncing || holdingProject,
+            onSelect: () => void readAgain(),
+          },
+        ])}
+        {/* Hidden, not gone: a project given can ask Members for a next step. */}
+        <div hidden={wall.adding}>
+          {members}
+          {projects}
+          <TeamLibraryLink
+            skills={status?.skills ?? []}
+            refused={status?.refusedSkills ?? []}
+            hasClone={status?.hasClone ?? false}
+          />
+          <Section title="More" scope="this-mac">
+            <Group>{cloneRootRow}</Group>
+            {root.notice}
+          </Section>
+          {leaving}
+        </div>
+        {wall.adding && giving}
+      </SettingsPage>
+    );
+  }
+
+  return (
+    <SettingsPage
+      entry="team-workspaces"
+      scope={scope}
+      hiddenNote={hiddenNote}
+      title={status?.teamName ?? "Team"}
+      lede="The team this Mac is in, who is in it, which of its workspaces are on this Mac, and its library."
+      status={pageStatus}
+    >
+      {notices}
+      <Section title={`${platformWord("thisMachine")} and the team`} scope="this-mac">
+        <Group>
+          {cloneRootRow}
+          <Row
+            kind="procedure"
+            label="Read the team again"
+            hint="Plyloft pulls the team repository, asks GitHub what your account can reach, and reads this project's shared setup again."
+            action={
+              <CBtn
+                disabled={syncing || holdingProject}
+                aria-busy={syncing || holdingProject || undefined}
+                onClick={() => void readAgain()}
+              >
+                {syncing || holdingProject ? "Reading…" : "Read it again"}
+              </CBtn>
+            }
+          >
+            {/* N14 walk F22: a read that went through says so, quietly. */}
+            {!syncing &&
+              !readingProject &&
+              (projectRead === "unreached" || projectRead === "failed" ? (
+                <RowValue>{PROJECT_READ_FAILED_WORDS}</RowValue>
+              ) : (
+                readAt !== null && <ReadWhen at={readAt} />
+              ))}
+          </Row>
+        </Group>
+        {root.notice}
+      </Section>
+
+      {members}
+      {projects}
+      {giving}
+      <TeamLibraryLink
+        skills={status?.skills ?? []}
+        refused={status?.refusedSkills ?? []}
+        hasClone={status?.hasClone ?? false}
+      />
+
+      {leaving}
     </SettingsPage>
   );
 }
@@ -1356,6 +1450,7 @@ type MemberResult = { ok: boolean; text: string };
  * exactly the repositories they are missing and nothing else.
  */
 function Members({
+  onWall,
   status,
   teamRepo,
   githubReads,
@@ -1365,6 +1460,7 @@ function Members({
   onResult,
   onChanged,
 }: {
+  onWall: boolean;
   status: TeamStatus;
   teamRepo: string;
   /** Bumped by each read of the team from GitHub. */
@@ -1803,7 +1899,7 @@ function Members({
           ? seatCountLabel(seatsTeam)
           : status.members.length === 1
             ? "just you"
-            : `${status.members.length} in the manifest`
+            : onWall ? `${status.members.length}` : `${status.members.length} in the manifest`
       }
     >
       {/* Under the section's head with its count, which the reveal shows too.

@@ -272,6 +272,11 @@ export function checkLine(r: Reading): string | null {
   return null;
 }
 
+/** Whether that line says something is wrong, not only what will happen. */
+export function checkLineWarns(r: Reading | null): boolean {
+  return !!r && r.findings.some((f) => f.kind !== "tilde" && f.kind !== "untidy" && f.kind !== "willBeCreated");
+}
+
 /** Whether a saved reading is worth a row in Diagnostics: it can't work, or
  *  it fails here. */
 export function needsAttention(r: Reading): boolean {

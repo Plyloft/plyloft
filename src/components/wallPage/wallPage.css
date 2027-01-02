@@ -1,0 +1,395 @@
+/* The Wall's page (card 2.1). Colours and sizes are ../wall/wall.css's. */
+.wall-board {
+  position: relative;
+  flex: none;
+  border-block: 1px solid var(--wall-line);
+}
+/* Three in a row at most, however wide the window is. */
+.wall-board > .wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--wall-tile-min), (100% - 2px) / 3)), 1fr));
+}
+/* Under the bar: the tiles, and over them, hidden, a chat open (card 2.2). It
+   is App.css's `.terminals-on-wall`, with this page's list around. */
+.wall-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.wall-page-tiles {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.wall-page--chat > .wall-page-tiles {
+  visibility: hidden;
+}
+/* Under an open chat or card, as long as its project has a team. */
+.wall-team-foot {
+  position: absolute;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--wall-gap);
+  height: var(--stage-wall-foot);
+  padding: 0 8px 0 16px;
+  border-top: 1px solid var(--wall-line);
+  background: var(--wall-tile);
+}
+.wall-team-foot > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-team-foot > p > span + span {
+  color: var(--wall-soft);
+}
+.wall > .wall-team-foot {
+  position: static;
+  flex: none;
+  height: 40px;
+}
+.wall-team-aside {
+  border-bottom: 1px solid var(--wall-line);
+}
+.wall-team-aside > h3 {
+  margin: 0;
+  padding: 14px 16px 6px;
+  overflow: hidden;
+  font: inherit;
+  color: var(--wall-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-side [aria-disabled="true"] {
+  opacity: 0.45;
+}
+.wall-side {
+  position: absolute;
+  inset: 0 0 var(--stage-wall-foot) auto;
+  box-sizing: border-box;
+  width: var(--stage-wall-side);
+  border: solid var(--wall-line);
+  border-width: 1px 0 0 1px;
+  background: var(--wall-tile);
+  overflow: auto;
+}
+[data-side="none"] > .wall-side {
+  display: none;
+}
+/* A tile that is gone to stops clear of the page's edges. */
+.wall-board .wall-tile {
+  scroll-margin: var(--wall-gap);
+}
+/* A tile being moved is outlined where it will land, and nothing under the
+   mouse answers meanwhile. */
+.wall-board[data-moving] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wall-board[data-moving] .wall-tile-open,
+.wall-board[data-moving] .wall-tile-acts,
+.wall-board[data-moving] .wall-tile-menu {
+  pointer-events: none;
+}
+.wall-board .wall-tile[data-moving] {
+  z-index: var(--z-lift);
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+/* ── The bar's Resume all ─────────────────────────────────────────────── */
+.wall-bar-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wall-gap);
+  min-width: 0;
+}
+.wall-bar-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--wall-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The replay's clock, and its list for who asks for less motion. */
+.wall-replay-clock {
+  flex: none;
+  color: var(--wall-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wall-replay-day,
+.wall-replay-nothing {
+  padding: 13px var(--wall-pad);
+  color: var(--wall-soft);
+}
+.wall-replay-day {
+  color: var(--wall-ink);
+  font-weight: var(--wall-medium);
+}
+/* Beside a tile's buttons, on a line of its own: what in it is paused. */
+.wall-tile-note {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+/* The header has no title: the buttons stand at the right, beside it. */
+.wall-page-bar {
+  display: flex;
+  /* The same with its tabs and without: they come as a team starts. */
+  min-height: var(--wall-bar-h);
+  align-items: center;
+  gap: var(--wall-gap);
+  padding-inline-end: var(--wall-pad);
+}
+.wall-page-bar > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* With one chat open its own row goes on from the path: the path gives way
+   first. */
+.wall-page-bar--chat {
+  /* As between the other names of the path. */
+  gap: var(--space-2xs);
+}
+.wall-page-bar--chat > :first-child {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+.wall-bar-chat {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.wall-bar-acts:has(.wall-waiting-words) {
+  flex: none;
+}
+.wall-waiting-words {
+  margin-inline-start: 6px;
+  white-space: nowrap;
+}
+@media (max-width: 400px) {
+  .wall-waiting-words > span {
+    display: none;
+  }
+  .wall-bar-acts:has(.wall-waiting-words) > .wall-act {
+    padding-inline: 6px;
+  }
+  /* Resume all beside it: its words on two lines. */
+  .wall-bar-acts:has(.wall-waiting-words) > .wall-act + .wall-act {
+    width: min-content;
+    overflow-wrap: normal;
+  }
+}
+
+.wall-projects-foot {
+  margin: 0;
+  padding: var(--wall-gap) var(--wall-pad);
+}
+/* A project's tile, on Projects; and one that is no chat and no card. */
+.wall-projects {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.wall-project,
+.wall-aside {
+  display: grid;
+  min-width: 0;
+}
+/* A project where nothing runs asks for no room: a row of only these is as
+   low as what they say, and beside one that waits they are as tall as it. */
+.wall-project[data-quiet] > .wall-tile {
+  min-height: 0;
+}
+/* Over the tiles, one at a time: a sentence, and where it is answered. */
+.wall-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--wall-gap);
+  padding: 0 var(--wall-pad) var(--wall-pad);
+}
+.wall-notice > p {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+.wall-notice > .wall-mark + p {
+  color: var(--wall-ink);
+}
+.wall-notice-more {
+  flex: none;
+  color: var(--wall-soft);
+}
+/* All of them, in their sheet: one under the other, with a line between. */
+.wall-notices > section {
+  display: grid;
+  gap: var(--wall-gap);
+}
+.wall-notices > section + section {
+  margin-top: var(--wall-pad);
+  padding-top: var(--wall-pad);
+  border-top: 1px solid var(--wall-line);
+}
+.wall-notices h3,
+.wall-notices p {
+  margin: 0;
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+  overflow-wrap: anywhere;
+}
+.wall-notices h3 {
+  font-weight: var(--wall-strong);
+}
+.wall-notices p {
+  color: var(--wall-soft);
+}
+.wall-notices-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Under the tiles, clear of them and inside the page's margins: a name, then
+   rows with words, what they are in grey, and one button, all as wide. */
+.wall-part {
+  container: wall-part / inline-size;
+  flex: none;
+  margin: 36px var(--wall-pad) 0;
+}
+.wall-part > h3 {
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--wall-line);
+  font-size: var(--wall-text);
+  font-weight: var(--wall-strong);
+  line-height: var(--wall-text-line);
+}
+.wall-part .wall-rows > li {
+  display: flex;
+  align-items: center;
+  gap: var(--wall-pad);
+  padding: 7px 0;
+}
+.wall-part .wall-row {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: var(--wall-act-h);
+  padding: 6px 0;
+}
+.wall-part .wall-row-act {
+  position: static;
+  flex: none;
+  width: var(--wall-part-act);
+  opacity: 1;
+}
+.wall-part .wall-row-act > .wall-act {
+  width: 100%;
+}
+/* With nothing to press, what it is stays in its column. */
+.wall-part .wall-row:last-child {
+  margin-right: calc(var(--wall-part-act) + var(--wall-pad));
+}
+/* No room for both: what it is goes under its name. */
+@container wall-part (max-width: 520px) {
+  .wall-part .wall-row {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .wall-part .wall-row > .wall-row-text {
+    flex-basis: 100%;
+  }
+  .wall-part .wall-row > .wall-mark + .wall-row-text {
+    flex-basis: calc(100% - var(--wall-mark) - var(--wall-gap));
+  }
+  .wall-part .wall-row-value {
+    max-width: 100%;
+    text-align: left;
+  }
+  .wall-part .wall-row:last-child {
+    margin-right: 0;
+  }
+}
+/* A question that left after a choice: a line, not a box. */
+.wall-question-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 0 var(--wall-pad) var(--wall-pad);
+}
+.wall-question-left p {
+  margin: 0;
+  color: var(--wall-soft);
+}
+
+/* Copies, in the place of the tiles. */
+.wall-copies.wall-sheet {
+  --bg: var(--wall-page);
+  position: relative;
+  display: block;
+  flex: 1;
+  min-height: 0;
+  outline: none;
+}
+.wall-copies .wall-copies-lede {
+  margin-bottom: var(--wall-pad);
+}
+/* The Map, small: a line down its tasks, and who plans and who reviews at its
+   ends. Two lines at most for what one waits for. */
+.wall-team-aside .wall-rows > li + li {
+  border-top: 0;
+}
+.wall-team-aside .wall-row {
+  min-height: 0;
+  padding: 7px 16px;
+}
+.wall-team-aside .wall-row-text--titled > span:first-child {
+  -webkit-line-clamp: 1;
+}
+.wall-team-aside .wall-row-text--titled > span + span {
+  -webkit-line-clamp: 2;
+}
+.wall-team-aside li[data-place] > .wall-row {
+  padding-left: 40px;
+}
+.wall-team-aside li[data-place="after"] > .wall-row {
+  padding-left: 64px;
+}
+.wall-team-aside li[data-place]::before,
+.wall-team-aside li[data-place]::after {
+  position: absolute;
+  left: 23px;
+  border: 0 solid var(--wall-line);
+  content: "";
+  pointer-events: none;
+}
+.wall-team-aside li[data-place]::before {
+  inset-block: 0;
+  border-left-width: 1px;
+}
+.wall-team-aside li[data-place="lane"]::after {
+  top: 17px;
+  width: 10px;
+  border-top-width: 1px;
+}
+.wall-team-aside li[data-place="after"]::after {
+  top: -4px;
+  left: 47px;
+  width: 10px;
+  height: 21px;
+  border-width: 0 0 1px 1px;
+}
+.wall-team-aside {
+  padding-bottom: 8px;
+}

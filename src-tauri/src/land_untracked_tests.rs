@@ -21,9 +21,8 @@ const SKILL: &str = ".claude/skills/review-cliente/SKILL.md";
 const CARD_ID: &str = "card-190";
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(args)
-        .current_dir(cwd)
         .output()
         .expect("spawn git");
     assert!(
@@ -1192,9 +1191,8 @@ impl Fixture {
 
     /// `rev` on origin, or None.
     fn on_origin(&self, rev: &str) -> Option<String> {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(self.origin())
             .args(["rev-parse", "--verify", "--quiet", rev])
-            .current_dir(self.origin())
             .output()
             .unwrap();
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())

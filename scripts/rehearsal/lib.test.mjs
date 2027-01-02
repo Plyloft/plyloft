@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import * as windows from "./windows.mjs";
-import { bornSince, familyOf, removeAbandoned, runningTests, takeLock, until } from "./app.mjs";
+import { App, bornSince, familyOf, pausedByMacOS, removeAbandoned, runningTests, takeLock, until } from "./app.mjs";
 import { CheckFailed } from "./bridge.mjs";
 import * as lib from "./lib.mjs";
 import { conversationFolder, makeBox, MARKER_FILE, parseClaudeArgs, QUESTIONS, refusal, rowsFor } from "./pretend-cli.mjs";
@@ -153,6 +153,23 @@ test("bytes in a question and processes left win over a known defect", () => {
   assert.equal(lib.outcome(known, lib.verdict(defect, { foreign: "a real CLI" })), "broken");
 });
 
+test("an app macOS paused breaks the run, and only bytes in a question count more", async () => {
+  assert.deepEqual([0x400, 0x1400, 0x1000, 0x600, 0].map(lib.isPaused), [false, true, true, false, false]);
+  if (process.platform === "darwin") assert.equal(pausedByMacOS(process.pid), false);
+  const paused = "macOS paused it", left = [{ pid: 4, command: "x" }], defect = new CheckFailed("never came", { knownDefect: true });
+  assert.equal(lib.outcome({ expectedToFail: "why" }, lib.verdict(defect, { paused, left })), "broken");
+  assert.equal(lib.outcome({}, lib.verdict(null, { paused })), "broken");
+  assert.match(lib.verdict(null, { paused, atQuestions: [{ text: "a" }] }).message, /typed into a question/);
+
+  const app = new App({ app: "", paths: {}, user: "" });
+  app.bridge = { call: async (method) => method };
+  app.pid = process.pid;
+  assert.equal(await app.call("app.info"), "app.info");
+  app.paused = paused;
+  await assert.rejects(app.call("app.info"), /macOS paused it/);
+  assert.equal(await app.call("app.quit"), "app.quit");
+});
+
 test("only a message that never came is the known defect, not one that came twice", async () => {
   const ui = (sent) => new Ui({ log: () => sent.map((text) => ({ event: "submitted", pid: 1, at: 1, text })) }, { say: () => {} });
   const ask = (sent) => ui(sent).arrivesOnce(1, 0, ["RESULT"], { seconds: 0, settle: 0, knownDefect: true }).then(() => null, (error) => error.knownDefect);
@@ -264,6 +281,8 @@ test("the box: a paste, its own Enter, a split mark, Backspace and Ctrl+U", () =
 test("Claude's arguments: the session, resumed or not, and the first message", () => {
   assert.deepEqual(parseClaudeArgs(["--session-id", "s", "--add-dir", "/a", "/b", "--model", "opus", "do this now"]), { session: "s", resumed: false, prompt: "do this now" });
   assert.deepEqual(parseClaudeArgs(["--resume", "s", "--strict-mcp-config", "--mcp-config", "/x.json"]), { session: "s", resumed: true, prompt: "" });
+  // The orchestrator's: what it is told to be is no message of the person's.
+  assert.equal(parseClaudeArgs(["--allowedTools", "a,b", "--disable-slash-commands", "--append-system-prompt", "You are"]).prompt, "");
   assert.equal(conversationFolder("/c", "/a b/c.d"), "/c/projects/-a-b-c-d");
 });
 

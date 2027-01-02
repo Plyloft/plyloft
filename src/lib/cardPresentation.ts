@@ -387,7 +387,7 @@ export type OutcomeFacts = {
 export type SessionFacts = {
   vendor: Vendor;
   state: "working" | "question" | "stopped" | "quiet" | "saved" | null;
-  block: null | { kind: "trust" } | { kind: "bypass" } | { kind: "usageLimit"; resetsAt: string | null };
+  block: null | { kind: "trust" } | { kind: "bypass" } | { kind: "account" } | { kind: "usageLimit"; resetsAt: string | null };
   /** P-B: it stopped waiting less than 3 s ago (`builderWaiting.ts`): the
    *  card still says so, so it does not hop columns; the Inbox, which
    *  counts the live session itself, already does not. */

@@ -40,7 +40,7 @@ import {
   type Values,
 } from "./repositoryPage.ts";
 import { fieldById } from "./settingsFields.ts";
-import type { Settings } from "./settingsShape.ts";
+import { howManyWaitHint, howManyWaitLabel, type Settings } from "./settingsShape.ts";
 import {
   conditionHolds,
   parseRowToken,
@@ -460,6 +460,16 @@ const ROW_ENTRIES: RowEntry[] = [
     synonyms: ["inbox", "question", "choice", "options", "answer", "ask", "reply"],
     fields: ["behavior.answerQuestionsInInbox"],
   },
+  {
+    // Card 6.4: the Wall's own, on its AI page.
+    page: "claude-codex",
+    label: "Answer Claude’s questions",
+    hint: "When Claude asks you to choose, you can answer on its tile.",
+    synonyms: ["Answer Claude's questions in the Inbox", "inbox", "question", "choice", "options", "answer", "ask", "reply", "tile"],
+    fields: ["behavior.answerQuestionsOnWall"],
+    when: ["wallIsOn"],
+    absentNote: "it is there while the Wall is on, and the Wall is off.",
+  },
 
   // ── Notifications ────────────────────────────────────────────────────
   {
@@ -512,6 +522,16 @@ const ROW_ENTRIES: RowEntry[] = [
     label: "Show the sidebar",
     hint: formatKeys("⌘\\ hides and shows it."),
     synonyms: ["sidebar", "hide", "collapse", "navigation"],
+  },
+  {
+    // Card 4.4.
+    page: "appearance",
+    label: howManyWaitLabel(isWindows()),
+    hint: howManyWaitHint(isWindows()),
+    synonyms: ["menu bar", "clock", "icon", "badge", "number", "count", "waiting"],
+    fields: ["behavior.showHowManyWait"],
+    when: ["wallIsOn"],
+    absentNote: "it is there while the Wall is on, and the Wall is off.",
   },
 
   // ── Dictation ────────────────────────────────────────────────────────
@@ -910,7 +930,7 @@ const ROW_ENTRIES: RowEntry[] = [
     [
       [
         "appearance",
-        "The theme, the accent colour, screen reader support, where a workspace opens and the question before quitting go back to how Plyloft ships.",
+        "The theme, the accent colour, screen reader support, where a workspace opens, the Wall and the question before quitting go back to how Plyloft ships.",
       ],
       [
         "editor-terminals",
@@ -1146,6 +1166,16 @@ function forThisMachine(e: SettingsSearchEntry): SettingsSearchEntry {
  * is really drawn, so a line cannot outlive the row it excuses.
  */
 export const NOT_SEARCHABLE: Record<string, string> = {
+  "Create a team":
+    "card 6.4: one of the two ways in on the Wall's Team page; Join or create a team is what a search finds.",
+  "Join a team":
+    "card 6.4: the other way in, as Create a team.",
+  "Going live":
+    "card 6.4: How this goes live's row in a project's settings; that name, under Everything else in Plyloft, is what a search finds.",
+  "Copy report":
+    "card 6.4: the Wall's Something isn't working copies the report from a row; it is a button, not a setting.",
+  "Another Claude account":
+    "card 6.4: the Wall's button that adds an account; Claude accounts is what a search finds.",
   // 1.174.0 (DS4, scene 7): AI and models' sub-pages.
   Builder:
     "a row of AI and models' Claude models or Codex models sub-page (Every project, Only in <project>), reached through the indexed Claude, Codex and Only in this project rows that open it.",
@@ -1214,6 +1244,10 @@ export const NOT_SEARCHABLE: Record<string, string> = {
  * page that starts building a label cannot slip past it.
  */
 export const DYNAMIC_ROWS: Record<string, { labels?: readonly string[]; why?: string }> = {
+  "{WALL_ROW.setup}": { why: "card 6.4: opens Setup from the Wall's Something isn't working; Setup's own page is what a search finds." },
+  "{WALL_ROW.checkAgain}": { why: "card 6.4: Diagnostics' own Look again, from scratch, as the Wall's Settings name it." },
+  // Card 4.4: the menu bar's name on the Mac, the clock's on Windows.
+  "{howManyWaitLabel(isWindows())}": { labels: [howManyWaitLabel(isWindows())] },
   "{<span data-ply-shipping-go-live={reading.kind}>{goLiveSummary(reading, Date.now())}</span>}": {
     why: "1.174.0 G2 Windows walk: How this goes live's one row on Settings › Cards › Shipping, labeled with what was read (Railway and GitHub's checks); it is a reading, not a setting, and its section title is what a search finds.",
   },
@@ -1247,7 +1281,7 @@ export const DYNAMIC_ROWS: Record<string, { labels?: readonly string[]; why?: st
   },
   // 1.179.0 (C1): one row per Claude account, named by the member; Main's row
   // is found as the section (`findAs`).
-  "{account.name}": { labels: [CLAUDE_ACCOUNTS] },
+  "{others ? `Claude · ${account.name}` : account.name}": { labels: [CLAUDE_ACCOUNTS] },
   // 1.180.0 (E4): one row per safety copy in the Safety copies sheet
   // (S40), opened from the primary's ⋯.
   "{copyRowLabel}": {
@@ -1427,6 +1461,7 @@ export function visibleIndex(ctx: Partial<SearchVisibility>): SettingsSearchEntr
     isWindows: ctx.isWindows ?? isWindows(),
     repositorySharesSettings: ctx.repositorySharesSettings ?? true,
     hasKeptBranches: ctx.hasKeptBranches ?? true,
+    wallIsOn: ctx.wallIsOn ?? true,
   };
   return SETTINGS_INDEX.filter(
     (e) =>

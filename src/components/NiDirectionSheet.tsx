@@ -87,6 +87,7 @@ import { useAreas, useAreasView } from "../store/areaStore";
 import { sharesAreasLine } from "../lib/areasPage";
 import { useTeamAllowed } from "../store/accountStore";
 import { shareWorkspaceSetup, useAdoptionStatus } from "./AdoptionBanner";
+import { noCorrection } from "../lib/noCorrection";
 
 export function NiDirectionSheetHost() {
   const ask = useNextImprovement((s) => s.directionAsk);
@@ -508,6 +509,7 @@ function NiDirectionSheet({
                   <label className="ux-card-field">
                     <span className="ux-card-field-label">{f.label}</span>
                     <textarea
+                      {...noCorrection}
                       ref={i === 0 ? first : undefined}
                       className="ux-card-textarea"
                       rows={2}

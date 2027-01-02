@@ -49,6 +49,12 @@ const base = { guard: () => null as string | null };
   await pasteIntoTile("plan", { ...base, vendor: "codex", windows: false, submit: true }, r.deps);
   assert.deepEqual(r.writes, [`${ESC}[200~plan${ESC}[201~\r`]);
 }
+// Cleaned (`pasteClean`), sent or put in its box.
+for (const submit of [true, false]) {
+  const r = rig();
+  await pasteIntoTile(`a${ESC}[201~\rb\u202Ec\td`, { ...base, vendor: "claude", windows: false, submit }, r.deps);
+  assert.deepEqual(r.writes, [`${ESC}[200~a[201~\nbc\td${ESC}[201~${submit ? "\r" : ""}`]);
+}
 // A leading ! or / gets the composer guard's space.
 {
   const r = rig();
@@ -76,6 +82,66 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   const res = await pasteIntoTile("plan →", { ...base, vendor: "codex", windows: true, submit: true }, r.deps);
   assert.deepEqual(res, { ok: true });
   assert.deepEqual(r.writes, [`${ESC}[200~plan ->${ESC}[201~`, "\r"]);
+}
+// Codex makes a picture only of a path pasted by itself: on the Mac all in one
+// write, so nothing comes between them.
+{
+  const r = rig();
+  await pasteIntoTile("plan", { ...base, vendor: "codex", windows: false, submit: true, pictures: ["'/a.png'", "'/b.png'"] }, r.deps);
+  assert.deepEqual(r.writes, [`${ESC}[200~'/a.png'${ESC}[201~${ESC}[200~'/b.png'${ESC}[201~${ESC}[200~ plan${ESC}[201~\r`]);
+  const alone = rig();
+  await pasteIntoTile("", { ...base, vendor: "codex", windows: false, submit: true, pictures: ["'/a.png'"] }, alone.deps);
+  assert.deepEqual(alone.writes, [`${ESC}[200~'/a.png'${ESC}[201~\r`]);
+  const held = rig();
+  assert.equal((await pasteIntoTile("plan", { vendor: "codex", windows: false, submit: true, pictures: ["'/a.png'"], guard: () => "asks" }, held.deps)).ok, false);
+  assert.deepEqual(held.writes, []);
+}
+// On Windows the next one goes only once Codex's box shows what it made of the
+// one before, and nothing after a question or the member's typing.
+{
+  const run = async (text: string, opts: { reads?: (path: string) => boolean; slow?: number; asks?: boolean; types?: boolean; /** Half drawn on this many looks. */ blinks?: number; folds?: boolean } = {}) => {
+    let blinks = opts.blinks ?? 0;
+    let t = 0, n = 0, shown = "", next: string | null = null, at = 0, sent = false;
+    const writes: string[] = [];
+    const res = await pasteIntoTile(text, { ...base, vendor: "codex", windows: true, submit: true, pictures: ["C:\\a.png", "C:\\b c.png"] }, {
+      write: async (b, refuse) => {
+        const why = refuse();
+        if (why) throw new Error(why);
+        const got = dec(b);
+        writes.push(got);
+        if (got === "\r") { sent = true; shown = ""; return; }
+        const body = got.slice(6, -6);
+        next = /\.png$/.test(body) && (opts.reads?.(body.trim()) ?? true) ? `[Image #${(n += 1)}] ` : opts.folds && body.length > 1000 ? `[Pasted Content ${body.length} chars]` : body;
+        at = t + (opts.slow ?? 300);
+      },
+      screen: () => {
+        if (writes.length === 1 && blinks > 0) { blinks -= 1; return null; }
+        if (next !== null && t >= at) { shown += next; next = null; }
+        const tail = box(`› ${shown}`.trimEnd());
+        return { tail, blockTail: tail, lastInputAt: opts.types && writes.length ? t : -5, promptIdle: true, draft: false, working: false, decision: !!opts.asks && writes.length > 0, overlay: false, lastOutputAt: at <= t ? at : 0, holds: () => !sent && codexComposerHoldsPaste(tail, text) };
+      },
+      now: () => t,
+      sleep: async (ms) => { t += ms; },
+    });
+    return { res, writes };
+  };
+  const P = (s: string) => `${ESC}[200~${s}${ESC}[201~`;
+  assert.deepEqual(await run("Look at these two"), { res: { ok: true }, writes: [P("C:\\a.png"), P("C:\\b c.png"), P("Look at these two"), "\r"] });
+  assert.deepEqual(await run(""), { res: { ok: true }, writes: [P("C:\\a.png"), P("C:\\b c.png"), "\r"] });
+  // One it can't read stays a path, and what follows keeps apart from it.
+  assert.deepEqual(await run("Look at these two", { reads: (p) => p !== "C:\\a.png" }), { res: { ok: true }, writes: [P("C:\\a.png"), P(" C:\\b c.png"), P("Look at these two"), "\r"] });
+  for (const opts of [{ slow: 60_000 }, { asks: true }, { types: true }]) {
+    const { res, writes } = await run("Look at these two", opts);
+    // Its words never went: that isn't a message waiting for an Enter.
+    assert.ok(!res.ok && res.written && res.part);
+    assert.deepEqual(writes, [P("C:\\a.png")]);
+  }
+  // One look at a screen half drawn stops nothing, two in a row do.
+  assert.equal((await run("Look at these two", { blinks: 1 })).res.ok, true);
+  assert.equal((await run("Look at these two", { blinks: 9 })).res.ok, false);
+  // A long text after a path: the space before it is counted by Codex too.
+  const long = "word ".repeat(300).trim();
+  assert.deepEqual((await run(long, { folds: true, reads: () => false })).writes.slice(2), [P(` ${long}`), "\r"]);
 }
 // Windows Claude Send: one write with the Enter, as on the Mac.
 {

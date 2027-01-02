@@ -35,6 +35,8 @@ impl Room {
         let run = self.run.as_mut().expect("found above");
         run.pay(to.len())?;
         run.given += to.len() as u32;
+        // Saved before the next beat could say it.
+        run.finished = Some(false);
         Ok(())
     }
 
@@ -193,7 +195,7 @@ impl Room {
     /// Beside a report, apart from the chat's words.
     pub(in crate::connect) fn after_for_agent(&self, task: &str) -> Option<serde_json::Value> {
         let a = self.run.as_ref()?.after.iter().find(|a| a.task == task)?;
-        Some(serde_json::json!({"stage":a.stage,"checks":a.checks,"notRun":a.not_run,"review":a.review,"rounds":a.round,"late":a.late,"base":a.base,"commit":a.commit}))
+        Some(serde_json::json!({"stage":a.stage,"checks":a.checks,"notRun":a.not_run,"review":a.review,"rounds":a.round,"late":a.late,"takenAsIs":a.taken,"base":a.base,"commit":a.commit}))
     }
 
     pub(in crate::connect) fn run_for_agent(&self, me: &str) -> Option<serde_json::Value> {
@@ -220,13 +222,13 @@ impl Room {
             if !like.clone().any(|s| !s.by_lead) {
                 return Err(format!("The user allowed no {name} chats that do the work."));
             }
-            // On the model of the last one of that AI, as the person chose it.
-            let (model, effort) = like.next_back().map(|s| (s.model.clone(), s.effort.clone())).unwrap_or_default();
+            // On the model and the account of the last one of that AI.
+            let (model, effort, account) = like.next_back().map(|s| (s.model.clone(), s.effort.clone(), s.account.clone())).unwrap_or_default();
             let role = called("role", one["role"].as_str().unwrap_or_default(), 180)?;
             if role.chars().any(char::is_control) {
                 return Err("Give a one-line role.".into());
             }
-            new.push(Slot { role: Some(role), by_lead: true, model, effort, ..Slot::new(name, Part::Worker) });
+            new.push(Slot { role: Some(role), by_lead: true, model, effort, account, ..Slot::new(name, Part::Worker) });
         }
         let left = self.more_chats(run);
         if new.len() > left {
@@ -277,7 +279,7 @@ impl Room {
         let run = self.run.as_mut().ok_or("This team is no longer here.")?;
         let rounds = run.limits.rounds;
         let a = run.after_at(task).ok_or("This task is no longer here.")?;
-        if a.round >= rounds {
+        if a.round >= rounds.saturating_add(a.more) {
             return Err("Every fix round was used.".into());
         }
         let slot = a.slot.clone();

@@ -2,6 +2,8 @@
 // route is gone — Settings lives in the shell as an overlay
 // (`SettingsOverlay`); the dedicated settings window was removed from
 // tauri.conf.json.
+import { watchKeyboard } from "./lib/keyboardInUse";
+import { keepKeysInSight } from "./lib/hiddenFocus";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -46,6 +48,8 @@ installHeartbeat((visible) => {
 // Windows (W5): the stylesheet reads the platform off <html> — Windows has no
 // traffic lights to make room for.
 document.documentElement.dataset.platform = platform();
+watchKeyboard();
+keepKeysInSight();
 // …and WebView2's own browser keys (reload, print, zoom, find bar) are
 // cancelled once every handler of Ply's has had the key.
 // A dev build keeps the developer tools (Ctrl+Shift+I, Inspect).

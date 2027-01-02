@@ -129,6 +129,7 @@ pub fn retry(store: &KanbanStore, workspace_id: &str, card_id: &str, ws_cwd: &Pa
         return Retry::Nothing;
     };
     if !path.exists() {
+        crate::copy_git::forget::folder_not_trashed(ws_cwd, &path);
         clear(store, workspace_id, card_id);
         return Retry::Removed;
     }
@@ -140,7 +141,8 @@ pub fn retry(store: &KanbanStore, workspace_id: &str, card_id: &str, ws_cwd: &Pa
         let released = card.ship_status == crate::kanban::ShipStatus::Shipped
             && kept.head.is_some()
             && crate::worktrees::head_sha(&path).ok() == kept.head
-            && crate::worktrees::worktree_is_dirty(&path).ok() == Some(false);
+            && crate::worktrees::worktree_is_dirty(&path).ok() == Some(false)
+            && crate::copy_git::submodules_with_work_only_here(&path).is_ok_and(|with| with.is_empty());
         if !released {
             clear(store, workspace_id, card_id);
             return Retry::Nothing;
@@ -449,6 +451,28 @@ mod tests {
         }
     }
 
+    /// A kept copy deleted by hand: git forgets it with the card.
+    #[test]
+    fn a_kept_copy_that_is_gone_leaves_nothing_in_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let store = KanbanStore::new(tmp.path().join("state")).unwrap();
+        shipped_card(&store, "gone");
+        let copy = crate::worktrees::worktree_path_for_card(&ws, "gone");
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"],
+            &["worktree", "add", "-q", "-b", "atelier/gone", copy.to_str().unwrap()],
+        ] {
+            crate::git::run(&ws, args).unwrap();
+        }
+        record(&store, "ws", "gone", &copy, "held", None);
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert_eq!(retry(&store, "ws", "gone", &ws, &[]), Retry::Removed);
+        assert!(!ws.join(".git/worktrees/gone").exists());
+    }
+
     /// The paths that keep a shipped copy record it, and a closed or ended
     /// Builder session tries it again.
     #[test]
@@ -474,8 +498,10 @@ mod tests {
         let archive = &commands[commands.find("fn kanban_card_archive_locked(").unwrap()..];
         assert!(archive[..archive.find("\n}\n").unwrap()].contains("crate::kept_copy::prune_or_keep(store,"));
         let ended = &commands[commands.find("pub fn builder_session_ended(").unwrap()..];
-        let lane = &ended[..ended.find("lane_session_ended").unwrap() + 200];
-        assert!(lane.contains("crate::kept_copy::retry_after_session(&app, &workspace_id, card)"));
+        let lane = &ended[ended.find("lane_session_ended").unwrap()..];
+        let lane = &lane[..lane.find("return Ok(())").unwrap()];
+        // An archived project's copies stay as they are.
+        assert!(lane.contains("if !crate::workspace_archive::is_archived(&workspace_id) {\n            crate::kept_copy::retry_after_session(&app, &workspace_id, card);"));
         // At launch, on the launch's worker thread, not in `setup` itself.
         let lib = src("lib.rs");
         let worker = lib.find("let reviews_app = app.handle().clone();").unwrap();

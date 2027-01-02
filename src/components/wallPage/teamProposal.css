@@ -1,0 +1,50 @@
+/* A team the orchestrator proposed, over its box. Colours and sizes are
+   ../wall/wall.css's. */
+.wall-team-proposal {
+  flex: none;
+  padding: 0 20px 16px;
+}
+.wall-team-proposal > div {
+  box-sizing: border-box;
+  max-width: 76ch;
+  margin: 0 auto;
+  padding: var(--wall-pad);
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+}
+.wall-team-proposal h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--wall-strong);
+}
+.wall-team-proposal ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wall-team-proposal li {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 8px 0;
+  border-top: 1px solid var(--wall-line);
+}
+.wall-team-proposal li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wall-team-proposal li > :last-child:not(:first-child) {
+  flex: none;
+  color: var(--wall-soft);
+}
+.wall-team-proposal p {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--wall-line);
+  color: var(--wall-soft);
+}
+.wall-team-proposal-acts {
+  display: flex;
+  gap: var(--wall-gap);
+  margin-top: 12px;
+}

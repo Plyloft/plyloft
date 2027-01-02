@@ -55,6 +55,8 @@ import { isWindows } from "../lib/platform";
 const START_FAILED = "Codex couldn't start a new conversation.";
 import { CBtn } from "./ui/primitives";
 import { DictationController } from "../lib/dictationController";
+import { ENTER_HELD, useHeldEnter } from "../lib/heldEnter";
+import { noCorrection } from "../lib/noCorrection";
 
 type Props = {
   sessionId: string;
@@ -116,6 +118,7 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
   /** What this start's App Server said on stderr (bounded), for the rule. */
   const stderrRef = useRef("");
   const [draft, setDraft] = useState("");
+  const enter = useHeldEnter(draft.trim() !== "");
   const [threadId, setThreadId] = useState<string | null>(null);
   // v1.103.0: `turn/interrupt` needs the id of the turn actually running.
   // Without it there was no way to stop a turn short of killing the process.
@@ -640,7 +643,7 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
           id: INITIALIZE_ID,
           method: "initialize",
           params: {
-            clientInfo: { name: "ply", title: "Plyloft", version: "1.192.0" },
+            clientInfo: { name: "ply", title: "Plyloft", version: "1.193.0" },
             capabilities: { experimentalApi: true },
           },
         });
@@ -1075,8 +1078,11 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
         </div>
       )}
 
+      {enter.held && <p className="codex-held" role="status">{ENTER_HELD}</p>}
       <div className="codex-composer">
         <textarea
+          {...noCorrection}
+          {...enter.field}
           ref={composerRef}
           value={draft}
           disabled={!ready}
@@ -1096,8 +1102,12 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
               event.stopPropagation();
             }
           }}
-          onBlur={() => dictationRef.current?.blur()}
+          onBlur={() => {
+            enter.field.onBlur();
+            dictationRef.current?.blur();
+          }}
           onKeyDown={(event) => {
+            if (enter.holds(event)) return;
             if (dictationRef.current?.handleKey(event.nativeEvent)) {
               event.preventDefault();
               event.stopPropagation();

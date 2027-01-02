@@ -128,6 +128,8 @@ export interface SearchVisibility {
   /** 1.174.0 (DS2): the card-branch cleanup kept a branch of the open
    *  workspace, so Shipping draws Kept after shipping. */
   hasKeptBranches: boolean;
+  /** Card 4.4: the Wall is on, so Appearance draws how many wait. */
+  wallIsOn: boolean;
 }
 
 /** A flag, or a flag that must be false (`!boardIsGithubBacked`). */

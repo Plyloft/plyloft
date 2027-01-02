@@ -7,7 +7,10 @@
  *     Builder's own transcript (Claude's API error entry, the turn it ended)
  *     or from its limit menu on screen (`builder::session_blocks`);
  *   - `bypass` — Claude's Bypass Permissions warning, before the first
- *     session that runs without asking.
+ *     session that runs without asking;
+ *   - `account` — Claude's "This session belongs to another account", when a
+ *     conversation goes on on an account it wasn't started on (Continue on).
+ *     Its preselected choice ends the session.
  *
  * This is how the card, the Board and the Inbox say it: one word on every
  * surface. Plyloft never answers either screen and never types "continue"
@@ -18,7 +21,7 @@ import { parseLaneKey } from "./buildBoth.ts";
 import type { Vendor } from "./trustQuestion.ts";
 import { pausedLabel } from "./deliveryWords.ts";
 
-export type SessionBlockKind = "bypass" | "usageLimit";
+export type SessionBlockKind = "bypass" | "usageLimit" | "account";
 
 /** Session key → what stops it, in which workspace (trust is
  *  `TrustAsking`'s). */
@@ -49,7 +52,7 @@ export function sessionBlocksFrom(
 ): SessionBlocks {
   const out: SessionBlocks = {};
   for (const b of list) {
-    if (b.intake || (b.kind !== "bypass" && b.kind !== "usageLimit")) continue;
+    if (b.intake || (b.kind !== "bypass" && b.kind !== "usageLimit" && b.kind !== "account")) continue;
     out[b.key] = {
       workspaceId: b.workspaceId,
       vendor: b.vendor === "codex" ? "codex" : "claude",
@@ -101,6 +104,11 @@ const NAME: Record<Vendor, string> = { claude: "Claude", codex: "Codex" };
  *  its form when the time is not known. */
 export const USAGE_LIMIT_HEADLINE = pausedLabel(null);
 export const BYPASS_HEADLINE = "Asks to work without asking";
+export const ACCOUNT_HEADLINE = "Asks about the account";
+
+/** The one line on Claude's question about the account: the tile, the card
+ *  and the Inbox say the same. No address: Claude's own screen shows it. */
+export const ACCOUNT_LINE = "Claude asks before it continues on another account. Choose “Copy to …” to go on here.";
 
 /** Whether a headline is the usage limit's, with or without its time. */
 export function isPausedHeadline(headline: string): boolean {
@@ -118,12 +126,16 @@ export function bypassSentence(vendor: Vendor): string {
   return `${NAME[vendor]} asks you to accept that it works without asking. In the session, choose “Yes, I accept”. “No, exit” ends the session.`;
 }
 
+/** Why Finish and check waits meanwhile (`builder::ACCOUNT_QUESTION_HOLDS`). */
+export const ACCOUNT_HOLDS =
+  "Claude asks before it continues on another account. Answer it in the Builder session first; then Finish and check saves the work.";
+
 export function sessionBlockHeadline(kind: SessionBlockKind, resetsAt: string | null = null): string {
-  return kind === "usageLimit" ? pausedLabel(resetsAt) : BYPASS_HEADLINE;
+  return kind === "usageLimit" ? pausedLabel(resetsAt) : kind === "account" ? ACCOUNT_HEADLINE : BYPASS_HEADLINE;
 }
 
 export function sessionBlockSentence(kind: SessionBlockKind, vendor: Vendor, resetsAt: string | null): string {
-  return kind === "usageLimit" ? usageLimitSentence(vendor, resetsAt) : bypassSentence(vendor);
+  return kind === "usageLimit" ? usageLimitSentence(vendor, resetsAt) : kind === "account" ? ACCOUNT_LINE : bypassSentence(vendor);
 }
 
 /** The Inbox row's words: "Claude · Paused · your plan's limit resets at
@@ -142,6 +154,7 @@ export function sessionBlockWords(
       detail: `In “${where}”`,
     };
   }
+  if (kind === "account") return { title: "Claude asks about the account", detail: `In “${where}” — ${ACCOUNT_LINE}` };
   return {
     title: `${NAME[vendor]} asks to work without asking`,
     detail: `In “${where}” — answer it in ${place === "tile" ? "the session" : "the Builder session"}`,

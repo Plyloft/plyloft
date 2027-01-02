@@ -1,3 +1,4 @@
+import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { create } from "zustand";
 import {
   chatAttachmentAdd,
@@ -44,6 +45,9 @@ export type ChatConversationView = {
   reason: string | null;
   attention: string | null;
   ptyId: string | null;
+  /** The Claude account a conversation that has answered is on ("main":
+   *  Main), as it was last read. Absent: not known, or nothing answered. */
+  account?: string;
 };
 
 export type CardChatView = {
@@ -220,6 +224,7 @@ export const useChat = create<ChatStoreShape>((set, get) => {
               reason: snapshot.reason ?? null,
               attention: snapshot.attention ?? null,
               ptyId: snapshot.ptyId ?? null,
+              account: snapshot.vendor === "claude" && snapshot.messages.some((m) => m.role === "assistant") ? (snapshot.account ?? MAIN_ACCOUNT_ID) : undefined,
             },
           },
         };

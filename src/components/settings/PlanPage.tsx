@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CBtn, Callout, Group, Row, RowValue, Section, StatusLine } from "../ux";
+import { CBtn, Callout, Group, MoreMenu, Row, RowValue, Section, StatusLine } from "../ux";
 import { SettingsPage } from "./rows";
 import { useAccount } from "../../store/accountStore";
 import { pushErrorToast } from "../../lib/errorToast";
@@ -54,7 +54,16 @@ import type { Scope } from "../../lib/settingsNav";
  * The backend decides the plan (`account.rs::AccountInfo`); the words are
  * `lib/planPage.ts`'s.
  */
-export function PlanPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: string | null }) {
+export function PlanPage({
+  scope,
+  hiddenNote,
+  onWall = false,
+}: {
+  scope: Scope;
+  hiddenNote?: string | null;
+  /** Card 6.4: who pays and when it was last checked are in the plan's row. */
+  onWall?: boolean;
+}) {
   const info = useAccount((s) => s.info);
   const devSkip = useAccount((s) => s.devSkip);
   const [note, setNote] = useState<PortalNote | null>(null);
@@ -223,7 +232,30 @@ export function PlanPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: str
     <SettingsPage entry="plan" scope={scope} hiddenNote={hiddenNote} status={status}>
       <Section title="Your plan" scope="account">
         <Group>
-          <Row kind="value" label="Plan" readOnly hint={planHint(info)}>
+          <Row
+            kind="value"
+            label="Plan"
+            readOnly
+            hint={
+              onWall
+                ? [
+                    planHint(info),
+                    isTeamMember(info) ? MEMBER_BILLING : null,
+                    signedIn && info?.lastCheckedAt ? `Checked ${fmtDateTime(info.lastCheckedAt)}.` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                : planHint(info)
+            }
+            more={
+              onWall && signedIn ? (
+                <MoreMenu
+                  label="More about your plan"
+                  items={[{ label: "Check now", disabled: refreshing, onSelect: () => void checkNow() }]}
+                />
+              ) : undefined
+            }
+          >
             <RowValue>{planLine(info)}</RowValue>
           </Row>
           {canManage(info) && (
@@ -246,7 +278,7 @@ export function PlanPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: str
               }
             />
           )}
-          {isTeamMember(info) && (
+          {!onWall && isTeamMember(info) && (
             <Row kind="value" label="Billing" readOnly hint={MEMBER_BILLING}>
               <RowValue>the team owner</RowValue>
             </Row>
@@ -311,7 +343,7 @@ export function PlanPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: str
               <RowValue>{info?.deviceName ?? "—"}</RowValue>
             </Row>
           )}
-          {signedIn && (
+          {!onWall && signedIn && (
             <Row
               kind="value"
               label="Last checked"

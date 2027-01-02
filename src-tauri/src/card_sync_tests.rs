@@ -14,7 +14,7 @@ const CARD: &str = "card-g6";
 const WS: &str = "ws";
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command().args(args).current_dir(cwd).output().expect("spawn git");
+    let out = crate::platform::git_command(cwd).args(args).output().expect("spawn git");
     assert!(out.status.success(), "git {args:?} in {}: {}", cwd.display(), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -378,7 +378,7 @@ fn bring_in_refuses_a_builder_at_work_and_an_undecided_build_both() {
     let wt = fx.wt.to_string_lossy().into_owned();
     fx.kanban
         .with_card(WS, CARD, |c| {
-            c.build_both = Some(crate::build_both::new_record(&wt, "a", &wt, "b", true, 1));
+            c.build_both = Some(crate::build_both::new_record(&wt, "a", &wt, "b", true, 1, None));
             Ok(())
         })
         .unwrap();

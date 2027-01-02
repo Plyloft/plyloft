@@ -67,6 +67,7 @@ impl Slot {
             && self.copy_id.as_ref().is_none_or(|c| line(c, 128))
             && self.conversation.as_ref().is_none_or(id)
             && [&self.model, &self.effort].into_iter().flatten().all(|v| models::fits_a_flag(v))
+            && self.account.as_deref().is_none_or(accounts::names_one)
     }
 }
 impl Run {
@@ -86,6 +87,25 @@ impl Run {
             && self.used.ms >= 0
             && self.after.len() <= MAX_AFTER
             && self.trials.keys().all(|p| provider(p).is_ok())
+    }
+}
+
+impl Run {
+    /// Of a file that doesn't say it (up to 1.192.0): every task that was given
+    /// is over, was approved or checked, and the chat that plans knows. That
+    /// it was about to give another one isn't in there.
+    fn surely_over(&self, look: &[Look]) -> bool {
+        let reviewed = self.slots.iter().any(|s| s.part == Part::Reviewer);
+        let fine = |a: &After| {
+            let approved = a.review == Some(Verdict::Approve);
+            let checked = a.checks == Some(Checks::Passed) && a.not_run.is_empty();
+            a.stage == Stage::Done && a.told && a.now.is_none() && !a.open && !a.taken && (approved || (checked && !reviewed))
+        };
+        look.is_empty()
+            && !self.after.is_empty()
+            && self.given as usize == self.after.len()
+            && self.after.iter().all(fine)
+            && self.slots.iter().all(|s| s.told || s.closed)
     }
 }
 
@@ -286,5 +306,24 @@ impl Room {
         for (task, slot) in lost {
             run.note("lost", Some(task), Some(slot));
         }
+        self.load_over();
+    }
+
+    /// A team that was finished says so again, and nothing of it is on. Any
+    /// doubt leaves it paused.
+    fn load_over(&mut self) {
+        let left = self.task_left();
+        let Some(run) = &self.run else { return };
+        let over = run.why.as_deref() == Some("quit") && !left && run.finished.unwrap_or_else(|| run.surely_over(&self.look(run)));
+        let Some(run) = &mut self.run else { return };
+        run.finished = Some(over);
+        if over {
+            run.why = None;
+            run.slots.iter_mut().filter(|s| s.closed).for_each(|s| s.state = SlotState::Gone);
+        }
+    }
+    /// A task of this team is still to be done, also where nobody has it.
+    pub(super) fn task_left(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.after.iter().any(|a| a.stage != Stage::Done)) || self.kept.iter().any(|k| k.open() && self.of_run(k))
     }
 }

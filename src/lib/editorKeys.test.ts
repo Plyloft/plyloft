@@ -14,6 +14,15 @@ assert.equal(w("board"), "nothing");
 assert.equal(w("inbox"), "nothing");
 assert.equal(w("terminals"), "nothing");
 assert.equal(w("terminals", { expandedTile: true }), "collapseTile");
+assert.equal(w("wall"), "nothing");
+assert.equal(w("wall", { wallChat: true }), "backToWall");
+assert.equal(w("wall", { wallChat: true, modalOpen: true }), "nothing");
+assert.equal(w("board", { wallChat: true }), "nothing");
+// Beside a chat of the Wall the key acts on what the keyboard is in.
+assert.equal(w("wall", { wallChat: true, inCodeBeside: true }), "closeFile");
+assert.equal(w("wall", { wallChat: true, inFiles: true }), "closeFiles");
+assert.equal(w("wall", { wallChat: true, inCodeBeside: true, modalOpen: true }), "nothing");
+assert.equal(w("board", { inCodeBeside: true, inFiles: true }), "nothing");
 // An expanded tile in the hidden Terminals doesn't win over the file in Code.
 assert.equal(w("code", { expandedTile: true }), "closeFile");
 // Settings or a sheet over Code: nothing.
@@ -28,6 +37,8 @@ assert.equal(s("save", "code"), "saveActive");
 assert.equal(s("saveAll", "code"), "saveAll");
 assert.equal(s("saveAll", "code", true), "saveAll");
 assert.equal(s("save", "board"), "ignore");
+assert.equal(s("save", "wall"), "ignore", "a chat's own key");
+assert.equal(s("save", "wall", false, { inCodeBeside: true }), "saveActive");
 assert.equal(s("saveAll", "terminals"), "ignore");
 assert.equal(s("save", "code", false, { modalOpen: true }), "ignore");
 

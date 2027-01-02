@@ -19,15 +19,17 @@ import { resumedWithoutTurn, typingAtPrompt, type LiveSession } from "./sessionA
 export type SessionStateKind = "working" | "asks" | "yourTurn" | "idle" | "unknown";
 
 /** `trust`: the folder. `bypass`: Claude's warning about working without
- *  asking. `usageLimit`: nothing to answer until it resets. `choice`: an
+ *  asking. `account`: a conversation of another account. `usageLimit`: nothing to answer until it resets. `choice`: an
  *  approval, or any other choice on its screen. */
-export type SessionQuestion = "trust" | "bypass" | "usageLimit" | "choice";
+export type SessionQuestion = "trust" | "bypass" | "account" | "usageLimit" | "choice";
 
 export type SessionState = {
   kind: SessionStateKind;
   /** Since when (ms); null when not known. */
   since: number | null;
   question?: SessionQuestion;
+  /** Of `unknown`: its terminal is still opening, and nothing was sent. */
+  opening?: true;
 };
 
 export type SessionFactsNow = {

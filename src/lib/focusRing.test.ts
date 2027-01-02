@@ -24,10 +24,13 @@ const EXEMPT = [
   ".memory-editor-body textarea:focus-visible",
   ".codex-composer textarea:focus-visible",
 ];
+// Not controls: a page or its title, out of the Tab order, that takes the
+// keyboard only when what had it is gone. Whole selector, so nothing joins it.
+const LANDING = ':where(.center-mode-host, .center-card-host, .copies-view, h1, h2)[tabindex="-1"]:focus-visible';
 for (const m of resets) {
   const open = css.lastIndexOf("{", m.index);
   const selector = css.slice(css.lastIndexOf("}", open) + 1, open).trim();
-  if (m.index < ringAt) continue;
+  if (m.index < ringAt || selector === LANDING) continue;
   // After the ring only the exempt editors may drop it.
   for (const part of selector.split(",").map((p) => p.trim())) {
     assert.ok(EXEMPT.includes(part), `"${part}" drops the focus ring after it is declared`);
@@ -39,7 +42,7 @@ for (const m of resets) {
 for (const m of resets) {
   const open = css.lastIndexOf("{", m.index);
   const selector = css.slice(css.lastIndexOf("}", open) + 1, open).trim();
-  if (!selector.includes(":focus-visible")) continue;
+  if (!selector.includes(":focus-visible") || selector === LANDING) continue;
   for (const part of selector.split(",").map((p) => p.trim())) {
     assert.ok(EXEMPT.includes(part), `"${part}" hides keyboard focus`);
   }

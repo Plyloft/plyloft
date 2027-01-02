@@ -46,6 +46,7 @@ import {
   tileClosedWords,
   otherPassOpenWords,
   pairTileClosedWords,
+  WALL_FROM_LINE,
   type CompareAsk,
   type CompareVendor,
 } from "./compareWords.ts";
@@ -1064,6 +1065,9 @@ const COMPARE_LABEL_LINES: ReadonlySet<string> = new Set(
     .map((l) => plainForKeys(l).trim()),
 );
 
+/** The same of a pass made on the Wall, which names its chat. */
+const isCompareLabel = (line: string): boolean => COMPARE_LABEL_LINES.has(line) || WALL_FROM_LINE.test(line);
+
 /** Text as a turn's message and a pass are compared: the paste's own key
  *  normalisation (Windows replays a paste to Codex as plain keys), trimmed,
  *  so the pass's leading space (which Codex doesn't keep) doesn't count. */
@@ -1112,7 +1116,7 @@ export function questionFor(
     for (const p of passed) pieces = pieces.flatMap((s) => s.split(p));
     const rest = pieces.map((s) => s.trim()).filter((s) => s !== "");
     // Rule 11: Compare's labels with no pass that holds them.
-    if (rest.some((r) => r.split("\n").some((line) => COMPARE_LABEL_LINES.has(line.trim())))) {
+    if (rest.some((r) => r.split("\n").some((line) => isCompareLabel(line.trim())))) {
       return { state: "unknown", why: "edited" };
     }
     if (rest.length === 0) continue;

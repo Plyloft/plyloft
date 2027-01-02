@@ -2,6 +2,7 @@ import { sendNative } from "../lib/agentNotifier";
 import { admit, EMPTY_GATE, flushGate, heldWords, type Gate } from "../lib/notifyGate";
 import { armTarget, personAway, type NotifyTarget } from "../lib/notifyTarget";
 import { nativeDialogOpen } from "../lib/nativeDialog";
+import { noteNotificationDue } from "./notifyAsk";
 import { notificationsAllowed } from "./notificationAccessCache";
 
 /**
@@ -19,6 +20,7 @@ function away(): boolean {
 
 function send(words: { title: string; body: string }, target: NotifyTarget | null): void {
   const wasAway = away();
+  if (wasAway) noteNotificationDue();
   void sendNative(words.title, words.body)
     .then((sent) => {
       if (sent && wasAway && target && notificationsAllowed()) armTarget(target, Date.now());

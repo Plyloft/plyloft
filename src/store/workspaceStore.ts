@@ -107,6 +107,9 @@ export type Workspace = {
   /** 1.173.0 (B2): *Not now* on the Board's two-products notice. Absent =
    *  not answered. Personal to this Mac. */
   areaNoticeDismissed?: boolean;
+  /** Where the person put it on Projects, and when (`store/projectPlaces`).
+   *  Absent = with the others. Personal to this Mac. */
+  projectsPlace?: { place: number; at: number } | null;
 };
 
 /** CL-9: the List's grouping for a workspace — "stage" only when it says so. */
@@ -125,6 +128,8 @@ type WorkspacesFile = {
 type WorkspaceState = {
   workspaces: Workspace[];
   activeId: string | null;
+  /** One more each time a project is chosen, the one already open too. */
+  chosen: number;
   cwdMissing: Record<string, boolean>;
   /** OB-15: the list has been read at least once. Until then `workspaces` is
    *  `[]` because nothing is known, not because there are none (a failed
@@ -202,6 +207,7 @@ const modelWrites = new Map<string, Promise<unknown>>();
 export const useWorkspaces = create<WorkspaceState>((set, get) => ({
   workspaces: [],
   activeId: null,
+  chosen: 0,
   cwdMissing: {},
   loaded: false,
 
@@ -245,7 +251,7 @@ export const useWorkspaces = create<WorkspaceState>((set, get) => ({
     // best-effort — fire the IPC without awaiting so the backend round-trip
     // never gates the visible switch. (Awaiting it here was a freeze
     // contributor: nothing moved on screen until the round-trip returned.)
-    set({ activeId: id });
+    set((s) => ({ activeId: id, chosen: s.chosen + 1 }));
     invoke<void>("workspace_set_active", { id }).catch((e) => {
       console.error("workspace_set_active failed:", e);
       // 1.176.2 (E1, S-9): the switch shows now; it isn't kept for the next launch.

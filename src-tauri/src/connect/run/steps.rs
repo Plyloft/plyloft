@@ -11,8 +11,8 @@ const SETTLED: i64 = 60_000;
 const LEFT_ON: i64 = 5 * 60_000;
 pub(in crate::connect) const TOPIC: &str = "The work of this team";
 /// What the window may say of a place.
-const FROM_WINDOW: [&str; 15] = [
-    "trust", "signIn", "permission", "question", "settingUp", "setupFailed", "noCopy", "disk", "trial", "text", "sentence", "busy", "unclear", "failed",
+const FROM_WINDOW: [&str; 16] = [
+    "trust", "signIn", "permission", "question", "settingUp", "setupFailed", "noCopy", "disk", "trial", "text", "sentence", "busy", "unclear", "failed", "noTools",
     "skipped",
 ];
 
@@ -42,6 +42,7 @@ impl Room {
             copy_id: s.copy_id.clone(),
             pty: s.pty.clone().filter(|_| matches!(act, "message" | "resume")),
             conversation: s.conversation.clone().filter(|_| act == "reopen"),
+            account: s.account.clone(),
         };
         let message = |s: &Slot| step(s, if s.told { "resume" } else { "message" });
         let others = || run.slots.iter().filter(|s| s.part != Part::Lead);
@@ -110,6 +111,7 @@ impl Room {
         if copy.is_some() {
             place.copy_id = copy;
         }
+        place.runs_on(node.account.as_deref());
         place.pty = Some(pty.into());
         run.moment.claims.remove(slot);
         // It is back, whichever press opened it.
@@ -118,7 +120,7 @@ impl Room {
         if !node.capable {
             // By hand until it is opened again.
             place.state = SlotState::Held;
-            place.why = Some(if node.trial_available { "trial" } else { "failed" }.into());
+            place.why = Some(if node.trial_available { "trial" } else { "noTools" }.into());
             return Ok(());
         }
         (place.state, place.why, place.linked) = (SlotState::ToMessage, None, false);
@@ -264,20 +266,27 @@ impl Room {
         }
         self.give_back();
         self.follow_slots();
-        self.link_run();
+        let linked = self.link_run();
         #[cfg(any(test, target_os = "macos", windows))]
         self.tick_tasks(t);
         self.end_by_itself(t);
         #[cfg(any(test, target_os = "macos", windows))]
         self.tick_still(t);
         let ready = self.ready_for(t);
+        // What a restart would have to take up again isn't finished: the task
+        // of a chat that ended half way. Cards started from its proposal are no
+        // task of it, and have their own pause and Resume.
+        let left = self.task_left();
         if let Some(run) = &mut self.run {
+            if run.on {
+                run.finished = Some(ready && !left);
+            }
             run.moment.ready = if ready { run.moment.ready.or_else(|| Some(Instant::now())) } else { None };
         }
         let view = self.view_run(t);
         let changed = view != self.run_view;
         self.run_view = view;
-        changed || cards
+        changed || cards || linked
     }
 
     fn give_back(&mut self) {
@@ -305,11 +314,18 @@ impl Room {
         }
     }
 
-    fn follow_slots(&mut self) {
+    pub(super) fn follow_slots(&mut self) {
         let mut lost = vec![];
         let Some(run) = &mut self.run else { return };
         for slot in &mut run.slots {
-            let Some(chat) = &slot.chat else { continue };
+            let Some(chat) = &slot.chat else {
+                // Moved with Continue on meanwhile: the later choice counts.
+                let same = |p: &&Peer| p.provider == slot.provider && p.thread.is_some() && p.thread == slot.conversation;
+                if let Some(p) = self.nodes.iter().find(same) {
+                    slot.runs_on(p.account.as_deref());
+                }
+                continue;
+            };
             match self.nodes.iter().find(|p| p.id == *chat) {
                 Some(p) if p.capable => {
                     // One nobody wrote to has nothing in it, and no record to
@@ -332,13 +348,15 @@ impl Room {
         }
     }
 
-    /// Once for each chat, as soon as both ends are identified.
-    fn link_run(&mut self) {
-        let Some(run) = self.run.as_ref().filter(|r| r.on) else { return };
-        let Some(lead) = run.lead().map(str::to_owned) else { return };
+    /// Once for each chat, as soon as both ends are identified. True: a link was
+    /// drawn. The run may look the same, yet the chat that plans leads again:
+    /// what waited for it, its cards too, goes back to it with that change.
+    fn link_run(&mut self) -> bool {
+        let Some(run) = self.run.as_ref().filter(|r| r.on) else { return false };
+        let Some(lead) = run.lead().map(str::to_owned) else { return false };
         let known = |id: &str| self.active(id).is_ok_and(|p| p.capable && !p.pending_resume);
         if !known(&lead) {
-            return;
+            return false;
         }
         let new: Vec<String> = run
             .slots
@@ -347,6 +365,7 @@ impl Room {
             .filter_map(|s| s.chat.clone())
             .filter(|c| known(c))
             .collect();
+        let any = !new.is_empty();
         for chat in new {
             if let Err(why) = self.orchestrate(&lead, TOPIC, vec![Member { id: chat.clone(), tasks: true }]) {
                 log::warn!("connect: a chat of the team couldn't be linked: {why}");
@@ -356,6 +375,7 @@ impl Room {
                 run.slots.iter_mut().filter(|s| s.chat.as_ref() == Some(&chat)).for_each(|s| s.linked = true);
             }
         }
+        any
     }
 
     /// Something of the team is still in hand.
@@ -391,7 +411,7 @@ impl Room {
         self.pause_run(why);
     }
 
-    fn look(&self, run: &Run) -> Vec<Look> {
+    pub(super) fn look(&self, run: &Run) -> Vec<Look> {
         let reviewed = run.slots.iter().any(|s| s.part == Part::Reviewer);
         let mut all = run.look.clone();
         // By hand, on the canvas. Nothing reaches it, and the run would wait
@@ -405,7 +425,8 @@ impl Room {
         for s in run.slots.iter().filter(|_| run.on).filter(still) {
             all.push(Look { what: "chatPaused".into(), task: None, slot: Some(s.slot.clone()) });
         }
-        for a in run.after.iter().filter(|a| a.stage == Stage::Done) {
+        // One the person took as it is asks them nothing more.
+        for a in run.after.iter().filter(|a| a.stage == Stage::Done && !a.taken) {
             let mut say = |what: &str| {
                 all.push(Look { what: what.into(), task: Some(a.task.clone()), slot: Some(a.slot.clone()) })
             };
@@ -416,6 +437,8 @@ impl Room {
             }
             match a.checks {
                 Some(Checks::Failed) => say("checksFailed"),
+                // Left out in the consent, where they could be asked for.
+                Some(Checks::NotRun) if !run.checks && run.place == Place::Copies && a.not_run.is_empty() => {}
                 // The rest passed, and that isn't all of them.
                 Some(Checks::Passed) if !a.not_run.is_empty() => say("checksNotRun"),
                 Some(Checks::SharedFolder | Checks::NotAllowed | Checks::NoDisk | Checks::NotRun) => say("checksNotRun"),
@@ -447,11 +470,11 @@ impl Room {
     fn view_run(&self, t: i64) -> Option<View> {
         let run = self.run.as_ref()?;
         let todo = self.todo();
-        let ready = self.ready_for(t);
+        let ready = run.is_over() || self.ready_for(t);
         let chats = run.slots.iter().filter_map(|s| s.chat.clone());
         Some(View {
             id: run.id.clone(),
-            state: if run.on { "on" } else { "paused" },
+            state: if run.on { "on" } else if run.is_over() { "finished" } else { "paused" },
             why: run.why.clone(),
             goal: run.goal.clone(),
             started_at: run.started_at,
@@ -473,6 +496,8 @@ impl Room {
                     copy_id: s.copy_id.clone(),
                     model: s.model.clone(),
                     effort: s.effort.clone(),
+                    account: s.account.clone(),
+                    conversation: s.conversation.clone().filter(|_| !run.on && s.chat.is_none()),
                     place: run.place_of(s),
                     state: s.state,
                     why: s.why.clone(),
@@ -485,9 +510,11 @@ impl Room {
             after: run.after.clone(),
             ready,
             look: self.look(run),
+            blocks: self.blocks(run),
             finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t).at_work()).collect() },
             spent: !run.on && run.spent(),
             still: run.moment.waits.named.clone(),
+            proposals: self.proposed_by(run),
         })
     }
 }

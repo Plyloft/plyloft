@@ -768,7 +768,7 @@ export function unpublishedReleaseError(r: UnpublishedRelease): UxError {
  *  view (Board, the card, Inbox, Activity, Library) loses nothing; the
  *  Terminals host and a tile close their terminals when they go; Code's
  *  editor loses its undo history. */
-export type RenderErrorReach = "view" | "terminals" | "code" | "tile";
+export type RenderErrorReach = "view" | "terminals" | "code" | "tile" | "sheet" | "question";
 
 /** 2026-09-30 walk: a centre view (Board, the card, Terminals…) or one tile
  *  that threw while drawing — `CentreErrorBoundary` shows this in its place
@@ -810,6 +810,17 @@ export function centreRenderError(
         untouched: `The other terminals and your files are as they were. This tile's terminal was closed; ${resumable}.`,
         todo: `Try again to start it fresh, or close the tile. ${log}`,
         actions: [retry, { id: "close", label: "Close tile" }],
+        details: stack,
+      };
+    case "question":
+      return { title, happened, untouched: "Nothing was done.", todo: log, actions: [], details: stack };
+    case "sheet":
+      return {
+        title,
+        happened,
+        untouched: "Your cards, files and running sessions are as they were.",
+        todo: `Close this, then open it again. ${log}`,
+        actions: [],
         details: stack,
       };
     default:

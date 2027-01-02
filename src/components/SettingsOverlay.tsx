@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useTeamModels } from "../store/teamModelsStore";
 import { useUi } from "../store/uiStore";
+import { wallOn } from "../lib/settingsShape";
 import { useSettings, type SurfaceSize } from "../store/settingsStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { useDefinitionReading } from "../store/definitionReadStore";
@@ -42,13 +43,10 @@ import {
   type EntryId,
 } from "../lib/settingsNav";
 import { ELSEWHERE, currentValueOf, entryOfRowToken, hiddenIndexes, visibleIndex } from "../lib/settingsIndex";
-import { openCenterMode, openLibraryPage } from "../store/uiStore";
 import { useKanban } from "../store/kanbanStore";
 import { keptBranches } from "../lib/branchCleanup";
 import { EMPTY_ARRAY } from "../lib/empties";
-import { openWhatsNew, useHelp } from "../store/helpStore";
-import { openGuide } from "../store/tutorialStore";
-import { openUserGuide } from "./tutorial/HelpMenu";
+import { useHelp } from "../store/helpStore";
 import {
   NO_LANDING,
   absentRowNote,
@@ -70,7 +68,10 @@ import {
 } from "../store/settingsFlowStore";
 import { useAdoptionStatus } from "./AdoptionBanner";
 import { SettingsApp } from "./SettingsApp";
-import { useRepositoryDefinition } from "../hooks/useRepositoryDefinition";
+import { RepositoryValues, openElsewhereFrom } from "./settingsSearchParts";
+import { WallSettings } from "./WallSettings";
+import { wallWords } from "../lib/wallSettings";
+import { setPlaceWords } from "../lib/platform";
 import { CIcon, FoundRow, NavList, NavMenuButton, Page, ProjectShareableContext, SearchField, SearchResults } from "./ux";
 import { projectShareable } from "../lib/uxScope";
 import { modOnly } from "../lib/platform";
@@ -99,10 +100,16 @@ const FOUND_MS = 2000;
  * dialog stack — and closes Settings once it is empty. ⌘F puts the caret back
  * in the field.
  */
+// What the app says names the pages the person has.
+const sayPlaces = (on: boolean) => setPlaceWords(on ? wallWords : null);
+sayPlaces(wallOn(useSettings.getState().settings));
+useSettings.subscribe((s) => sayPlaces(wallOn(s.settings)));
+
 export function SettingsOverlay() {
   const open = useUi((s) => s.settingsOverlayOpen);
+  const wall = useSettings((s) => wallOn(s.settings));
   if (!open) return null;
-  return <SettingsSurface />;
+  return wall ? <WallSettings /> : <SettingsSurface />;
 }
 
 function SettingsSurface() {
@@ -316,6 +323,7 @@ function SettingsSurface() {
   const hasKeptBranches = useKanban(
     (s) => keptBranches((activeWs && s.byWorkspace[activeWs.id]?.cards) || EMPTY_ARRAY).length > 0,
   );
+  const wallIsOn = useSettings((s) => wallOn(s.settings));
   const visibility = useMemo(
     () => ({
       boardNotSetByRepository,
@@ -333,11 +341,13 @@ function SettingsSurface() {
       // 1.174.0 (DS2): Shipping's Kept after shipping, drawn when the
       // cleanup kept a branch.
       hasKeptBranches,
+      wallIsOn,
     }),
     [
       solo,
       teamShared,
       hasKeptBranches,
+      wallIsOn,
       boardNotSetByRepository,
       activeWs?.kanbanSyncMode,
         settingsTeamRepo,
@@ -599,40 +609,7 @@ function SettingsSurface() {
     });
   };
   const openElsewhere = (e: ElsewhereEntry) =>
-    leaveSettingsFor(() => {
-      switch (e.id) {
-        case "shortcuts":
-          useUi.getState().setShortcutsOpen(true);
-          return;
-        case "skills":
-        case "instructions":
-          if (activeWs) openLibraryPage(activeWs.id, e.id);
-          return;
-        case "whats-new":
-          openWhatsNew();
-          return;
-        case "guide":
-          openUserGuide();
-          return;
-        case "getting-started":
-          void openGuide();
-          return;
-        // 1.174.0 (DS8): the Board's ⋯ entries, on the open workspace's Board.
-        case "go-live":
-        case "release":
-          if (activeWs) {
-            openCenterMode(activeWs.id, "board");
-            // An open card's page covers the Board; what the ask opens
-            // is drawn over the Board itself.
-            useUi.getState().selectCard(activeWs.id, null);
-            useUi.getState().askBoard(activeWs.id, e.id);
-          }
-          return;
-        case "my-library":
-          useUi.getState().setAllSkillsOpen(true);
-          return;
-      }
-    });
+    leaveSettingsFor(() => openElsewhereFrom(e, activeWs ?? null));
   const searchApp = () => {
     const typed = query.trim();
     leaveSettingsFor(() => useUi.getState().openPalette("commands", typed));
@@ -781,32 +758,4 @@ function SettingsSurface() {
       </div>
     </div>
   );
-}
-
-/**
- * The repository's own settings, for the results that show what a shared
- * setting holds (`Verify pipeline · npm run verify`). It draws nothing: it
- * exists so the read happens while somebody is searching rather than on every
- * ⌘,.
- *
- * It is the hook the two Repository pages use — no new IPC command, no new
- * subscription kind — but it **is** a second reader: searching while Build &
- * release or General is open reads the definition twice, once for the page and
- * once for the results (review 1, MINOR 6). Lifting the page's own values out
- * of it would mean a context around the whole router for a value only the
- * results use; the read is three commands on a query and none at rest.
- */
-function RepositoryValues({
-  workspaceId,
-  onValues,
-}: {
-  workspaceId: string;
-  onValues: (values: Values | null) => void;
-}) {
-  const repo = useRepositoryDefinition(workspaceId);
-  const values = repo.loading ? null : repo.values;
-  useEffect(() => {
-    onValues(values);
-  }, [values, onValues]);
-  return null;
 }

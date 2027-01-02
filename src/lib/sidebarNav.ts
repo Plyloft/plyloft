@@ -19,6 +19,8 @@ export type NavDestinationId =
   | "inbox"
   | "history"
   | "all-skills"
+  | "projects"
+  | "wall"
   | "board"
   | "code"
   | "terminals"
@@ -62,6 +64,10 @@ export const NAV_DESTINATIONS = [
     tour: "nav-all-skills",
     covers: "nav:all-skills",
   },
+  // Drawn by wallPage/WallSidebar, which has every other row too, the rarely
+  // used behind its More; Projects with more than one project.
+  { id: "projects", section: "app", label: "Projects", icon: "project", tour: "nav-projects", covers: "nav:projects" },
+  { id: "wall", section: "workspace", label: "Wall", icon: "wall", tour: "nav-wall", covers: "mode:wall", mode: "wall" },
   { id: "board", section: "workspace", label: "Board", icon: "board", tour: "nav-board", covers: "mode:board", mode: "board" },
   { id: "code", section: "workspace", label: "Code", icon: "code", tour: "nav-code", covers: "mode:code", mode: "code" },
   {

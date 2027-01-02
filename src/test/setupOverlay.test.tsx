@@ -752,6 +752,29 @@ describe("1.176.4: the AI and Git steps say why and what", () => {
     expect(within(foot).queryByRole("button", { name: "Skip for now" })).toBeNull();
   });
 
+  it("opened by the Wall's box for one AI: Done closes Setup, and no other step is offered", async () => {
+    act(() => useSetup.setState({ alone: true }));
+    const { user } = await open({
+      settings: guided,
+      asked: "ai",
+      setupCase: "rerun",
+      tools: [tool("git", true), tool("claude", true), tool("codex", false), tool("gh", false)],
+    });
+    await waitFor(() => expect(stepTitle()).toBe("Your AI"));
+    const foot = within(document.querySelector(".ux-setup-foot") as HTMLElement);
+    await waitFor(() => expect(foot.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled).toBe(false));
+    for (const name of ["Back", "Skip for now", "Continue"]) expect(foot.queryByRole("button", { name })).toBeNull();
+    await user.click(foot.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(useSetup.getState()).toMatchObject({ open: false, alone: false }));
+  });
+
+  it("opened by the Wall's box, Done off says why, with no Skip in the words", async () => {
+    act(() => useSetup.setState({ alone: true }));
+    await open({ settings: guided, asked: "ai", setupCase: "rerun" });
+    await waitFor(() => expect(document.querySelector("[data-ply-continue-reason]")?.textContent).toBe("Install Claude Code or Codex to go on."));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled).toBe(true);
+  });
+
   it("an installed tool that is too old: the reason says so, not Sign in", async () => {
     await open({
       settings: guided,

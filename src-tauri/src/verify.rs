@@ -307,6 +307,12 @@ fn job_key(workspace_id: &str, card_id: &str) -> String {
 }
 
 impl VerifyRegistry {
+    /// A check of this project runs, or waits its turn.
+    pub(crate) fn any_in(&self, workspace_id: &str) -> bool {
+        let inner = self.inner.lock();
+        inner.active.iter().any(|a| a.job.workspace_id == workspace_id) || inner.queue.iter().any(|q| q.job.workspace_id == workspace_id)
+    }
+
     pub(crate) fn on(line: CheckQueue) -> Self {
         Self { inner: Arc::default(), line }
     }
@@ -350,6 +356,7 @@ impl VerifyRegistry {
                 .filter(|p| p.is_dir())
                 .unwrap_or_else(|| PathBuf::from(&ws.cwd)),
         };
+        crate::copy_git::may_start(&repo_root)?;
 
         let verify_run_id = new_run_id();
         let job = VerifyJob {
@@ -648,6 +655,13 @@ fn run_pipeline(
 ) {
     use tauri::Manager;
     let _whose = crate::machine_load::checks_of(&job.workspace_id, &job.card_id);
+    // Again: it may have waited in line since it was asked for.
+    if crate::copy_git::may_start(&job.repo_root).is_err() {
+        finalize_fail(&app, &inner, &app.state::<KanbanStore>(), &job, crate::copy_git::NOT_STARTED.to_string());
+        emit_done(&app, &job);
+        finish_and_wake(&app, &job, completion);
+        return;
+    }
     job.start_tree = crate::worktrees::content_tree_sha(&job.repo_root).ok();
     // The shared Cargo target, only once this card's own packages are
     // cleaned out of it (see `build_cache`). Anything short of that runs
@@ -835,11 +849,10 @@ fn run_config_pipeline(
         // Claude check's result line only (`slash_capacity_stall`).
         let (result, capacity) = match entry {
             VerifyKind::Script { path } => {
-                let quoted = shell_quote(path);
                 let bash = crate::shell_env::bash_word(&crate::shell_env::get().path);
                 let result = run_step(
                     &job.repo_root,
-                    &[&bash, &quoted],
+                    &[&bash, &script_words(&job.repo_root, path)],
                     None,
                     &job.build_env,
                     CONFIG_PIPELINE_STEP_TIMEOUT_SECS,
@@ -857,6 +870,7 @@ fn run_config_pipeline(
                     app,
                     &pty_state,
                     &job.workspace_id,
+                    &job.card_id,
                     &job.repo_root,
                     &job.build_env,
                     name,
@@ -937,14 +951,13 @@ pub(crate) fn run_script_checks_in(
         match entry {
             VerifyKind::Script { path } => {
                 let step_kind = step_kind_label(entry, idx);
-                let quoted = shell_quote(path);
                 let bash = crate::shell_env::bash_word(&crate::shell_env::get().path);
                 let path_env = crate::shell_env::get().path.clone();
                 let started = Instant::now();
                 let ran = run_with_limits_in(
                     &STEP_GROUPS,
                     dir,
-                    &[&bash, &quoted],
+                    &[&bash, &script_words(dir, path)],
                     None,
                     extra_env,
                     Duration::from_secs(CONFIG_PIPELINE_STEP_TIMEOUT_SECS),
@@ -1000,6 +1013,31 @@ fn step_kind_label(entry: &VerifyKind, idx: usize) -> String {
         VerifyKind::SlashCommand { name, .. } => {
             format!("slash:{name} (step {})", idx + 1)
         }
+    }
+}
+
+/// Card 6.4: a check the person wrote as they type it in a terminal (`npm
+/// test`), not the path of a script.
+pub(crate) fn is_own_command(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && (text.contains(char::is_whitespace) || !text.contains(['/', '\\', '.']))
+}
+
+/// What of a check runs as a command in this folder: a file of that name is
+/// a script, as always.
+pub(crate) fn runs_as_command(root: &Path, text: &str) -> bool {
+    is_own_command(text) && !root.join(text).is_file()
+}
+
+/// What bash is given for a check. A command stops where a part fails
+/// (`lint; test`, `test | tee log`): bash alone would answer with how the last
+/// one ended, and the check would pass. Not in `a && b; c`, where bash goes on
+/// when `a` fails: the field refuses that one (`checksFromText.ts`).
+fn script_words(root: &Path, text: &str) -> String {
+    if runs_as_command(root, text) {
+        format!("-e -o pipefail -c {}", shell_quote(text.trim()))
+    } else {
+        shell_quote(text)
     }
 }
 
@@ -1916,6 +1954,7 @@ fn run_claude_slash_step(
     app: &AppHandle,
     pty_registry: &crate::pty::PtyRegistry,
     workspace_id: &str,
+    card_id: &str,
     repo_root: &Path,
     extra_env: &[(String, String)],
     name: &str,
@@ -1940,9 +1979,19 @@ fn run_claude_slash_step(
     let model = crate::settings::model_for_workspace(app, workspace_id, "claude", crate::settings::AgentRole::Builder);
     // 1.175.0 (A6): the member's own mode — never one the repository's
     // settings file, or the copy's, asks for.
-    // 1.179.0: the step runs on the account new sessions start on now,
-    // whose own settings are the member's.
-    let account = crate::ai_accounts::for_new_session(app, crate::coordination::Provider::Claude);
+    // 1.179.0: the step runs on the account the card's Builder is on, else on
+    // the one new sessions start on now, whose own settings are the member's.
+    let account = match crate::card_accounts::for_checks(app, workspace_id, card_id) {
+        Ok(account) => account,
+        Err(reason) => {
+            return VerifyStepResult {
+                kind: step_kind.to_string(),
+                passed: false,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                reason: Some(reason),
+            };
+        }
+    };
     let writer = crate::claude_session::writer_choice(repo_root, account.as_deref());
     let argv = build_claude_slash_argv(name, args, writer.mode, &model);
     let cwd = repo_root.to_string_lossy().to_string();
@@ -2363,9 +2412,8 @@ fn run_ppvp_from_head(
     log_dir: Option<&Path>,
 ) -> VerifyStepResult {
     let started = Instant::now();
-    let head_ppvp = match crate::platform::git_command()
+    let head_ppvp = match crate::platform::git_command(repo_root)
         .args(["show", "HEAD:scripts/ppvp.sh"])
-        .current_dir(repo_root)
         .output()
     {
         Ok(o) if o.status.success() => o.stdout,
@@ -2509,6 +2557,7 @@ mod tests {
             "atelier/card-1-x-b",
             false,
             1,
+            None,
         ));
         kanban.save(&workspace.id, vec![card]).unwrap();
         let registry = VerifyRegistry::default();
@@ -3007,6 +3056,35 @@ mod tests {
         assert_eq!(shell_quote("scripts/ppvp.sh"), "scripts/ppvp.sh");
         assert_eq!(shell_quote("verify.sh"), "verify.sh");
         assert_eq!(shell_quote("a-b_c.d/e"), "a-b_c.d/e");
+    }
+
+    /// Card 6.4: one's own command runs as typed; a script keeps running as a
+    /// script, a name with a space in it included.
+    #[test]
+    fn a_check_written_as_a_command_runs_as_one_and_a_script_as_a_script() {
+        let repo = tempfile::tempdir().unwrap();
+        assert_eq!(script_words(repo.path(), "npm test"), "-e -o pipefail -c 'npm test'");
+        assert_eq!(script_words(repo.path(), " pytest "), "-e -o pipefail -c pytest");
+        assert_eq!(script_words(repo.path(), "scripts/ppvp.sh"), "scripts/ppvp.sh");
+        assert_eq!(script_words(repo.path(), "verify.sh"), "verify.sh");
+        std::fs::write(repo.path().join("my check.sh"), "exit 0").unwrap();
+        assert_eq!(script_words(repo.path(), "my check.sh"), "'my check.sh'");
+        for text in ["", "  ", "a/b", "check.sh"] {
+            assert!(!is_own_command(text), "{text:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_written_as_a_command_passes_and_fails_by_how_it_ends() {
+        let repo = tempfile::tempdir().unwrap();
+        let run = |text: &str| run_script_checks_in(&[VerifyKind::Script { path: text.into() }], repo.path(), &[], None);
+        assert!(run("echo it's && test 1 = 1").failed.is_some(), "an unclosed quote is the command's own mistake");
+        assert!(run("echo fine && test 1 = 1").failed.is_none());
+        assert!(run("echo no && test 1 = 2").failed.is_some());
+        // Nor does what comes after a `;` or a `|` cover it.
+        assert!(run("test 1 = 2; echo done").failed.is_some());
+        assert!(run("test 1 = 2 | cat").failed.is_some());
     }
 
     /// v1.13.6: shell_quote single-quotes paths with metacharacters

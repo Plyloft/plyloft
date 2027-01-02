@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useWorkspaces } from "../store/workspaceStore";
 import type { CenterMode } from "../store/uiStore";
+import { useProjectWords } from "../hooks/useProjectWords";
 import { ScreenHeader } from "./ux";
 import { SidebarToggle } from "./SidebarSlot";
 import { windowDragRegion } from "../lib/platform";
@@ -14,6 +15,7 @@ export const MODE_LABEL: Record<CenterMode, string> = {
   // UX-3.3, UX-4.5: the mode keeps its id; the page is History.
   activity: "History",
   library: "Library",
+  wall: "Wall",
 };
 
 /** Modes that show every workspace rather than the current one. */
@@ -28,6 +30,7 @@ const GLOBAL_MODES: ReadonlySet<CenterMode> = new Set(["inbox", "activity"]);
 export function ModeHeader({
   mode,
   label: labelOverride,
+  unscoped = false,
   workspaceId,
   title,
   trail,
@@ -41,6 +44,8 @@ export function ModeHeader({
   /** Skills hub H7: an app-level page that is no mode (All skills) names
    *  itself; its scope is every workspace. */
   label?: string;
+  /** Projects: the page is every workspace, so its title has no crumbs. */
+  unscoped?: boolean;
   /** C6: `display` on a card page. */
   size?: "title" | "display";
   /** C6: the mode's crumb leads back to it (a card page's `Board`). */
@@ -63,17 +68,18 @@ export function ModeHeader({
     const id = workspaceId ?? s.activeId;
     return s.workspaces.find((w) => w.id === id)?.name ?? null;
   });
+  const words = useProjectWords();
   const label = labelOverride ?? (mode ? MODE_LABEL[mode] : "");
-  const scope = mode === null || GLOBAL_MODES.has(mode) ? "All workspaces" : name ?? "No workspace";
+  const scope = mode === null || GLOBAL_MODES.has(mode) ? words("All workspaces") : name ?? words("No workspace");
   return (
     <div className="shell-stage-header" data-tauri-drag-region={windowDragRegion()}>
       <SidebarToggle />
       <div className="shell-stage-header-main">
         <ScreenHeader
-          crumbs={[
-            { label: scope },
+          crumbs={unscoped ? [] : [
+            { label: scope, title: mode === "wall" ? scope : undefined },
             { label, onClick: onModeCrumb, parent: belowMode && !trail?.length },
-            ...(trail ?? []).map((t) => ({ label: t })),
+            ...(trail ?? []).map((t) => ({ label: t, title: mode === "wall" ? t : undefined })),
           ]}
           title={title === null ? null : title ?? label}
           size={size}

@@ -35,6 +35,7 @@ import { isFollowed, seenSession, type SeenSession } from "./cardRunFollowed";
 import { useKanban } from "./kanbanStore";
 import { usePrAutoFix } from "./prAutoFixStore";
 import { useSettings } from "./settingsStore";
+import { atRest } from "./archiveStore";
 
 /** How often a round is looked at with nothing else changing. */
 const TICK_MS = 2_000;
@@ -136,6 +137,7 @@ async function startCheck(card: KanbanCard, round: LiveRound, now: number): Prom
 
 /** One card: the round's next step, the check's end, the count after a review. */
 export async function stepFixRound(card: KanbanCard, now = Date.now()): Promise<void> {
+  if (atRest(card.workspaceId)) return;
   const b = useBuilder.getState();
   const s = useFixRound.getState();
 

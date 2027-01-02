@@ -556,9 +556,9 @@ function sidebarFindings(file, labels) {
       if (known.has(s) || /^Ship \d+ in a batch$/.test(s)) continue;
       out.push(finding("sidebar", file.path, lineAt(file.text, r.at), r.s, "a row of the app's sidebar (sidebarNav.ts)", "not a sidebar entry"));
     }
-    const ws = labels.nav.filter((n) => n.section === "workspace");
-    if (ws.every((n) => names.has(n.label))) {
-      for (const n of labels.nav) if (n.section === "app" && !names.has(n.label)) out.push(finding("sidebar", file.path, lineAt(file.text, m.index), "(missing)", n.label, "a drawn sidebar without this row"));
+    // All of a project's rows but one at most: a whole sidebar, not a cropped one.
+    if (labels.nav.filter((n) => n.section === "workspace" && !names.has(n.label)).length <= 1) {
+      for (const n of labels.nav) if (n.section !== "foot" && !names.has(n.label)) out.push(finding("sidebar", file.path, lineAt(file.text, m.index), "(missing)", n.label, "a drawn sidebar without this row"));
     }
   }
   return out;

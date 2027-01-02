@@ -244,7 +244,7 @@ function currentTile(tile: Tile): Tile {
   return tile;
 }
 
-async function readAnswer(tile: Tile | null): Promise<CompareAnswer | null> {
+export async function readAnswer(tile: Tile | null): Promise<CompareAnswer | null> {
   if (!tile?.ptyId) return null;
   try {
     const a = await compareTileAnswer(tile.ptyId);
@@ -315,6 +315,25 @@ if (typeof window !== "undefined") {
   window.addEventListener("blur", () => heldKeys.clear());
 }
 
+/** `go` once neither Enter nor Space is held (`heldKeys`). `held`: also when
+ *  one still is after 10 s, as a keyup the window never saw. */
+export function whenKeysUp(go: () => void, held = true): void {
+  if (heldKeys.size === 0) return go();
+  let done = false;
+  const once = (e?: KeyboardEvent) => {
+    if (done) return;
+    if (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (heldKeys.size > 0) return;
+    }
+    done = true;
+    window.removeEventListener("keyup", once, true);
+    go();
+  };
+  window.addEventListener("keyup", once, true);
+  window.setTimeout(() => (held || heldKeys.size === 0) && once(), 10_000);
+}
+
 /** The keyboard back where it was: the tile that had it, else the bar's
  *  Pass button (a composer opened by mouse). `afterKeyUp`: a held Enter must
  *  not reach the tile's terminal as a repeat, so focus waits for its release. */
@@ -339,20 +358,7 @@ function giveFocusBack(workspaceId: string, back: string | null | undefined, _af
     });
   };
   // Nothing held: back at once; Enter or Space still held: their release.
-  if (heldKeys.size === 0) return go();
-  let done = false;
-  const once = (e?: KeyboardEvent) => {
-    if (done) return;
-    if (e) {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      if (heldKeys.size > 0) return;
-    }
-    done = true;
-    window.removeEventListener("keyup", once, true);
-    go();
-  };
-  window.addEventListener("keyup", once, true);
-  window.setTimeout(() => once(), 10_000);
+  whenKeysUp(go);
 }
 
 /** Close the composer; the keyboard goes back (`giveFocusBack`). */
@@ -486,7 +492,12 @@ export function outputActiveAfterPass(
   place: string = SINGLE_PAIR,
 ): boolean {
   const sent = pairState(useCompare.getState().byWorkspace[workspaceId], place)?.sent;
-  if (!sent || sent.to !== to || !tileId) return false;
+  return !!sent && sent.to === to && !!tileId && pasteStillDrawn(sent, tileId, now);
+}
+
+/** A text of that many characters written into `tileId` at `at` may still be
+ *  replayed there as keys. */
+export function pasteStillDrawn(sent: { at: number; chars: number }, tileId: string, now = Date.now()): boolean {
   // Only within the expected replay of THAT paste (2 ms a character): an idle
   // tile that prints now and then (an animation) doesn't block for ever.
   if (now - sent.at >= Math.max(PASTE_SETTLE_QUIET_MS, sent.chars * PASTE_SETTLE_MS_PER_CHAR)) return false;

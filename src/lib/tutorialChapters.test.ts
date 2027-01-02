@@ -73,6 +73,7 @@ type Opts = {
   workspaces?: { id: string; name: string }[];
   tryOpened?: ReadonlySet<string>;
   staticSites?: ReadonlySet<string>;
+  wall?: boolean;
 };
 
 function snapshot(record: TutorialProgress | null, o: Opts = {}): TutorialSnapshot {
@@ -100,6 +101,7 @@ function snapshot(record: TutorialProgress | null, o: Opts = {}): TutorialSnapsh
     palette: o.palette ?? null,
     tryOpened: o.tryOpened,
     staticSites: o.staticSites,
+    wall: o.wall,
   });
 }
 
@@ -114,6 +116,7 @@ const baseDone: TutorialProgress = {
 /** What the app looks like when each action step is done (and, `before`,
  *  just before: where the person was a moment earlier). */
 const DONE_STATE: Record<string, { before: Opts; after: Opts }> = {
+  [OPT.wall]: { before: { mode: "board" }, after: { mode: "wall" } },
   [OPT.inbox]: { before: { mode: "board" }, after: { mode: "inbox" } },
   [OPT.history]: { before: { mode: "inbox" }, after: { mode: "activity" } },
   [OPT.chat]: {
@@ -180,6 +183,7 @@ function walk(chapter: ChapterId, o: Opts = {}): TutorialProgress {
 }
 
 const OPTIONAL: ChapterId[] = [
+  "wall",
   "inbox-history",
   "talk",
   "terminals",
@@ -203,6 +207,8 @@ const OPTIONAL: ChapterId[] = [
   assert.deepEqual(lengths, {
     // 1.175.0 F4: the permissions question (not counted, never a row).
     base: 13,
+    // 1.193.0: only with the Wall on.
+    wall: 2,
     "inbox-history": 3,
     talk: 4,
     // 1.173.0 A3: "In a new copy…" (terminals.new-copy).
@@ -221,7 +227,8 @@ const OPTIONAL: ChapterId[] = [
   // 1.173.0 A3 added terminals-new-copy (the New › In a new copy… item).
   // 1.173.0 B2 added sidebar-area (the area picker).
   // 1.173.0 E3 added board-next-improvement (Next improvement above the Board).
-  assert.equal(TOUR_ANCHORS.length, 26, "only the anchors §4.3 and 1.173.0's copies, areas and Next improvement name");
+  // 1.193.0 added nav-wall, nav-projects and wall-box.
+  assert.equal(TOUR_ANCHORS.length, 29, "only the anchors §4.3, 1.173.0's copies, areas and Next improvement, and the Wall name");
   for (const c of CHAPTERS.filter((ch) => ch.id !== "base")) {
     for (const s of c.steps) {
       assert.equal(s.chapter, c.id, `${s.id} is in its chapter`);
@@ -264,8 +271,22 @@ const OPTIONAL: ChapterId[] = [
 // ── Each chapter completes (§6.6, TU-7 acceptance) ───────────────────────
 
 for (const chapter of OPTIONAL) {
-  if (chapter === "team") continue; // below, in team mode
+  if (chapter === "team" || chapter === "wall") continue; // below, in team mode and on the Wall
   walk(chapter);
+}
+
+// ── The Wall's chapter: only with the Wall on, and first ─────────────────
+
+{
+  const off = snapshot(baseDone);
+  assert.deepEqual(chapterSteps("wall", off), [], "off: no steps");
+  assert.ok(!panelView(baseDone, off).chapters.some((c) => c.id === "wall"), "off: not listed");
+  const on = snapshot(baseDone, { wall: true });
+  const first = panelView(baseDone, on).chapters[0];
+  assert.deepEqual([first.id, first.length], ["wall", "2 steps"], "on: listed first");
+  walk("wall", { wall: true });
+  const hidden = snapshot(baseDone, { wall: true, mode: "wall", here: { wallCovered: true } });
+  assert.equal(stepById(OPT.wall)!.done(hidden), false, "its tiles behind a chat or the Map: not looked at yet");
 }
 
 // ── The team chapter: team mode only, absent in solo (D7, §11) ───────────
@@ -345,6 +366,11 @@ for (const chapter of OPTIONAL) {
   const inbox = panelView(baseDone, s, { chapter: "inbox-history" });
   assert.equal(inbox.chapter.title, "Inbox and History");
   assert.deepEqual(inbox.rows.map((r) => r.step.id), [OPT.inbox, OPT.inboxEveryProject, OPT.history]);
+  {
+    const step = inbox.rows[1].step;
+    assert.match(stepCopy(step, "claude").why!, /project switcher at the top/);
+    assert.match(stepCopy(step, "claude", { wall: true }).why!, /^Projects, in the sidebar,/);
+  }
   assert.equal(inbox.progress, "0 of 3");
   // 1.173.0 (F1, Challenger 8): one count — the Board's Needs you is the
   // Inbox's number for its cards only (rows with no card are the Inbox's).
@@ -510,7 +536,7 @@ for (const chapter of OPTIONAL) {
 {
   const blank: HereFacts = snapshot(started).here;
   assert.deepEqual(blank, {
-    workspaceName: "lark",
+    workspaceName: "lark", wallCovered: false,
     tiles: {},
     libraryPage: null,
     previewOpen: false,

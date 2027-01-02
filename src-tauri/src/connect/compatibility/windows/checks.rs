@@ -244,3 +244,47 @@ fn a_program_only_touched_after_the_check_goes_on_once_it_answers_the_same() {
     longer(&exe);
     assert!(!proof.valid_for(name, "p") && !image() && !proof.says_the_same(|| Some("2.1.358".into())));
 }
+
+/// `shims` and `apps` as Scoop makes them; `runs`: what stands for both programs.
+pub(in crate::connect) fn scoop(dir: &Path, runs: &Path) -> (PathBuf, PathBuf) {
+    let (shims, app) = (dir.join("shims"), dir.join("apps").join("codex").join("current"));
+    for (at, name) in [(&shims, "codex"), (&app, "codex-x64")] {
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::copy(runs, at.join(name).with_extension("exe")).unwrap();
+        // This test's own program, built from a Mac, needs these two beside it.
+        let _ = std::fs::copy(runs.with_extension("exe.manifest"), at.join(format!("{name}.exe.manifest")));
+        let _ = std::fs::copy(runs.with_file_name("WebView2Loader.dll"), at.join("WebView2Loader.dll"));
+    }
+    let program = app.join("codex-x64.exe");
+    std::fs::write(shims.join("codex.shim"), format!("path = \"{}\"\r\n", program.display())).unwrap();
+    (shims.join("codex.exe"), crate::platform::canonicalize(program).unwrap())
+}
+
+#[test]
+fn a_program_behind_scoops_launcher_is_the_one_checked() {
+    let ping = Path::new(r"C:\Windows\System32\ping.exe");
+    type Change = fn(&Path, &Path);
+    let changes: [Change; 3] = [
+        |launcher, _| longer(launcher),
+        |launcher, _| { let its = launcher.with_extension("shim"); let text = std::fs::read(&its).unwrap(); std::fs::write(its, text).unwrap() },
+        |_, program| longer(program),
+    ];
+    for change in changes {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, program) = scoop(dir.path(), ping);
+        let name = launcher.to_str().unwrap();
+        let proof = proved(&launcher, "", "0.180.0").unwrap();
+        assert_eq!((proof.identity.canonical.clone(), proof.program()), (crate::platform::canonicalize(&launcher).unwrap(), program.clone()));
+        assert!(proof.behind_node() && proof.holds() && proof.valid_for(name, ""));
+        assert!(behind_its_launcher(name, "") && !through_another(name, ""));
+        // `NODE_OPTIONS` is nothing to it.
+        assert!(proof.runs_as_checked(Some("--import=x".as_ref())));
+        change(&launcher, &program);
+        assert!(!proof.holds() && !proof.valid_for(name, ""));
+    }
+    // One whose program isn't named can't be told.
+    let dir = tempfile::tempdir().unwrap();
+    let (launcher, _) = scoop(dir.path(), ping);
+    std::fs::write(launcher.with_extension("shim"), "").unwrap();
+    assert!(through_another(launcher.to_str().unwrap(), ""));
+}

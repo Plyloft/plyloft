@@ -1,20 +1,30 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposalOutcome, type ProposedCard } from "../../lib/connectIpc";
+import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposalOutcome, type ProposedCard, type Provider } from "../../lib/connectIpc";
 import { pickerAreas } from "../../lib/areaPicker";
 import { areaChoiceLabel } from "../../lib/cardArea";
-import { AFTER_MERGE, AT_ONCE, AT_ONCE_DEFAULT, CREATE_AND_START, LINE_HOURS, LINE_HOURS_DEFAULT, lineOpen, ONE_LINE, sessionsWords, START_FROM } from "../../lib/cardRun";
+import { AFTER_MERGE, AT_ONCE, AT_ONCE_DEFAULT, CREATE_AND_START, LINE_HOURS, LINE_HOURS_DEFAULT, lineOpen, ONE_LINE, START_FROM } from "../../lib/cardRun";
+import { effectiveBuilderVendor } from "../../lib/cardPage";
+import { cardsMoreWords, cardsReceive, cardsStartWords } from "../../lib/connectRunView";
+import type { AgentVendor } from "../../lib/roleModels";
+import { newCardBuilderVendor } from "../../lib/settingsShape";
+import { otherVendor, vendorReadiness } from "../../lib/vendorReadiness";
 import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/teamGateCardWrites";
 import { useTeamAllowed } from "../../store/accountStore";
 import { currentAreaFor, useAreasFailure, useAreasView } from "../../store/areaStore";
 import { startLine, useCardRun } from "../../store/cardRunStore";
+import { useBuilder } from "../../store/builderStore";
+import { useDoctor } from "../../store/doctorStore";
 import { useKanban } from "../../store/kanbanStore";
 import { pushToast } from "../../store/toastStore";
 import { useSettings } from "../../store/settingsStore";
 import { goToCenterMode } from "../../store/uiStore";
 import { useWorkspaces, type Workspace } from "../../store/workspaceStore";
-import { CBtn, CheckLine, Select, Sheet } from "../ux";
+import { CheckLine, MoreMenu, Select } from "../ux";
+import { WallButton, WallChoice, WallFold, WallLines, WallReceives, WallSheet } from "../wall";
+import { useProjectChecks } from "./ChecksToAllow";
 import { GrowingText } from "./GrowingText";
 
+const AI: Record<AgentVendor, Provider> = { claude: "Claude", codex: "Codex" };
 const MAX_TITLE = 120;
 const MAX_TEXT = 4000;
 
@@ -78,13 +88,22 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const [over, setOver] = useState("");
   const [sending, setSending] = useState<string[] | null>(null);
   const lock = useRef(false);
+  // The safe one first: nothing starts unless it is chosen.
+  const [start, setStart] = useState(false);
+  const [details, setDetails] = useState(false);
   const [atOnce, setAtOnce] = useState(AT_ONCE_DEFAULT);
   const [hours, setHours] = useState(LINE_HOURS_DEFAULT);
   const [afterMerge, setAfterMerge] = useState(false);
+  // For every card that has none: one without an area doesn't start.
+  const [forAll, setForAll] = useState("");
   // Made by a Create and start that failed half way: the next one starts them.
   const toStart = useRef<string[]>([]);
   const taken = useCardRun((s) => lineOpen(s.lines[ws]?.run));
   const byItself = useSettings((s) => s.settings.behavior.checkFixRoundsByItself !== false);
+  const behavior = useSettings((s) => s.settings.behavior);
+  const picks = useBuilder((s) => s.vendorPref);
+  const tools = vendorReadiness(useDoctor((s) => s.report));
+  const checks = useProjectChecks(ws);
   const field = useId();
   const workspace = useWorkspaces((s) => s.workspaces.find((w) => w.id === ws));
   const allowed = useTeamAllowed();
@@ -95,7 +114,10 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const noAreas = useAreasFailure(ws) !== undefined;
   const areas = pickerAreas(view);
   const list = useRef<HTMLOListElement>(null);
-  const moved = useRef<{ id: string; by: number } | null>(null);
+  const moved = useRef<string | null>(null);
+  // What is agreed grows with it and takes room: the choice stays in sight, with its limits.
+  const limits = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => { if (start) limits.current?.scrollIntoView?.({ block: "nearest" }); }, [start]);
 
   const proposed = new Map(first.cards.map((c) => [c.id, c]));
   const isMade = (id: string) => made.includes(id) || !!live?.cards.some((c) => c.id === id && c.created);
@@ -105,7 +127,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     return now;
   });
   const move = (at: number, by: number) => {
-    moved.current = { id: edits[at].id, by };
+    moved.current = edits[at].id;
     setEdits((all) => {
       const now = [...all];
       now.splice(at + by, 0, ...now.splice(at, 1));
@@ -113,15 +135,12 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       return now;
     });
   };
-  // The card took its buttons along. At either end the other one is left.
+  // The card took its menu along.
   useLayoutEffect(() => {
     const last = moved.current;
     moved.current = null;
     if (!last) return;
-    const buttons = [...list.current?.querySelectorAll<HTMLButtonElement>(`[data-move="${last.id}"] button`) ?? []];
-    const [up, down] = buttons;
-    const next = last.by < 0 ? up : down;
-    (next?.disabled ? (next === up ? down : up) : next)?.focus();
+    list.current?.querySelector<HTMLButtonElement>(`[data-move="${last}"] button`)?.focus();
   }, [edits]);
   /** The one chosen here, the one the chat named, or where new cards go. */
   const areaOf = (c: Edit): string => {
@@ -143,6 +162,18 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const left = over ? [] : edits.filter((c) => !isMade(c.id));
   const chosen = left.filter((c) => c.on);
   const done = edits.length - left.length;
+  // Those a first press made and didn't start go with them, each on the
+  // Builder its card has by now.
+  const starts = over ? [] : edits.filter((c) => (isMade(c.id) ? toStart.current.includes(c.id) : c.on));
+  const sides = starts.map((c) => {
+    const card = isMade(c.id) ? existing?.find((b) => b.id === c.id) : undefined;
+    const builds = card ? effectiveBuilderVendor(picks[card.id], card, behavior.builderVendor) : newCardBuilderVendor(behavior);
+    // As `choose_challenger`: the same AI only where the other isn't here.
+    const other = otherVendor(builds);
+    return { builds: AI[builds], reviews: AI[tools[other].installed ? other : builds] };
+  });
+  const asks = start && !taken && areas.length > 0 ? chosen.filter((c) => !areaOf(c)) : [];
+  const goesTo = (c: Edit): string => areaOf(c) || (asks.includes(c) ? forAll : "");
   const creating = sending !== null || live?.stage === "creating";
   const gone = !live && !creating && !over;
   const step = sending ? sending.filter(isMade).length + 1 : 0;
@@ -151,10 +182,10 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     if (forget) kept.delete(first.id);
     onClose();
   };
-  const create = async (start: boolean) => {
+  const create = async () => {
     if (lock.current) return;
     lock.current = true;
-    const send: ProposedCard[] = chosen.map((c) => ({ id: c.id, title: c.title.trim(), text: c.text.trim(), area: areaOf(c) || null }));
+    const send: ProposedCard[] = chosen.map((c) => ({ id: c.id, title: c.title.trim(), text: c.text.trim(), area: goesTo(c) || null }));
     if (start) toStart.current = edits.map((c) => c.id).filter((id) => toStart.current.includes(id) || send.some((c) => c.id === id));
     setFailure("");
     setSending(send.map((c) => c.id));
@@ -173,7 +204,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           }
         }
         if (!later && !held) {
-          pushToast({ kind: "info", title: `${cards(result.created.length)} created${start ? ", starting" : ""}`, action: { label: "Open the Board", onClick: () => goToCenterMode(ws, "board") } });
+          pushToast({ kind: "info", title: `${cards(result.created.length)} created${start ? ", starting" : ""}`, ttlMs: 6_000, action: { label: "Open the Board", onClick: () => goToCenterMode(ws, "board") } });
           return close(true);
         }
         kept.delete(first.id);
@@ -191,27 +222,32 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   };
 
   const progress = sending ? `Creating ${Math.min(step, sending.length)} of ${sending.length}…` : creating ? "Creating…" : "";
-  const blocked = creating || gone || elsewhere || waitAreas || readOnly || !chosen.length || chosen.some(wrong);
+  const blocked = creating || gone || elsewhere || waitAreas || readOnly || !chosen.length || chosen.some(wrong) || (asks.length > 0 && !forAll);
+  const pace = afterMerge ? 1 : atOnce;
+  const steps = checks?.current ?? null;
+  const seen = `${who} sees nothing else on the Board. After a restart it sees these cards again once the same conversation is open and is the orchestrator.`;
+  const press = start ? `${CREATE_AND_START}${starts.length ? ` ${starts.length}` : ""}` : done && chosen.length ? `Create the other ${cards(chosen.length)}` : `Create ${cards(chosen.length)}`;
   return (
-    <Sheet
+    <WallSheet
       asIs
+      cross
       title={`${cards(first.cards.length)} proposed by ${who}`}
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
-      onClose={() => close(false)}
+      onClose={() => close(gone || !!over)}
       canDismiss={!creating}
       leadAction={!gone && !over && (
-        <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
+        <WallButton look="quiet" disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</WallButton>
       )}
-      actions={<>
-        <CBtn disabled={creating} onClick={() => close(gone || !!over)}>Close</CBtn>
-        {over && <CBtn onClick={() => { close(true); goToCenterMode(ws, "board"); }}>Open the Board</CBtn>}
-        {!over && <CBtn disabled={blocked || taken} aria-describedby={`${field}-start`} onClick={() => void create(true)}>{CREATE_AND_START}</CBtn>}
-        {!over && (
-          <CBtn tone="strong" disabled={blocked} onClick={() => void create(false)}>
-            {progress || (done && chosen.length ? `Create the other ${cards(chosen.length)}` : `Create ${cards(chosen.length)}`)}
-          </CBtn>
-        )}
-      </>}
+      agree={!over && !gone && <div className="ux-connect-proposal-told" id={`${field}-told`}>
+        {repo && <p>
+          {`Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.`}
+          {start && " Your name goes on each issue as its card starts."}
+        </p>}
+        {start && !taken && sides.length > 0 && <WallReceives rows={cardsReceive(sides, steps)} />}
+        <p>{`${who} can then see how these cards are going.`}</p>
+      </div>}
+      actions={over ? <WallButton look="main" onClick={() => { close(true); goToCenterMode(ws, "board"); }}>Open the Board</WallButton>
+        : !gone && <WallButton look="main" disabled={blocked || (start && taken)} aria-describedby={`${field}-does ${field}-told`} onClick={() => void create()}>{progress || press}</WallButton>}
     >
       <span className="ux-sr-only" role="status">{progress}</span>
       {over && <p role="status">{over}</p>}
@@ -234,7 +270,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
             return <li key={c.id}><b>{c.title}</b><small>Created</small></li>;
           }
           const asked = proposed.get(c.id)?.area;
-          const area = areaOf(c);
+          const area = goesTo(c);
           const badTitle = c.on ? wrongTitle(c) : null;
           const badText = c.on ? wrongText(c) : null;
           const twice = !!existing?.some((b) => !b.archived && same(b.title, c.title));
@@ -248,10 +284,12 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
                 <CheckLine checked={c.on} disabled={creating || gone} label={`Create card ${n}`} onChange={(on) => change(c.id, { on })}>
                   Card {n}
                 </CheckLine>
-                <span data-move={c.id}>
-                  <CBtn size="sm" tone="quiet" disabled={creating || i === 0} aria-label={`Move up card ${n}`} onClick={() => move(i, -1)}>Move up</CBtn>
-                  <CBtn size="sm" tone="quiet" disabled={creating || n === edits.length} aria-label={`Move down card ${n}`} onClick={() => move(i, 1)}>Move down</CBtn>
-                </span>
+                {edits.length > 1 && <span data-move={c.id}>
+                  <MoreMenu label={`Order of card ${n}`} disabled={creating} items={[
+                    { label: "Move up", disabled: i === 0, onSelect: () => move(i, -1) },
+                    { label: "Move down", disabled: n === edits.length, onSelect: () => move(i, 1) },
+                  ]} />
+                </span>}
               </div>
               <GrowingText aria-label={`Title of card ${n}`} value={c.title} aria-invalid={!!badTitle || undefined}
                 aria-describedby={about(!!badTitle && "title", twice && "twice")}
@@ -276,21 +314,20 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           );
         })}
       </ol>
-      {!over && !gone && (
-        <p className="ux-connect-panel-hint">
-          <b>Create {cards(chosen.length)}.</b>{" "}
-          {repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
-        </p>
-      )}
-      {!over && !gone && <section aria-label={CREATE_AND_START}>
-        <p id={`${field}-start`} className="ux-connect-panel-hint">
-          <b>{CREATE_AND_START}.</b>{" "}
-          {taken ? ONE_LINE : <>{sessionsWords(chosen.length || 1, afterMerge ? 1 : atOnce, byItself)} {START_FROM}{repo && " Your name goes on each issue as its card starts."}</>}
-        </p>
-        {!taken && <>
-          <span className="ux-connect-proposal-area">
+      {!over && !gone && <div className="ux-connect-proposal-does" id={`${field}-does`}>
+        <div role="radiogroup" aria-label="What happens to them">
+          <WallChoice name={`${field}-do`} label="Only create them" more={repo ? "Nothing starts." : "They go to the Board. Nothing starts."} checked={!start} disabled={creating} onPick={() => setStart(false)} />
+          <WallChoice name={`${field}-do`} label={CREATE_AND_START} more={taken ? ONE_LINE : sides.length ? cardsStartWords(sides, pace) : "Tick a card first."} checked={start} disabled={creating || (taken && !start)} onPick={() => setStart(true)} />
+        </div>
+        {start && !taken && <>
+          {asks.length > 0 && <span className="ux-connect-proposal-area">
+            <label htmlFor={`${field}-all`}>{asks.length === 1 ? "Area of the card that has none" : `Area of the ${asks.length} cards that have none`}</label>
+            <Select id={`${field}-all`} label="Area of the cards that have none" value={forAll} disabled={creating} onChange={setForAll}
+              options={[{ value: "", label: "Choose one to start" }, ...areas.map((a) => ({ value: a.id, label: areaChoiceLabel(a) }))]} />
+          </span>}
+          <span ref={limits} className="ux-connect-proposal-area ux-connect-proposal-limits">
             <label htmlFor={`${field}-many`}>At a time</label>
-            <Select id={`${field}-many`} label="Cards at a time" value={String(afterMerge ? 1 : atOnce)} disabled={creating || afterMerge}
+            <Select id={`${field}-many`} label="Cards at a time" value={String(pace)} disabled={creating || afterMerge}
               onChange={(n) => setAtOnce(Number(n))} options={AT_ONCE.map((n) => ({ value: String(n), label: String(n) }))} />
             <label htmlFor={`${field}-hours`}>For</label>
             <Select id={`${field}-hours`} label="Hours it may start cards" value={String(hours)} disabled={creating}
@@ -298,10 +335,11 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           </span>
           <CheckLine checked={afterMerge} disabled={creating} onChange={setAfterMerge}>{AFTER_MERGE}</CheckLine>
         </>}
-      </section>}
-      {!over && <p className="ux-connect-panel-hint">
-        {who} can then see how these cards are going, and nothing else on the Board. After a restart it sees them again once the same conversation is open and is the orchestrator.
-      </p>}
-    </Sheet>
+        <div>
+          <WallFold label="Details" open={details} onToggle={() => setDetails(!details)} />
+          {details && <WallLines lines={[...(start && !taken && sides.length ? [...cardsMoreWords(sides, steps, byItself), START_FROM] : []), seen]} />}
+        </div>
+      </div>}
+    </WallSheet>
   );
 }

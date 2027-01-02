@@ -16,6 +16,7 @@ import { noteEditorSave } from "../store/folderChanges";
 import { confirmChoice, confirmSheet } from "../store/confirmStore";
 import { isNotTextOnDisk, markNotTextOnDisk } from "./diskNotText";
 import { pushToast } from "../store/toastStore";
+import { inChatFolder } from "./chatFiles";
 import { basename, samePath } from "./paths";
 import type { UnsavedFile } from "./quitGuard";
 import { pushErrorToast } from "./errorToast";
@@ -138,10 +139,10 @@ export async function closeEditorTab(workspaceId: string, path: string): Promise
 
 /**
  * QoL 1.168 E4: ⌘⌥S and the palette's "Save all files" — every unsaved file
- * of the workspace. Says what happened in a toast.
+ * of the workspace, or of the chat's `folder` beside it. Says what happened in a toast.
  */
-export async function saveAllInWorkspace(workspaceId: string): Promise<void> {
-  const files = unsavedFiles(workspaceId);
+export async function saveAllInWorkspace(workspaceId: string, folder?: string): Promise<void> {
+  const files = unsavedFiles(workspaceId).filter((f) => !folder || inChatFolder(f.path, folder));
   if (files.length === 0) {
     pushToast({ kind: "info", title: "Nothing to save", body: "Every open file is saved." });
     return;

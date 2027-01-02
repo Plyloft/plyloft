@@ -31,6 +31,7 @@
 //! **Secrets.** Only file *names* are ever reported or logged; the copy reads
 //! no contents, and nothing here goes into an agent's prompt.
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -348,9 +349,8 @@ pub fn repo_root(cwd: &Path) -> PathBuf {
 fn git_bytes(cwd: &Path, args: &[&str], input: Option<&[u8]>) -> Option<Vec<u8>> {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = crate::platform::git_command()
-        .args(args)
-        .current_dir(cwd)
+    let mut child = crate::platform::git_command(cwd)
+        .git_args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -904,6 +904,12 @@ pub(crate) fn prepare_worktree_in(
             ),
         });
         record.at = now_millis();
+        return Some(record);
+    }
+    if let Some(command) = settings.setup_command().filter(|_| crate::copy_git::may_start(worktree).is_err()) {
+        record.command = Some(command.to_string());
+        record.state = WorktreeSetupState::Failed;
+        record.reason = Some(crate::copy_git::NOT_STARTED.to_string());
         return Some(record);
     }
     if let Some(command) = settings.setup_command() {

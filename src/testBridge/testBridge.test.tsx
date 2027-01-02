@@ -43,6 +43,14 @@ describe("the controls tree", () => {
     expect(tree()).toMatch(/button "Go on" .*\(run=resume\)/);
   });
 
+  it("says a box of Connect's map with its words and their colour", () => {
+    html(`<article data-connect-node="n1" title="all of it"><button aria-label="Select claude 2"><span class="ux-connect-graph-name"><strong>claude 2</strong></span></button>
+      <div class="ux-connect-graph-node-status" data-tone="attention"><i aria-hidden="true"></i><span>Waits for you</span><small>2m</small></div></article>
+      <article data-connect-node="n2"><span class="ux-connect-graph-name"><strong>claude 3</strong></span><div class="ux-connect-graph-node-status" data-tone=""><span>Up next</span></div></article>`);
+    expect(tree()).toMatch(/group "claude 2" .*\(map="Waits for you", tone=attention\)/);
+    expect(tree()).toMatch(/group "claude 3" .*\(map="Up next", tone=none\)/);
+  });
+
   it("names controls the way assistive tech does and skips what is hidden", () => {
     html(`
       <section aria-label="Board">
@@ -230,6 +238,34 @@ describe("DOM input", () => {
       expect(input).toHaveBeenLastCalledWith(sent, true);
     }
     await expect(dispatch("ui.key", { name: "claude", role: "terminal", keys: "cmd+k" })).rejects.toThrow(/mode trusted/);
+  });
+
+  it("refuses a key for nobody, and never picks a terminal by itself", async () => {
+    html(`<div tabindex="-1" id="page"><button>Ship</button><div class="tile"><span class="tile-label">claude</span><div class="xterm" id="t"><textarea id="in"></textarea></div></div></div>`);
+    const input = vi.fn();
+    const focus = vi.fn();
+    registry().add({ element: document.getElementById("t")!, buffer: { active: { length: 0, getLine: () => undefined } }, input, focus });
+    const heard: EventTarget[] = [];
+    host.addEventListener("keydown", (e) => void heard.push(e.target!));
+
+    // Nothing has the focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    await expect(dispatch("ui.key", { keys: "enter" })).rejects.toThrow(/nothing has the focus/);
+    expect(heard).toEqual([]);
+
+    // The page around the terminal, or a button beside it: the key is theirs.
+    for (const el of [document.getElementById("page")!, host.querySelector("button")!]) {
+      el.focus();
+      await dispatch("ui.key", { keys: "x" });
+      expect(heard.pop()).toBe(el);
+    }
+    expect(input).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+
+    // The terminal that has the focus gets it.
+    document.getElementById("in")!.focus();
+    await dispatch("ui.key", { keys: "enter" });
+    expect(input.mock.calls).toEqual([["\r", true]]);
   });
 
   it("a DOM key says which key it is, as the keyboard does, so the app's own quit shortcut hears it", () => {

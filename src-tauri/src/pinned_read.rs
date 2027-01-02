@@ -1,5 +1,6 @@
 //! Shared exact-revision worktree primitive for read-only executions.
 
+use crate::copy_git::GitArgs as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -64,8 +65,7 @@ fn plain_git_dir(work_tree: &Path) -> Option<PathBuf> {
 /// tree, so a plain tree this registry missed fails loudly instead of being
 /// read as whatever repository encloses it.
 pub(crate) fn git_command(git: &str, cwd: &Path) -> std::process::Command {
-    let mut command = crate::platform::new_command(git);
-    command.current_dir(cwd);
+    let mut command = crate::platform::git_command_by(git, cwd);
     if crate::claude_session::sessions_root_above(cwd).is_some() {
         if let Some(parent) = cwd.parent() {
             command.env("GIT_CEILING_DIRECTORIES", parent);
@@ -138,7 +138,7 @@ fn git_entries(root: &Path) -> Vec<String> {
 
 pub(crate) fn git_capture_with(git: &str, cwd: &Path, args: &[&str]) -> Result<String, String> {
     let output = git_command(git, cwd)
-        .args(args)
+        .git_args(args)
         .output()
         .map_err(|error| format!("spawn git {}: {error}", args.join(" ")))?;
     if output.status.success() {
@@ -244,13 +244,12 @@ impl DetachedReadWorktree {
         }
         fs::create_dir_all(&allowed_root)
             .map_err(|error| format!("create isolated worktree root: {error}"))?;
-        let _ = git_capture_with(git, repo, &["worktree", "prune"]);
+        crate::copy_git::forget::folder(repo, &path);
         let path_str = path
             .to_str()
             .ok_or_else(|| "isolated worktree path is not valid UTF-8".to_string())?;
-        let output = crate::platform::new_command(git)
+        let output = crate::platform::git_command_by(git, repo)
             .args(["worktree", "add", "--detach", path_str, revision])
-            .current_dir(repo)
             .output()
             .map_err(|error| format!("spawn git worktree add: {error}"))?;
         if !output.status.success() {
@@ -295,9 +294,9 @@ impl DetachedReadWorktree {
     ///
     /// Git prunes a worktree whose `.git` is gone, so the worktree's
     /// `gitdir` record names a link file beside the folder instead
-    /// (`<name>-git`, outside it): a `git worktree prune` from a concurrent
-    /// read, or the member's own, leaves the tree alone; dropping removes
-    /// the folder and the link, and the prune it runs then drops the record.
+    /// (`<name>-git`, outside it): a `git worktree prune`, the member's
+    /// own, leaves the tree alone; dropping removes
+    /// the folder and the link, then the record.
     pub(crate) fn create_plain(
         repo: &Path,
         path: PathBuf,
@@ -321,7 +320,7 @@ impl DetachedReadWorktree {
         );
         let link = plain_link(&worktree.path);
         // Owned before anything is written, so a failure below still
-        // removes the link and lets the record be pruned.
+        // removes the link and the record.
         worktree.plain = Some((link.clone(), PlainTree::register(worktree.path.clone(), git_dir.clone())));
         fs::write(&link, format!("gitdir: {}\n", git_path_text(&git_dir)))
             .map_err(|error| format!("write {}: {error}", link.display()))?;
@@ -519,7 +518,7 @@ pub(crate) fn pin_skills_with_git(
 
 fn git_bytes_with(git: &str, cwd: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = git_command(git, cwd)
-        .args(args)
+        .git_args(args)
         .output()
         .map_err(|error| format!("spawn git {}: {error}", args.join(" ")))?;
     if output.status.success() {
@@ -571,29 +570,25 @@ impl Drop for DetachedReadWorktree {
     fn drop(&mut self) {
         if let Some((link, registration)) = self.plain.take() {
             // No `.git` to remove it by: the folder and its link go, and the
-            // prune below drops the record that named the link.
+            // record that named the link goes below.
             drop(registration);
             if self.path.starts_with(&self.allowed_root) {
                 let _ = fs::remove_dir_all(&self.path);
             }
             let _ = fs::remove_file(&link);
         }
-        let _ = crate::platform::new_command(&self.git)
+        let _ = crate::platform::git_command_by(&self.git, &self.repo)
             .args([
                 "worktree",
                 "remove",
                 "--force",
                 &self.path.to_string_lossy(),
             ])
-            .current_dir(&self.repo)
-            .output();
-        let _ = crate::platform::new_command(&self.git)
-            .args(["worktree", "prune"])
-            .current_dir(&self.repo)
             .output();
         if self.path.exists() && self.path.starts_with(&self.allowed_root) {
             let _ = fs::remove_dir_all(&self.path);
         }
+        crate::copy_git::forget::folder(&self.repo, &self.path);
         let _ = fs::remove_dir(&self.allowed_root);
     }
 }

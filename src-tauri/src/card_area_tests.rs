@@ -383,7 +383,7 @@ fn the_choice_starts_on_the_area_every_changed_file_is_in() {
 // ── Real repositories ──────────────────────────────────────────────────
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command().args(args).current_dir(cwd).output().expect("spawn git");
+    let out = crate::platform::git_command(cwd).args(args).output().expect("spawn git");
     assert!(out.status.success(), "git {args:?} in {}: {}", cwd.display(), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

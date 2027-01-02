@@ -2065,6 +2065,70 @@ print '__ANSWER__', "\n";
         reset_reprobe_state();
     }
 
+    /// The Wall's box looks for the programs by itself: never on the thread
+    /// that draws the window, which a login shell held for seconds.
+    #[test]
+    fn looking_again_never_runs_on_the_windows_thread() {
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands.rs"),
+        )
+        .unwrap();
+        let at = source.find("fn shell_env_retry(").expect("the command");
+        assert!(source[..at].ends_with("pub async "), "async, or Tauri runs it on the main thread");
+        let body = &source[at..at + source[at..].find("\n}").unwrap()];
+        let worker = body.find("spawn_blocking(").expect("on a worker");
+        assert!(worker < body.find("re_probe_and_forget(").unwrap());
+    }
+
+    /// Hard rule 2: a terminal that starts while the programs are looked for
+    /// takes the copy of before, whole and at once; and a second search
+    /// begins only once the first is over.
+    #[test]
+    fn during_a_search_the_copy_of_before_is_whole_and_searches_take_turns() {
+        let _guard = lock_for_test();
+        let _restore = restore_env_on_drop();
+        reset_reprobe_state();
+        let before = ShellEnv {
+            path: "/before/bin:/usr/bin".into(),
+            claude_path: Some("/before/bin/claude".into()),
+            ..ShellEnv::default()
+        };
+        set_for_test(before.clone());
+        let (probing_tx, probing_rx) = std::sync::mpsc::channel::<&'static str>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let second_tx = probing_tx.clone();
+        let first = std::thread::spawn(move || {
+            re_probe_with(move || {
+                probing_tx.send("first").unwrap();
+                release_rx.recv().unwrap();
+                ShellEnv { path: "/first".into(), ..ShellEnv::default() }
+            });
+        });
+        assert_eq!(probing_rx.recv().unwrap(), "first");
+        let second = std::thread::spawn(move || {
+            re_probe_with(move || {
+                second_tx.send("second").unwrap();
+                ShellEnv { path: "/second".into(), ..ShellEnv::default() }
+            });
+        });
+
+        let asked = std::time::Instant::now();
+        let seen = get();
+        assert!(asked.elapsed() < std::time::Duration::from_secs(2), "it waits for no search");
+        assert_eq!((&seen.path, &seen.claude_path), (&before.path, &before.claude_path));
+        assert!(
+            probing_rx.recv_timeout(std::time::Duration::from_millis(150)).is_err(),
+            "the second search waits for the first"
+        );
+        release_tx.send(()).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+
+        assert_eq!(get().path, "/second");
+        assert_eq!(seen.path, before.path, "a copy already taken doesn't change");
+        reset_reprobe_state();
+    }
+
     /// "Look again" after installing claude: a probe that finds more is
     /// taken as it is.
     #[test]
@@ -2268,7 +2332,7 @@ print '__ANSWER__', "\n";
         }
         assert!(offenders.is_empty(), "spawn git through platform::git_command: {offenders:?}");
         // And the project-skills path is one of them.
-        assert!(include_str!("git.rs").contains("crate::platform::git_command()"));
+        assert!(include_str!("git.rs").contains("crate::platform::git_command(repo)"));
     }
 
     #[test]

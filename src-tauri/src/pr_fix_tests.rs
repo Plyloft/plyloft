@@ -638,7 +638,7 @@ fn push_update_refuses_what_ship_would_refuse() {
 fn a_real_push_to_a_moved_branch_is_rejected_and_the_remote_keeps_its_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let git = |dir: &std::path::Path, args: &[&str]| -> String {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
@@ -997,7 +997,7 @@ fn an_unknown_default_branch_or_another_account_pushes_nothing() {
 fn a_real_lease_fast_forwards_and_a_stale_one_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let git = |dir: &std::path::Path, args: &[&str]| -> String {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };

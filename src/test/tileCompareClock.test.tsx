@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
 import { useCompare } from "../store/compareStore";
+import { useWallOpen } from "../store/wallOpen";
 import { tileScreenNow } from "../lib/tileScreen";
 import { setPlatformForTests } from "../lib/platform";
 import { renderUi, act, waitFor } from "./render";
@@ -18,7 +19,7 @@ vi.mock("@xterm/addon-image", () => ({ ImageAddon: class { activate() {} dispose
 
 afterEach(() => {
   setPlatformForTests(null);
-  act(() => useCompare.setState({ byWorkspace: {} }));
+  act(() => { useCompare.setState({ byWorkspace: {} }); useWallOpen.setState({ byWorkspace: {} }); });
 });
 
 async function tile() {
@@ -60,6 +61,21 @@ describe("Compare's times of a tile", () => {
     setOn(false);
     expect(now().lastDrawnAt).toBeNull();
     expect(now().lastWorkOutputAt).toBe(now().lastOutputAt);
+  });
+
+  it("on the Mac, are kept for a chat open on the Wall too: keys that were drawn hold no message for long", async () => {
+    setPlatformForTests("mac");
+    const { print, now } = await tile();
+    await print("prompt");
+    act(() => useWallOpen.setState({ byWorkspace: { ws: ["another"] } }));
+    await print(" x");
+    expect(now().lastDrawnAt).toBeNull();
+    act(() => useWallOpen.setState({ byWorkspace: { ws: ["t1"] } }));
+    expect(now().lastDrawnAt).toBeNull(); // what was there before proves nothing
+    await print("y");
+    expect(now().lastDrawnAt).not.toBeNull();
+    act(() => useWallOpen.setState({ byWorkspace: {} }));
+    expect(now().lastDrawnAt).toBeNull();
   });
 
   it("on Windows, are kept from the start, on the reading its stamp makes", async () => {

@@ -24,6 +24,7 @@ import type { TutorialSnapshot } from "./tutorialEngine.ts";
 /** §6.1's chapters. `new` is generated (TU-8); the others are written here. */
 export type ChapterId =
   | "base"
+  | "wall"
   | "inbox-history"
   | "talk"
   | "terminals"
@@ -48,6 +49,10 @@ export type ChapterId =
  * the attribute is on one element only.
  */
 export const TOUR_ANCHORS = [
+  "nav-projects",
+  "nav-wall",
+  // 1.193.0: the box at the bottom of the Wall.
+  "wall-box",
   "nav-board",
   "nav-code",
   "nav-terminals",
@@ -162,6 +167,10 @@ export interface StepCopy {
   title: string;
   body: string;
   why?: string;
+  /** `why` with the Wall on (`behavior.wall`), whose sidebar has no switcher. */
+  whyOnWall?: string;
+  /** `body` with the Wall on. */
+  bodyOnWall?: string;
   /** TU-5: lines drawn under the body, in order (B3's starter titles, B5's
    *  note under the button). Mac words, `{ai}` filled. */
   notes?: string[];
@@ -187,6 +196,8 @@ export interface TutorialStep {
     /** 1.173.0 (B2): only where the active workspace has two areas or more
      *  (the area picker shows). */
     areas?: true;
+    /** 1.193.0: only with the Wall on. */
+    wall?: true;
   };
   /** The control it points at; none for panel-only steps. */
   anchor?: TourAnchor;
@@ -261,6 +272,8 @@ export const BASE_STEPS: readonly TutorialStep[] = [
         "You describe a result as a card. An AI, the Builder, makes it in its own copy of your project, so your files stay as they are. A second AI, the Reviewer, checks the work. You read the result and ship it.",
       why:
         "Board or Terminals? Use a card on the Board when you want something built and checked. Use a session in Terminals when you just want to talk to {ai} or try a command.",
+      whyOnWall:
+        "Board or Wall? Make a card on the Board when you want something built and checked. Write on the Wall when you just want to talk to {ai} or try something.",
     },
   },
   {
@@ -420,6 +433,7 @@ export const BASE_STEPS: readonly TutorialStep[] = [
     copy: {
       title: "See it running",
       body: "See it running: press Try it in the card's Review. Plyloft starts your app in the card's copy and shows it here.",
+      bodyOnWall: "See it running: open Checks on the card and press Try it. Plyloft starts your app in the card's copy and shows it here.",
       why:
         "The first time, Plyloft asks how your app starts and suggests the command it found. Nothing in your project changes. If it says Couldn't start, the last lines your app printed are under Details: tell the Builder what went wrong.",
     },
@@ -575,7 +589,7 @@ export const SECOND_CARD_OFFER = "Try one more card on your own.";
 export const SECOND_CARD_DONE = "Two cards shipped. The tour is done; Help › Getting started brings it back.";
 
 /** B5b's words, by what holds the session (§6.2, D22). */
-export type AskKind = "trust" | "waiting" | "usageLimit" | "bypass";
+export type AskKind = "trust" | "waiting" | "usageLimit" | "bypass" | "account";
 export const ASK_COPY: Record<AskKind, string> = {
   trust:
     // 1.171.0 D2 (PLAN §10): once for this project, not once per card.
@@ -585,6 +599,7 @@ export const ASK_COPY: Record<AskKind, string> = {
   usageLimit:
     "Your {ai} plan reached its limit for now. The session says when it resets; then type \"continue\" there. Nothing is lost.",
   bypass: "{ai} shows a warning before working without asking. Read it and choose in the session.",
+  account: "{ai} asks before it continues on another account. Choose “Copy to …” in the session to go on there.",
 };
 /** B5b's title, by kind (the mockups' NeedsYou board). */
 export const ASK_TITLE: Record<AskKind, string> = {
@@ -592,6 +607,7 @@ export const ASK_TITLE: Record<AskKind, string> = {
   waiting: "{ai} asks you something",
   usageLimit: "Your plan needs a short break",
   bypass: "{ai} asks before working without asking",
+  account: "{ai} asks about the account",
 };
 /** B5b's last line (existing rule: Plyloft never answers for the user). */
 export const ASK_NEVER_ANSWERS = "Plyloft never answers for you.";
@@ -733,6 +749,8 @@ export const TRY_FALLBACK = {
 export const CHAPTERS_SINCE = "1.167.0";
 
 export const OPT = {
+  wall: "wall.open",
+  wallChat: "wall.new-chat",
   inbox: "inbox.open",
   inboxEveryProject: "inbox.every-project",
   history: "inbox.history",
@@ -815,6 +833,7 @@ export const INBOX_HISTORY_STEPS: readonly TutorialStep[] = [
         "Each row names its project, so nothing waits unseen in a project you're not looking at. The number beside Inbox counts what needs you, the same number as Needs you here and, for its cards, on the Board.",
       why:
         "The project switcher at the top of the sidebar splits that number by project, and each project's Board shows its own cards.",
+      whyOnWall: "Projects, in the sidebar, shows who waits for you in each one, and each project's Board shows its own cards.",
     },
   }),
   opt({
@@ -836,6 +855,45 @@ export const INBOX_HISTORY_STEPS: readonly TutorialStep[] = [
   }),
 ];
 
+/** 1.193.0: the page a project opens on. Before it was the Board. */
+export const WALL_STEPS: readonly TutorialStep[] = [
+  opt({
+    id: OPT.wall,
+    chapter: "wall",
+    since: "1.193.0",
+    kind: "action",
+    visit: true,
+    audience: { wall: true },
+    anchor: "nav-wall",
+    navigate: { mode: "wall" },
+    covers: ["mode:wall", "nav:projects"],
+    done: (s) => here(s, "wall") && !s.here?.wallCovered,
+    copy: {
+      title: "Look at the Wall",
+      body:
+        "Every chat of this project is a tile here: yours, your cards' and your teams'. An orange tile needs you. Press a tile to open its chat, and Wall at the top to come back.",
+      why: "With more than one project, Projects at the top of the sidebar has a tile for each, and says who waits for you.",
+    },
+  }),
+  opt({
+    id: OPT.wallChat,
+    chapter: "wall",
+    since: "1.193.0",
+    kind: "explain",
+    startsAi: true,
+    audience: { wall: true },
+    anchor: "wall-box",
+    navigate: { mode: "wall" },
+    done: byNext,
+    copy: {
+      title: "Write what you want done",
+      body:
+        "Write it at the bottom of the Wall and press New chat. The menu beside it says who answers: Claude or Codex, and on which account. This uses your own subscription.",
+      why: "A chat works on your project's own files. When you want the work built in a copy, checked and reviewed, make a card on the Board.",
+    },
+  }),
+];
+
 export const TALK_STEPS: readonly TutorialStep[] = [
   opt({
     id: OPT.chat,
@@ -853,6 +911,8 @@ export const TALK_STEPS: readonly TutorialStep[] = [
       title: "Talk about a card",
       body:
         "Open a card and press Ask about this card. Talk about the card with {ai}, and attach a screenshot, a PDF or a Word file. It only talks: it changes nothing, and the Builder doesn't see it. To change the work, press Send to the Builder.",
+      bodyOnWall:
+        "Open a card, press Details, then Ask about this card. Talk about the card with {ai}, and attach a screenshot, a PDF or a Word file. It only talks: it changes nothing, and the Builder doesn't see it. To change the work, press Send to the Builder.",
     },
   }),
   opt({
@@ -1248,6 +1308,8 @@ export const SETTINGS_SEARCH_STEPS: readonly TutorialStep[] = [
       title: "Settings, and where Setup lives",
       body:
         "Settings (⌘,) is grouped by what you want to do: look and feel, cards, the project, your team, and setup and account. Each section says where it's kept. Setup is under Setup and account: open it again to check your AI, GitHub or projects folder.",
+      bodyOnWall:
+        "Settings (⌘,) has five pages: look and sound, AI, your account, your team, and the rest under Advanced. Each project has its own, in the ⋯ beside its name. To run Setup again, open Advanced, then Something isn’t working.",
     },
   }),
   opt({
@@ -1298,6 +1360,7 @@ export interface Chapter {
  *  *More, when you're ready* (§3.1). */
 export const CHAPTERS: readonly Chapter[] = [
   { id: "base", title: "Your first card", steps: BASE_STEPS },
+  { id: "wall", title: "The Wall", steps: WALL_STEPS },
   { id: "inbox-history", title: "Inbox and History", steps: INBOX_HISTORY_STEPS },
   { id: "talk", title: "Talk before you build", steps: TALK_STEPS },
   { id: "terminals", title: "Terminals in depth", steps: TERMINALS_STEPS },
@@ -1340,6 +1403,10 @@ export function fillWords(text: string, words: Record<string, string>): string {
   return text.replace(/\{(\w+)\}/g, (all, key: string) => words[key] ?? all);
 }
 
+/** Where the card's page has a press with the Wall on. */
+export const wallWords = (text: string): string =>
+  text.replace("Plan it first beside Start build", "the arrow beside Start build").replace("Open ⋯ on the card", "Open Details on the card").replace("lists them under Team workspaces", "lists them under Projects");
+
 /**
  * A step's words for the tour card's Builder (§4.1). Still in Mac words:
  * the caller passes the result through `machineWords` / `formatKeys`. B10
@@ -1362,9 +1429,11 @@ export function stepCopy(
     oneAi?: boolean;
     /** TU-7: the active workspace's name, for `{project}` (K3). */
     project?: string | null;
+    wall?: boolean;
   } = {},
 ): StepCopy {
   const words = { ai: AI_NAME[vendor], project: opts.project || "your project" };
+  const fill = (text: string) => fillWords(opts.wall ? wallWords(text) : text, words);
   let body =
     step.id !== STEP.ship
       ? step.copy.body
@@ -1373,6 +1442,7 @@ export function stepCopy(
         : opts.shipsAs === null
           ? SHIP_UNKNOWN_BODY
           : step.copy.body;
+  if (opts.wall && step.copy.bodyOnWall) body = step.copy.bodyOnWall;
   if (opts.oneAi && step.copy.oneAi) body = step.copy.oneAi;
   if (step.id === STEP.newCard && opts.emptyProject) body = STARTER_BODY;
   // D8: an AI is never started before the step says it is the member's own
@@ -1382,10 +1452,11 @@ export function stepCopy(
     step.id !== STEP.startBuild || opts.guidedStart
       ? []
       : [fillWords(opts.tourBounded ? TOUR_BOUNDED_NOTE : vendor === "codex" ? START_BUILD_NOTE_CODEX : START_BUILD_NOTE, words)];
+  const why = (opts.wall && step.copy.whyOnWall) || step.copy.why;
   return {
-    title: fillWords(step.copy.title, words),
-    body: fillWords(body, words),
-    ...(step.copy.why ? { why: fillWords(step.copy.why, words) } : {}),
+    title: fill(step.copy.title),
+    body: fill(body),
+    ...(why ? { why: fill(why) } : {}),
     ...(notes.length > 0 ? { notes } : {}),
     ...(step.id === STEP.newCard && opts.emptyProject ? { examples: STARTER_TITLES } : {}),
   };

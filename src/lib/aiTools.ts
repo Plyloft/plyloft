@@ -989,18 +989,20 @@ export function aiContinueReason(c: {
   running: boolean;
   aiReady: boolean | null;
   facts: Record<AiTool, ToolFacts>;
+  /** Opened for the AI alone: Done in Continue's place, and no Skip. */
+  noSkip?: boolean;
 }): string | null {
-  if (c.running) return "Plyloft is still installing or signing in. Continue works when that is done.";
+  if (c.running) return `Plyloft is still installing or signing in. ${c.noSkip ? "Done" : "Continue"} works when that is done.`;
   if (c.aiReady === null) return null;
   // The quicker action first: a tool that works only needs a sign-in.
   const working = AI_TOOLS.filter((t) => c.facts[t].found && c.facts[t].works);
   if (working.length > 0) {
-    return `Sign in to ${working.map((t) => TOOL_NAME[t]).join(" or ")} to go on, or press Skip for now.`;
+    return `Sign in to ${working.map((t) => TOOL_NAME[t]).join(" or ")} to go on${c.noSkip ? "." : ", or press Skip for now."}`;
   }
   const broken = AI_TOOLS.filter((t) => c.facts[t].found && !c.facts[t].works);
   if (broken.length > 0) {
     const words = broken.map((t) => `${TOOL_NAME[t]}: ${toolRow(t, c.facts[t], { kind: "unread" }, null).words}`);
-    return `${words.join(" ")} Or press Skip for now.`;
+    return c.noSkip ? words.join(" ") : `${words.join(" ")} Or press Skip for now.`;
   }
-  return "Install Claude Code or Codex to go on, or press Skip for now.";
+  return `Install Claude Code or Codex to go on${c.noSkip ? "." : ", or press Skip for now."}`;
 }

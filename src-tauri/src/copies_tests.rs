@@ -3,9 +3,8 @@ use crate::branch_cleanup::CleanupOutcome;
 use std::fs;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .expect("spawn git");
     assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
@@ -247,6 +246,24 @@ fn throw_away_puts_the_copy_in_the_trash_and_undo_brings_it_back_whole() {
     assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]), copy.branch);
     assert_eq!(git(&dir, &["status", "--porcelain"]), "M README.md");
     assert!(restore(place, &copy.id).unwrap_err().contains("isn't in the Trash"));
+}
+
+/// A copy whose work is only in it stays, listed as it was, and says where
+/// the work is.
+#[test]
+fn throw_away_leaves_a_copy_whose_work_is_only_in_it() {
+    let (_tmp, ws, _other, registry) = fixture();
+    let place = Place { registry_dir: &registry, workspace_cwd: &ws };
+    let copy = make(place, "with a submodule");
+    let work = crate::copy_git::stay_tests::work_only_in(Path::new(&copy.path));
+    let why = throw_away(place, &copy.id, &[], &none, false, 2_000).unwrap_err();
+    assert!(why.starts_with("The submodule in web may have work that is only in this copy"), "{why}");
+    work.is_there();
+    let rows = list(place, &none, &not_running);
+    assert!(rows.len() == 1 && rows[0].present && rows[0].copy.state == CopyState::Active);
+    // Pushed, it goes as any other.
+    work.push();
+    assert_eq!(throw_away(place, &copy.id, &[], &none, false, 2_001).unwrap().state, CopyState::Trashed);
 }
 
 #[test]
@@ -1048,6 +1065,27 @@ fn the_list_counts_the_saved_changes_that_exist_nowhere_else() {
     // Sent to GitHub: they exist there too.
     git(&path, &["push", "-q", "origin", &format!("HEAD:refs/heads/{}", copy.branch)]);
     assert_eq!(list(place, &none, &not_running)[0].saved, 0);
+}
+
+#[test]
+fn the_list_counts_the_files_no_commit_has() {
+    let (_tmp, ws, _other, registry) = fixture();
+    let place = Place { registry_dir: &registry, workspace_cwd: &ws };
+    let copy = make(place, "unsaved");
+    let path = PathBuf::from(&copy.path);
+    let unsaved = || list(place, &none, &not_running)[0].unsaved;
+    assert_eq!(unsaved(), Some(0));
+    commit_file(&path, "a.txt");
+    // In a commit: `saved` says it, not this.
+    assert_eq!(unsaved(), Some(0));
+    fs::write(path.join("a.txt"), "again\n").unwrap();
+    fs::write(path.join("new.txt"), "new\n").unwrap();
+    fs::write(path.join("staged.txt"), "staged\n").unwrap();
+    git(&path, &["add", "staged.txt"]);
+    assert_eq!(unsaved(), Some(3));
+    // Git can't say: never "nothing to lose".
+    fs::write(path.join(".git"), "gitdir: /nowhere\n").unwrap();
+    assert_eq!(unsaved(), None);
 }
 
 // ── A3 Challenger round 1 ────────────────────────────────────────────

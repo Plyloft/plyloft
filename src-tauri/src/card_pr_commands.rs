@@ -349,6 +349,7 @@ pub fn card_pr_auto_fix_begin(
     card_id: String,
     head: String,
 ) -> Result<PrAutoFixBegun, String> {
+    crate::workspace_archive::must_be_open(&workspace_id)?;
     let default_since = workspaces.fix_failing_checks_since(&workspace_id);
     let now = chrono::Utc::now().timestamp_millis();
     let (card, begin) = kanban.update_card_pr(&workspace_id, &card_id, |c| {
@@ -380,6 +381,8 @@ pub fn card_pr_auto_fix_stop(
     reason: String,
     detail: Option<String>,
 ) -> Result<KanbanCard, String> {
+    // Its Builder ended because the project was archived: no stop to record.
+    crate::workspace_archive::must_be_open(&workspace_id)?;
     let now = chrono::Utc::now().timestamp_millis();
     let (card, wrote) = kanban.update_card_pr(&workspace_id, &card_id, |c| {
         let wrote = crate::pr_auto_fix::stop(c, &head, &reason, detail, now)?;
@@ -543,6 +546,7 @@ fn card_pr_push_update_blocking(
                 }) {
                     log::warn!("pr_fix: pushed {}; couldn't record the push: {e}", card.id);
                 }
+                crate::copy_git::ship::note(self.kanban, card, self.wt);
                 let Some(url) = card.pr_url.as_deref() else { return };
                 // The PR body's review line and the card's receipt say what
                 // the pull request now holds, as a Ship says it.

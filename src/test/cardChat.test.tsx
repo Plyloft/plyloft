@@ -14,7 +14,8 @@
 //     a refused file with its reason.
 //  7. Switching the vendor keeps both histories.
 //  8. A finished answer is announced; another card's events change nothing.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ENTER_HELD } from "../lib/heldEnter";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { ChatPanel } from "../components/ChatPanel";
 import type { ChatMessage, ChatSnapshot, ChatVendor } from "../ipc";
@@ -753,6 +754,9 @@ describe("the card's Chat tab", () => {
 // being read listed as such, and the conversation that opens at its end.
 describe("card chat follow-ups", () => {
   it("tells apart files of one name: (2), (3) and when each was added", async () => {
+    // Another day of the same year: in another year the line says the year too.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 28, 12, 0) });
+    onTestFinished(() => void vi.useRealTimers());
     const added = new Date(2026, 9, 16, 9, 5).getTime();
     const pdf = (id: string, at: number) => ({ id, name: "fifteen pages.pdf", kind: "pdf", bytes: 2048, pages: 15, note: null, addedAt: at });
     const attachments = [
@@ -1045,4 +1049,19 @@ describe("Ask about this card and the Builder", () => {
     expect(screen.queryByText(/The Builder doesn't see this chat/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Send to the Builder" })).toBeNull();
   });
+});
+
+it("given the keyboard after an Enter with words in it, the card's chat sends nothing until the person does something there", async () => {
+  const { user, tauri: t } = mount({ chat_open: snapshot("claude"), chat_send: () => null });
+  await loaded();
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to Claude" });
+  await user.type(box, "half a message");
+  act(() => box.blur());
+  await user.keyboard("{Enter}");
+  act(() => box.focus());
+  await user.keyboard("{Enter}");
+  expect(screen.getByText(ENTER_HELD)).toBeTruthy();
+  expect([t.callsOf("chat_send").length, box.value]).toEqual([0, "half a message"]);
+  await user.keyboard("{ArrowLeft}{Enter}");
+  await waitFor(() => expect(t.callsOf("chat_send").length).toBe(1));
 });

@@ -33,6 +33,7 @@ import { PUT_BACK_SESSION_WORDS } from "../lib/cardLifecycle";
 import { usePlanExchange } from "../store/planExchangeStore";
 import { chatKey } from "../store/chatStore";
 import type { PlanOpenCard } from "../ipc";
+import { useCardFacts } from "../store/cardFactsStore";
 import { useSettings } from "../store/settingsStore";
 import { useUnsent } from "../store/unsentStore";
 import { newCardBuilderVendor, type Settings } from "../lib/settingsShape";
@@ -1244,6 +1245,37 @@ describe("the ⋯ and the split Ship (UX-6.6)", () => {
     }
     await user.click(again);
     expect(outcome.ship.mock.lastCall?.[0]).toBe("ship_it");
+  });
+
+  // The keyboard goes where the page goes: else the next Tab comes back down.
+  it("Activity's Read the review puts the cursor on the Review's heading too", async () => {
+    outcome.files = 3;
+    const { user } = open({ ...ready(), builder: { vendor: "claude", bypass: false, ptyId: null, sessionLost: false, startedAt: 1, snapshots: [{ n: 1, sha: "abc", at: 2 }], review: { snapshotN: 1, provider: "codex", degraded: false, status: "done", verdict: "approve", at: 3 } } } as unknown as KanbanCard);
+    await now().findByRole("button", { name: "Ship it" });
+    const activity = document.querySelector<HTMLElement>("[data-ply-card-activity]")!;
+    (await within(activity).findByRole("button", { name: "Read the review" })).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(within(section("outcome")).getByRole("heading", { name: "Review" })));
+  });
+
+  it("nothing changed: See the review puts the cursor on the Review's heading", async () => {
+    outcome.files = 0;
+    const { user } = open(ready());
+    await now().findByText("Nothing changed");
+    (await now().findByRole("button", { name: "See the review" })).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(section("outcome").getAttribute("aria-hidden")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(within(section("outcome")).getByRole("heading", { name: "Review" })));
+  });
+
+  it("checks failed: See what failed puts the cursor in the Review too", async () => {
+    outcome.files = 3;
+    const { user } = open({ ...ready(), verifyStatus: "failed" } as unknown as KanbanCard);
+    await waitFor(() => expect(document.querySelector('[data-ply-primary-action-id="inspect-checks"]')).toBeTruthy());
+    await now().findByText("Checks failed");
+    document.querySelector<HTMLElement>('[data-ply-primary-action-id="inspect-checks"]')!.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(within(section("outcome")).getByRole("heading", { name: "Review" })));
   });
 
   // 1.172.0 (C2; CP-19): the overlap is said under Now, beside Ship it —
@@ -4757,6 +4789,7 @@ describe("the card that decides (QoL 1.168 block 5)", () => {
     outcome.files = 3;
     const payload = { totalCount: 1, paths: ["a.txt"], truncated: false };
     for (const b of [{ vendor: "codex" }, { vendor: "claude", bypass: true }]) {
+      useCardFacts.setState({ byCard: {} });
       outcome.ship.mockRejectedValueOnce(new Error(`PLY_TARGET_DIRTY_V1:${JSON.stringify(payload)}`));
       const { user, unmount } = open(
         boardCard("c1", {

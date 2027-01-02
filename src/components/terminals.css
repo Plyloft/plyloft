@@ -58,6 +58,14 @@
   outline: var(--focus-w) solid var(--fg);
   outline-offset: var(--focus-offset);
 }
+/* Another chat was closed, and the keyboard waits here. */
+.tile-header:focus {
+  outline: none;
+}
+.tile-header:focus-visible:not([data-by-mouse]) {
+  outline: var(--focus-w) solid var(--fg);
+  outline-offset: calc(-1 * var(--focus-w));
+}
 
 /* GH #290: the label is what gives way — down to a few characters — never
    the status beside it. */
@@ -155,7 +163,6 @@
   clip-path: none;
   opacity: 1;
 }
-
 /* 1.174.0 E4 (P21): Expand and Close never give way — the chips and the
    label do — so on hover they always have their room, after the status. */
 .tile-actions {
@@ -1219,6 +1226,13 @@
 
 /* The composer: a field on --border-control with a muted placeholder, and
    Send, the one primary, filled once there is something to send. */
+.codex-held {
+  margin: 0;
+  padding: var(--space-sm) var(--space-sm) 0;
+  color: var(--muted);
+  font-size: var(--type-small);
+  line-height: var(--type-small-lh);
+}
 .codex-composer {
   align-items: flex-end;
   padding: var(--space-sm);

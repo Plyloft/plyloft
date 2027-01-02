@@ -35,6 +35,26 @@ export function reviewMetTrustQuestion(
   return isFolderTrustRefusal(review.error) || isFolderTrustRefusal(review.failureReason);
 }
 
+/** What a card whose review stopped there says: Claude still asks, or it was
+ *  answered since. Null: its review stopped on something else, or the next one
+ *  runs on another account that isn't known to ask. */
+export type ReviewTrustSaid = "asks" | "answered" | null;
+/** `trusted`: as last read, undefined before. */
+export function reviewTrustSaid(
+  review: Pick<BuilderReview, "provider" | "error" | "failureReason" | "status" | "account"> | null | undefined,
+  on: string,
+  trusted: boolean | null | undefined,
+): ReviewTrustSaid {
+  if (review?.status !== "failed" || !reviewMetTrustQuestion(review)) return null;
+  if (trusted === true) return "answered";
+  return showsTrustStep(trusted ?? null, !review.account || review.account === on) ? "asks" : null;
+}
+export const NEEDS_TRUST = "Claude needs to trust Plyloft's review folder";
+export const TRUST_ANSWERED = "Claude trusts the review folder now.";
+/** Under it on the card's page; `account`: its name, when there are several. */
+export const needsTrustHelper = (account: string | null): string =>
+  `Claude asks whether to trust a folder before a review starts, and Plyloft never answers that for you. ${account ? `Each Claude account is asked once: this is ${account}. ` : ""}Choose “Yes, I trust…” there, then come back to this card.`;
+
 /** A discussion whose last attempt of a Claude leg stopped at the trust
  *  question. Only the last attempt: a retry that went through settles it. */
 export function discussionMetTrustQuestion(
@@ -87,16 +107,20 @@ export const TRUST_HINT = "Choose “Yes, I trust…”, then close the tile.";
 /** The trust step in the error shape. `stillUntrusted`: Look again found
  *  Claude still asking. `noWorkspace`: a Claude tile belongs to a
  *  workspace's Terminals, and none is open — the step says how to answer
- *  without one, and offers only Look again. */
+ *  without one, and offers only Look again. `account`: its name, when there
+ *  are several. */
 export function trustStepError(
   folder: string,
   stillUntrusted = false,
   noWorkspace = false,
   subject: TrustSubject = "review",
+  account: string | null = null,
 ): UxError {
   const yet = stillUntrusted ? "Claude doesn't trust it yet. " : "";
   return {
-    title: "Claude needs to trust Plyloft's review folder.",
+    title: account
+      ? `Claude needs to trust Plyloft's review folder on ${account}.`
+      : "Claude needs to trust Plyloft's review folder.",
     happened:
       subject === "proposal"
         ? "Claude asked whether to trust the folder before it could suggest a skill change for this card, and Plyloft never answers that for you."
@@ -109,9 +133,11 @@ export function trustStepError(
         : subject === "chat"
           ? "Your message wasn't sent, and nothing in your projects changed. Send it again once Claude trusts the folder."
           : "No review ran, and nothing in your projects changed.",
-    todo: noWorkspace
+    todo: noWorkspace && account
+      ? `${yet}Open a workspace, then open Claude there from Plyloft: each Claude account is asked once. ${TRUST_HINT}`
+      : noWorkspace
       ? `${yet}Open a workspace to open Claude there from Plyloft, or run claude in the folder under Details from any terminal. Choose “Yes, I trust…”, then come back and Look again.`
-      : `${yet}Open Claude there. ${TRUST_HINT}`,
+      : `${yet}Open Claude there. ${account ? "Each Claude account is asked once. " : ""}${TRUST_HINT}`,
     actions: noWorkspace
       ? [{ id: "check", label: CHECK_AGAIN, primary: true }]
       : [

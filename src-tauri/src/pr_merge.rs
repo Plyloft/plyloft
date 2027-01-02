@@ -424,6 +424,9 @@ pub trait MergeEnv {
     /// Round 3 (S4): the commit the card's branch ends in on this computer,
     /// `None` when it has no such branch here.
     fn local_tip(&self, card: &KanbanCard) -> Option<String>;
+    /// Whether the card's project is archived, asked right before a merge
+    /// nobody pressed: reading GitHub takes seconds, and it may be since.
+    fn archived(&self) -> bool;
 }
 
 fn pr_of(card: &KanbanCard) -> Result<(String, PrStatus), String> {
@@ -946,13 +949,16 @@ pub fn merge_due(card: &KanbanCard) -> Option<(String, String)> {
 /// method, `--match-head-commit` the pushed head, never `--admin` — then
 /// read it again (SL-1's merged transition). GitHub's refusal turns
 /// Plyloft's "Merge when checks pass" off and is kept on the card as an
-/// auto-merge refusal (its line and Try again). No answer from GitHub:
-/// nothing recorded, the next read tries again. None when nothing was due
+/// auto-merge refusal (its line and Try again). No answer from GitHub, or the
+/// project archived meanwhile (it merges nothing): nothing recorded, the next read tries again. None when nothing was due
 /// or GitHub didn't answer.
 pub fn merge_when_due(env: &dyn MergeEnv, card: &KanbanCard) -> Option<PrMergeResult> {
     let (url, head) = merge_due(card)?;
     let pr = card.pr.clone()?;
     let answer = ask_with_method(&|reread| env.methods(&url, reread), &|method| {
+        if env.archived() {
+            return Err(crate::workspace_archive::ARCHIVED.to_string());
+        }
         env.gh(&merge_args(&url, method, Some(&head)))
     });
     let answer = match answer {
@@ -1064,6 +1070,10 @@ impl<R: tauri::Runtime> MergeEnv for AppEnv<'_, R> {
 
     fn checks_required(&self, url: &str) -> Option<bool> {
         checks_required(url, None, &|args| self.gh(args))
+    }
+
+    fn archived(&self) -> bool {
+        crate::workspace_archive::is_archived(self.workspace_id)
     }
 
     fn local_tip(&self, card: &KanbanCard) -> Option<String> {

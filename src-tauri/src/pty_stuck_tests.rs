@@ -345,7 +345,7 @@ fn an_answered_permission_is_told_from_a_message_sent() {
     let press = |marked: Option<u8>| {
         thread::sleep(Duration::from_millis(200));
         let drawn = registry.printed_so_far()["pty-d"];
-        let seen = marked.map(|marked| crate::pty_answers::KeySeen { drawn, marked });
+        let seen = marked.map(|marked| crate::pty_answers::KeySeen { drawn, marked, starts: false });
         registry.queue_key("pty-d", b"\r".to_vec(), crate::pty_io::InputKind::Typed, false, None, seen, Box::new(|_| {})).unwrap();
     };
     // Whether the conversation is still known after Enter with this in view.

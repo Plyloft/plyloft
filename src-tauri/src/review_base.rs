@@ -328,11 +328,11 @@ const NO_PROMPT_ENV: [(&str, &str); 4] = [
 /// `git ls-remote origin refs/heads/<target>`, bounded, never prompting.
 fn ls_remote(repo: &Path, target: &str) -> RemoteTip {
     let wanted = format!("refs/heads/{target}");
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo);
     if let Err(words) = crate::github_account::apply_to_network_git(&mut cmd, repo) {
         return RemoteTip::Unreachable(words);
     }
-    cmd.args(NO_PROMPT_CONFIG).args(["ls-remote", "origin", &wanted]).current_dir(repo);
+    cmd.args(NO_PROMPT_CONFIG).args(["ls-remote", "origin", &wanted]);
     for (key, value) in NO_PROMPT_ENV {
         cmd.env(key, value);
     }

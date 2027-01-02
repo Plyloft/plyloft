@@ -1316,6 +1316,9 @@ pub fn read_signed_out_again<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> us
                 if STOP.load(Ordering::SeqCst) {
                     return;
                 }
+                if crate::workspace_archive::is_archived(&workspace_id) {
+                    continue;
+                }
                 match refresh_card(&app, &workspace_id, &card_id, RefreshSource::Poller) {
                     Ok(card) => crate::pr_merge::merge_if_due(&app, &workspace_id, &card),
                     Err(e) => log::debug!("pr_status: after sign-in {workspace_id}/{card_id}: {e}"),
@@ -1390,6 +1393,10 @@ fn poll_once<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     for (workspace_id, card_id) in due {
         if STOP.load(Ordering::SeqCst) {
             return;
+        }
+        // Archived while the ones before it were read.
+        if crate::workspace_archive::is_archived(&workspace_id) {
+            continue;
         }
         match refresh_card(app, &workspace_id, &card_id, RefreshSource::Poller) {
             // Walk fix: Plyloft's own "Merge when checks pass", once its

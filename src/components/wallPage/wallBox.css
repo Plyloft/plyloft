@@ -1,0 +1,163 @@
+/* The Wall's box (card 2.8). Colours and sizes are ../wall/wall.css's. */
+/* The tiles scroll by themselves: what the box would cover counts as out of
+   sight, and is. */
+.wall-board-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-padding-bottom: 32px;
+}
+/* Room after the last of them, at the end of a long Wall too. Before the end
+   it stays over the box, and what goes on under there fades into the page. */
+.wall-board-scroll::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  height: 32px;
+  background: linear-gradient(to top, var(--wall-page), transparent);
+  pointer-events: none;
+}
+/* The foot of the page: a box of its own, clear of the page's edges and of
+   what is over it, and always there, however long the Wall is. */
+.wall-start {
+  flex: none;
+  padding: 0 var(--wall-pad) var(--wall-pad);
+}
+.wall-foot {
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-tile);
+}
+/* An empty project: this and nothing else. */
+.wall-start--alone {
+  width: min(100% - 2 * var(--wall-pad), 720px);
+  margin: auto;
+  padding: 0;
+}
+.wall-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--wall-gap);
+  padding: 8px var(--wall-pad);
+}
+.wall-foot--alone .wall-box {
+  padding: 12px var(--wall-pad);
+}
+.wall-box-text {
+  flex: 1 1 320px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--wall-act-h);
+  max-height: 40vh;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--wall-ink);
+  font: inherit;
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+  resize: none;
+}
+.wall-foot--alone .wall-box-text {
+  flex-basis: 100%;
+  min-height: calc(3 * var(--wall-say-line));
+}
+/* The line around the box says it, not one more in it. */
+.wall-box-text:focus-visible {
+  outline: none;
+}
+.wall-box-text::placeholder {
+  color: var(--wall-soft);
+  opacity: 1;
+}
+.wall-box-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wall-gap);
+  margin-left: auto;
+}
+/* The first one's words stand under the text. */
+.wall-foot--alone .wall-box-acts {
+  flex: 1;
+  margin-left: -13px;
+}
+.wall-foot--alone .wall-box-acts > :last-child {
+  margin-left: auto;
+}
+/* The keyboard is in the text: the line around it says so. */
+.wall-foot:has(.wall-box-text:focus-visible) {
+  outline: 1px solid var(--wall-ink);
+  outline-offset: -1px;
+}
+.wall-foot[data-over] {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+.wall-box-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wall-gap);
+  padding: 6px var(--wall-pad);
+  border-bottom: 1px solid var(--wall-line);
+}
+.wall-box-line > p {
+  flex: 1 1 320px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* What the project's folder is, under the box: grey, on its left edge. */
+.wall-box-under {
+  margin: 0;
+  padding: 8px 0 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+/* Two alike: on one line, or both under the words. */
+.wall-box-both {
+  display: flex;
+  gap: var(--wall-gap);
+}
+.wall-box-line--quiet {
+  color: var(--wall-soft);
+}
+.wall-box-first {
+  margin-inline-end: 8px;
+  color: var(--wall-soft);
+}
+.wall-box-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--wall-gap);
+  margin: 0;
+  padding: 4px var(--wall-pad) 0;
+  list-style: none;
+}
+.wall-box-files > li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.wall-box-files span,
+.wall-box-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-box-who {
+  margin-inline-end: 6px;
+}
+/* The chat the box has just opened, for a moment. */
+.wall-board .wall-tile[data-new] {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}

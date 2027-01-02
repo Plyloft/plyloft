@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { boardChecksLabel } from "../../lib/boardList";
 import type { ConnectState, Item } from "../../lib/connectIpc";
 import { linkPaused } from "../../lib/connectIpc";
-import { afterOf } from "../../lib/connectRunView";
+import { afterOf, wokenOnly } from "../../lib/connectRunView";
 import { afterWords } from "../../lib/teamRunWords";
 import { between } from "../../lib/connectTeam";
 import { placeOfCwd } from "../../lib/compareView";
@@ -76,7 +76,7 @@ export function NextStep({ ws, state, item, review }: {
   const worker = state.nodes.find((p) => p.id === item.to[0]);
   const after = afterOf(state.run, item.id);
   if (state.run && after) {
-    const words = afterWords(after, state.run.limits.rounds);
+    const words = afterWords(after, state.run, wokenOnly(state.items, item.id, after));
     return words ? <p className="ux-connect-panel-hint">Plyloft, for your team · {words}</p> : null;
   }
   if (!worker) return null;

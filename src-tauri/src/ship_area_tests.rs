@@ -94,7 +94,7 @@ fn the_latest_tag_is_the_area_s_own() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
     let git = |args: &[&str]| {
-        let ok = crate::platform::git_command().args(args).current_dir(repo).status().unwrap();
+        let ok = crate::platform::git_command(repo).args(args).status().unwrap();
         assert!(ok.success(), "git {args:?}");
     };
     git(&["init", "-q", "-b", "main"]);
@@ -273,7 +273,7 @@ fn a_repository_without_areas_releases_exactly_as_before() {
 // ── Ship now and Ship batch, end to end ────────────────────────────────
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command().args(args).current_dir(cwd).output().expect("spawn git");
+    let out = crate::platform::git_command(cwd).args(args).output().expect("spawn git");
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

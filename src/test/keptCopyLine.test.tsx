@@ -26,6 +26,14 @@ describe("the card's kept copy", () => {
     expect(details.textContent).toContain("C:\\r\\.plyloft-worktrees\\c1");
   });
 
+  it("says itself why a copy whose work is only in it stays", () => {
+    const reason =
+      "The submodule in web may have work that is only in this copy, so Plyloft left the copy where it is. Push that work from there, or delete the folder if you don't need it.";
+    renderUi(<KeptCopyLine card={card({ path: "/r/c1", reason, at: 1 })} />);
+    expect(screen.getByText(reason).closest("details")).toBeNull();
+    expect(screen.queryByText(/a program still has it open/)).toBeNull();
+  });
+
   it("draws nothing when nothing was kept", () => {
     const { container } = renderUi(<KeptCopyLine card={card(null)} />);
     expect(container.querySelector("[data-ply-kept-copy]")).toBeNull();

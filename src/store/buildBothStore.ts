@@ -19,6 +19,10 @@ import { dismissStartRefusalToasts, noteStartRefusalToast } from "./startRefusal
 import { showPlanRefusal } from "./planPrompts";
 import { vendorReadiness } from "../lib/vendorReadiness";
 import { noteBuilderResumed, startPermissions, useBuilder } from "./builderStore";
+import { NO_CONVERSATION_YET } from "../lib/continueOn";
+import { accountsOf } from "../lib/connectAccounts";
+import { useClaudeAccounts } from "./claudeAccountsStore";
+import { moveClosedConversation } from "./continueOnActions";
 import { useDoctor } from "./doctorStore";
 import { useKanban } from "./kanbanStore";
 import { ensureCardArea } from "./cardAreaStore";
@@ -50,10 +54,12 @@ interface BuildBothStore {
   cancelStart: () => void;
   /** The start sheet's Start both builds: the card advances and both start
    *  on the models chosen. */
-  startWith: (workspaceId: string, cardId: string, models?: BuildBothModels) => Promise<void>;
-  startLanes: (workspaceId: string, cardId: string) => Promise<void>;
-  resume: (workspaceId: string, cardId: string, lane: BuildLaneId) => Promise<void>;
-  startFresh: (workspaceId: string, cardId: string, lane: BuildLaneId) => Promise<void>;
+  startWith: (workspaceId: string, cardId: string, models?: BuildBothModels, account?: string) => Promise<void>;
+  startLanes: (workspaceId: string, cardId: string, account?: string) => Promise<void>;
+  /** `account`: another Claude account for this build. Resume moves its
+   *  conversation there first. */
+  resume: (workspaceId: string, cardId: string, lane: BuildLaneId, account?: string) => Promise<void>;
+  startFresh: (workspaceId: string, cardId: string, lane: BuildLaneId, account?: string) => Promise<void>;
   done: (workspaceId: string, cardId: string, lane: BuildLaneId) => Promise<void>;
   stopLane: (workspaceId: string, cardId: string, lane: BuildLaneId) => Promise<void>;
   compareAgain: (workspaceId: string, cardId: string) => Promise<void>;
@@ -66,6 +72,21 @@ export function shownLaneKey(workspaceId: string, cardId: string): string {
   return `${workspaceId}::${cardId}`;
 }
 
+const NOT_FOUND = "Plyloft couldn’t find this build’s conversation. Start fresh begins a new one.";
+
+/** A build's conversation, moved to another account the way Continue on moves
+ *  it. False: the person said no. Throws the words where it can't be. */
+async function moveBuild(workspaceId: string, cardId: string, lane: BuildLaneId, account: string): Promise<boolean> {
+  const build = laneOf(cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.buildBoth, lane);
+  const rows = useClaudeAccounts.getState().rows ?? [];
+  const to = accountsOf(rows, "Claude").find((a) => a.id === account);
+  if (!build?.claudeSessionId || !to) throw new Error(NOT_FOUND);
+  const at = { workspaceId, cwd: build.worktreePath, conversationId: build.claudeSessionId, from: build.account ?? null };
+  const done = await moveClosedConversation(at, { account, name: to.name }, rows, false);
+  // It worked: a conversation that isn't there was lost, not never begun.
+  if (typeof done === "string") throw new Error(done === NO_CONVERSATION_YET ? NOT_FOUND : done);
+  return done;
+}
 
 export const useBuildBoth = create<BuildBothStore>((set, get) => {
   /** One press per card at a time; the board is read again after it. */
@@ -121,7 +142,7 @@ export const useBuildBoth = create<BuildBothStore>((set, get) => {
       set({ choosing: { workspaceId, cardId } });
     },
 
-    startWith: async (workspaceId, cardId, models) => {
+    startWith: async (workspaceId, cardId, models, account) => {
       set({ choosing: null });
       const card = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId);
       if (!card) return;
@@ -162,7 +183,7 @@ export const useBuildBoth = create<BuildBothStore>((set, get) => {
           autoSetUp: () => autoSetUpForStart(workspaceId, cardId),
           onPlanRefusal: showPlanRefusal,
           start: async () => {
-            await buildBothStart(workspaceId, cardId, bypass, models);
+            await buildBothStart(workspaceId, cardId, bypass, models, account);
           },
           notify: ({ setUp, ...notice }) => {
             // CL-11: said on the card too, with Set up (see builderStore).
@@ -192,20 +213,24 @@ export const useBuildBoth = create<BuildBothStore>((set, get) => {
       }
     },
 
-    startLanes: async (workspaceId, cardId) => {
-      await press(workspaceId, cardId, "Start the builds", () => buildBothStartLanes(workspaceId, cardId));
+    startLanes: async (workspaceId, cardId, account) => {
+      await press(workspaceId, cardId, "Start the builds", () => buildBothStartLanes(workspaceId, cardId, account));
     },
 
-    resume: async (workspaceId, cardId, lane) => {
-      const pressedAt = Date.now();
-      const card = await press(workspaceId, cardId, "Resume", () => buildBothLaneResume(workspaceId, cardId, lane));
+    resume: async (workspaceId, cardId, lane, account) => {
+      let pressedAt = Date.now();
+      const card = await press(workspaceId, cardId, "Resume", async () => {
+        if (account && !(await moveBuild(workspaceId, cardId, lane, account))) return undefined;
+        pressedAt = Date.now();
+        return buildBothLaneResume(workspaceId, cardId, lane, account);
+      });
       // 1.174.3: as the card's own Resume: it started no turn.
       const ptyId = card ? laneOf(card.buildBoth, lane)?.ptyId : null;
       if (ptyId) noteBuilderResumed(laneKey(cardId, lane), ptyId, pressedAt);
     },
 
-    startFresh: async (workspaceId, cardId, lane) => {
-      await press(workspaceId, cardId, "Start fresh", () => buildBothLaneStartFresh(workspaceId, cardId, lane));
+    startFresh: async (workspaceId, cardId, lane, account) => {
+      await press(workspaceId, cardId, "Start fresh", () => buildBothLaneStartFresh(workspaceId, cardId, lane, account));
     },
 
     done: async (workspaceId, cardId, lane) => {

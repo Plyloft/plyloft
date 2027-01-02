@@ -6,6 +6,7 @@
  *  T2). Display only: Claim and Start build re-read the live issue before
  *  acting. */
 
+import { isNotNow } from "./notNow.ts";
 import { missingBranchOf, projectFolderWords, canSetUpOnStart, needsSetUp, needsSetUpByWriter, projectFolderGone } from "./projectSetup.ts";
 import { setupRefusalNotice } from "./worktreeSetup.ts";
 import { BUILD_WAITS, isBuildWaitsRefusal } from "./planExchangeView.ts";
@@ -443,11 +444,15 @@ export async function startBuildWithClaim(deps: {
   /** Said after the retried start went through. */
   let announceSetUp: (() => void) | null = null;
   /** Whether `e` is the refusal a set-up answers, and the set-up saved. */
-  const setUpAnswers = async (e: unknown): Promise<boolean> => {
+  const setUpAnswers = async (e: unknown): Promise<boolean | "left"> => {
     if (setUpTried || !deps.autoSetUp || !canSetUpOnStart(e)) return false;
     setUpTried = true;
-    announceSetUp = await deps.autoSetUp().catch(() => null);
-    return announceSetUp != null;
+    let left = false;
+    announceSetUp = await deps.autoSetUp().catch((no) => {
+      left = isNotNow(no);
+      return null;
+    });
+    return left ? "left" : announceSetUp != null;
   };
   // A claim made before a refused start still stands on the retry.
   let claimedBefore = false;
@@ -457,7 +462,9 @@ export async function startBuildWithClaim(deps: {
       try {
         await deps.beforeClaim();
       } catch (e) {
-        if (await setUpAnswers(e)) continue;
+        const answer = await setUpAnswers(e);
+        if (answer === "left") return false;
+        if (answer) continue;
         startFailed(deps, press, claimedBefore ? "claimed" : "go", e);
         throw e;
       }
@@ -478,7 +485,9 @@ export async function startBuildWithClaim(deps: {
     try {
       await deps.start();
     } catch (e) {
-      if (await setUpAnswers(e)) {
+      const answer = await setUpAnswers(e);
+      if (answer === "left") return false;
+      if (answer) {
         claimedBefore = claim === "claimed";
         continue;
       }

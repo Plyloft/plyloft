@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { cardAreaState, cardLeaveOutFiles, cardOutsideFiles, kanbanCardSetArea, type CardAreaState } from "../ipc";
+import { cardAreaState, cardLeaveOutFiles, cardOutsideFiles, kanbanCardSetArea, type CardAreaState, type KanbanCard } from "../ipc";
 import {
   AREAS_SETTINGS_LABEL,
   AREAS_SETTINGS_SECTION,
@@ -12,7 +12,7 @@ import { plainFailure } from "../lib/plainError";
 import { useBuilder } from "./builderStore";
 import { confirmChoice } from "./confirmStore";
 import { useKanban } from "./kanbanStore";
-import { pushToast } from "./toastStore";
+import { dismissToast, pushToast, toastIsShowing } from "./toastStore";
 import { useUi } from "./uiStore";
 import { useVerify } from "./verifyStore";
 
@@ -36,7 +36,10 @@ export const useCardArea = create<CardAreaStore>((set, get) => ({
   refresh: async (workspaceId, cardId) => {
     try {
       const state = await cardAreaState(workspaceId, cardId);
-      set((s) => ({ byCard: { ...s.byCard, [cardId]: state } }));
+      // An area that came from elsewhere answers the ask too.
+      if (areaAsk(state).kind !== "choose") putAskAway(cardId);
+      const answered = areaAsk(state).kind !== "choose" && get().asked[cardId] !== undefined;
+      set((s) => ({ byCard: { ...s.byCard, [cardId]: state }, ...(answered ? { asked: { ...s.asked, [cardId]: undefined } } : {}) }));
       return state;
     } catch (e) {
       console.warn("card_area_state failed", e);
@@ -46,6 +49,7 @@ export const useCardArea = create<CardAreaStore>((set, get) => ({
   choose: async (workspaceId, cardId, area) => {
     try {
       await kanbanCardSetArea(workspaceId, cardId, area);
+      putAskAway(cardId);
       await useKanban.getState().loadFromDisk(workspaceId, true);
       await get().refresh(workspaceId, cardId);
       set((s) => ({ asked: { ...s.asked, [cardId]: undefined } }));
@@ -58,6 +62,33 @@ export const useCardArea = create<CardAreaStore>((set, get) => ({
   },
   ask: (cardId) => set((s) => ({ asked: { ...s.asked, [cardId]: Date.now() } })),
 }));
+
+/** The notice that asks for a card's area, while it is there: how to put it
+ *  away. */
+const asking = new Map<string, () => void>();
+
+function putAskAway(cardId: string): void {
+  asking.get(cardId)?.();
+}
+
+/** It stays until the area is chosen, here or elsewhere, or until there is
+ *  nothing to choose it for: the card got done, was put away or is gone. */
+function keepAsk(workspaceId: string, cardId: string, toast: string): void {
+  const cardNow = () => useKanban.getState().byWorkspace[workspaceId]?.cards.find((c) => c.id === cardId);
+  const was = cardNow();
+  // One ready to ship can be in the last column before it is asked.
+  const over = (c: KanbanCard) => c.archived || c.shipStatus === "shipped" || (c.columnId === "complete" && was?.columnId !== "complete");
+  const stop = useKanban.subscribe(() => {
+    if (!useKanban.getState().byWorkspace[workspaceId]?.loaded) return;
+    const card = cardNow();
+    if (!toastIsShowing(toast) || !card || over(card) || (card.area && card.area !== was?.area)) putAskAway(cardId);
+  });
+  asking.set(cardId, () => {
+    asking.delete(cardId);
+    stop();
+    dismissToast(toast);
+  });
+}
 
 /**
  * Before Start or Ship: `true` when the card may go on. A card that has to
@@ -79,12 +110,15 @@ export async function ensureCardArea(workspaceId: string, cardId: string, presse
   }
   useCardArea.getState().ask(cardId);
   const words = chooseAreaToast(ask.sentence, pressed);
-  pushToast({
+  // Pressed again: one notice, not two.
+  putAskAway(cardId);
+  const toast = pushToast({
     kind: "warn",
     title: words.title,
     body: words.body,
     action: { label: "Open the card", onClick: () => useUi.getState().selectCard(workspaceId, cardId, true) },
   });
+  keepAsk(workspaceId, cardId, toast);
   return false;
 }
 

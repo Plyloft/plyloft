@@ -53,6 +53,30 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.193.0",
+    date: "2027-01-02",
+    title: "The Wall: every chat of a project on one page",
+    points: [
+      {
+        text: "A project opens on its Wall. Every chat, card and team is a tile with one sentence, and an orange tile needs you. Board and Code are in the sidebar; Terminals, Library and History are under More.",
+        action: { nav: { mode: "wall" }, label: "Open the Wall" },
+      },
+      {
+        text: "Write what you want done at the bottom of the Wall and a chat starts. Read and answer it there, open up to four side by side, or show its real terminal. When Claude asks a question with choices, you can answer on its tile. This is on: Answer Claude’s questions, in Settings, turns it off.",
+      },
+      {
+        text: "Mix AIs and accounts as you like. Every chat, every member of a team, and a card's Builder and Reviewer can run on Claude or Codex, and each one on Claude can have its own account.",
+      },
+      {
+        text: "A card has one short page: where it is, one button, and what changed. Everything else is under Details.",
+        action: { nav: { mode: "board" }, label: "Open the Board" },
+      },
+      {
+        text: "A team starts from one sentence, and its map shows who works on what and who waits for you. An orchestrator can tell you what happened in your chats: it is off until you turn it on, in the ⋯ beside the project's name.",
+      },
+    ],
+  },
+  {
     version: "1.192.0",
     date: "2026-12-31",
     title: "A model for each chat of a team",

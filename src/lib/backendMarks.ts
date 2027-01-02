@@ -37,6 +37,47 @@ export function markedPathGone(value: unknown): boolean {
   return textOf(value).includes(PATH_GONE_PREFIX);
 }
 
+/** `PLY_COPY_LINK_V1:{"copy":"<folder>"}` and a newline before "This copy's
+ *  link to its project has changed…" (`copy_git.rs`): the copy Restore the
+ *  link is for. */
+export const COPY_LINK_PREFIX = "PLY_COPY_LINK_V1:";
+const COPY_LINK_MARK = /PLY_COPY_LINK_V1:(\{[^\n]*\})(?:\r?\n)?/;
+
+/** The copy whose link changed, and the backend's sentence; null without the mark. */
+export function changedCopyLink(value: unknown): { copy: string; sentence: string } | null {
+  const text = textOf(value);
+  const m = COPY_LINK_MARK.exec(text);
+  if (!m) return null;
+  try {
+    const copy = (JSON.parse(m[1]) as { copy?: unknown }).copy;
+    if (typeof copy !== "string" || !copy) return null;
+    return { copy, sentence: text.slice(m.index + m[0].length).split("\n")[0].trim() };
+  } catch {
+    return null;
+  }
+}
+
+/** `PLY_SUBMODULES_UNREAD_V1:{"workspace":…,"card":…,"asked":…}` and a newline before
+ *  "Plyloft couldn't tell whether the submodule in…" (`copy_git/ship.rs`): the
+ *  card *Ship anyway* is for, and what was asked about. */
+export const SUBMODULES_UNREAD_PREFIX = "PLY_SUBMODULES_UNREAD_V1:";
+const SUBMODULES_UNREAD_MARK = /PLY_SUBMODULES_UNREAD_V1:(\{[^\n]*\})(?:\r?\n)?/;
+
+/** The card whose submodules nobody could tell about, and the backend's
+ *  sentence; null without the mark. */
+export function unreadSubmodules(value: unknown): { workspace: string; card: string; asked: string; sentence: string } | null {
+  const text = textOf(value);
+  const m = SUBMODULES_UNREAD_MARK.exec(text);
+  if (!m) return null;
+  try {
+    const { workspace, card, asked } = JSON.parse(m[1]) as { workspace?: unknown; card?: unknown; asked?: unknown };
+    if (typeof workspace !== "string" || typeof card !== "string" || typeof asked !== "string") return null;
+    return { workspace, card, asked, sentence: text.slice(m.index + m[0].length).split("\n")[0].trim() };
+  } catch {
+    return null;
+  }
+}
+
 export type BackendMarkKind = keyof typeof BACKEND_MARK_PREFIXES;
 
 const KINDS = Object.keys(BACKEND_MARK_PREFIXES) as BackendMarkKind[];
@@ -74,6 +115,6 @@ export function backendMarkTool(value: unknown, kind?: BackendMarkKind): MarkedT
 
 /** A backend text as a person may read it: every mark taken out. */
 export function showBackendText<T extends string | null | undefined>(text: T): T {
-  if (typeof text !== "string" || !(text.includes("PLY_CLI_") || text.includes(PATH_GONE_PREFIX))) return text;
-  return text.replace(ANY_MARK, "").replace(PATH_GONE_MARK, "") as T;
+  if (typeof text !== "string" || !["PLY_CLI_", PATH_GONE_PREFIX, COPY_LINK_PREFIX, SUBMODULES_UNREAD_PREFIX].some((p) => text.includes(p))) return text;
+  return text.replace(ANY_MARK, "").replace(PATH_GONE_MARK, "").replace(new RegExp(COPY_LINK_MARK, "g"), "").replace(new RegExp(SUBMODULES_UNREAD_MARK, "g"), "") as T;
 }

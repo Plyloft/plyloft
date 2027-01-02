@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { Bridge } from "./bridge.mjs";
-import { foreignAgents, launchEnv, parseLog, realCliProblems } from "./lib.mjs";
+import { foreignAgents, isPaused, launchEnv, parseLog, realCliProblems } from "./lib.mjs";
 import * as windows from "./windows.mjs";
 import { WINDOWS } from "./windows.mjs";
 
@@ -30,6 +30,19 @@ const ps = (args) => {
   }
 };
 const startOf = (pid) => WINDOWS ? windows.startOf(pid) : ps(["-o", "lstart=", "-p", String(pid)]).trim();
+/** Whether macOS has put a program on hold for want of memory ("paused" in
+ *  Force Quit): `ps` shows it as if nothing were wrong. Asks proc_info(2) for
+ *  the flags of its proc_bsdinfo (sys/proc_info.h: PROC_FLAG_PA_SUSP), through the perl macOS has. Null when it can't be told. */
+export function pausedByMacOS(pid) {
+  if (process.platform !== "darwin") return null;
+  const ask = 'my $b = "\\0" x 136; print syscall(336, 2, $ARGV[0] + 0, 3, 0, $b, 136) == 136 ? unpack("L", $b) : "";';
+  try {
+    const flags = execFileSync("/usr/bin/perl", ["-e", ask, String(pid)], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    return flags === "" ? null : isPaused(Number(flags));
+  } catch {
+    return null;
+  }
+}
 const signal = (pid, name) => {
   try {
     process.kill(pid, name);
@@ -142,6 +155,7 @@ export class App {
     this.asked = null; // When `open` was asked for an app not known by pid yet.
     this.stopping = false;
     this.foreign = null;
+    this.paused = null; // Said once macOS paused the app: the run proves nothing.
     this.names = new Map();
     this.seen = new Map(); // Every process this app started: pid → start time.
     this.doubtful = new Map(); // Windows: pid → one that may be, and may not.
@@ -149,7 +163,14 @@ export class App {
 
   call(method, params, timeoutMs) {
     if (this.foreign && method !== "app.quit") return Promise.reject(new Error(this.foreign));
+    if (method !== "app.quit" && this.notePause()) return Promise.reject(new Error(this.paused));
     return this.bridge.call(method, params, timeoutMs);
+  }
+
+  /** Kept: what a paused app did, or was late to do, says nothing of Plyloft. */
+  notePause() {
+    if (!this.paused && this.pid && pausedByMacOS(this.pid)) this.paused = "macOS paused Plyloft Test for want of memory: free some and run this again";
+    return this.paused;
   }
 
   log() {
@@ -232,6 +253,7 @@ export class App {
     clearInterval(this.watching);
     let looking = false;
     this.watching = setInterval(async () => {
+      this.notePause(); // Also while a call waits for its answer.
       if (looking || !this.pid) return;
       looking = true;
       try {

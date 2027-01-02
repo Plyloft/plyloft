@@ -2567,6 +2567,11 @@ impl Rounds {
         drop(copies);
     }
 
+    /// A round of this project is under way.
+    pub(crate) fn any_in(&self, workspace_id: &str) -> bool {
+        self.inner.state.lock().running.keys().any(|(ws, _)| ws == workspace_id)
+    }
+
     /// A deleted workspace: its rounds stop and nothing is written for it
     /// again (its folder goes with `projects/<ws>`).
     pub(crate) fn forget_workspace(&self, workspace_id: &str) {

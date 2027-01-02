@@ -86,6 +86,7 @@ import { FINISH_WITHOUT_REVIEW_HINT, FINISH_WITHOUT_REVIEW_LABEL, LEAVE_LINE, SE
 import { modelSentenceWords } from "../lib/roleModels";
 import { openRepair } from "../lib/openRepair";
 import { pushErrorToast } from "../lib/errorToast";
+import { movesTo, reviewAccountName } from "../lib/cardAccounts";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import {
   ACCOUNT_REMOVED,
@@ -392,6 +393,8 @@ export function BuilderRunStep({
       ? ACCOUNT_REMOVED
       : resumeNoteFor(accountRows, builder.account);
 
+  const fresh = startFreshOffer(builder.vendor, freshVendor, builder.bypass, movesTo(accountRows, card, freshVendor, "builder"));
+
   const finishOff = busy || !live || Boolean(selfCheck) || doneBusy || asking;
   const finishTitle = limited
     ? `${who}'s usage limit is reached. After it resets, tell the Builder to continue; then Finish and check saves the work.`
@@ -657,9 +660,9 @@ export function BuilderRunStep({
               }
             }}
             disabled={busy}
-            title={startFreshOffer(builder.vendor, freshVendor, builder.bypass).title}
+            title={fresh.title}
           >
-            {startFreshOffer(builder.vendor, freshVendor, builder.bypass).label}
+            {fresh.label}
           </CBtn>
         </div>
         </>
@@ -683,7 +686,7 @@ function ReviewWord({
   truth: ReviewTruth;
 }) {
   const { text, tone } = reviewChipForTruth(review, truth);
-  const coverage = reviewCoverage(review);
+  const coverage = reviewCoverage(review, reviewAccountName(useClaudeAccountRows(), review));
   // GH #99: a failed or retrying review says why in words, raw error after.
   const failure =
     truth.kind === "not-reviewed"

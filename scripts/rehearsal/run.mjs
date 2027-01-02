@@ -84,7 +84,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   if (unproven.length) evidence.push(`Not proven to come from the app, left alone: ${unproven.map((p) => `${p.pid} ${p.program || p.args}`).join("; ")}.`);
   const log = existsSync(paths.log) ? parseLog(readFileSync(paths.log, "utf8")) : [];
   // Whatever a scenario looks at, this holds in all of them.
-  error = verdict(error, { foreign: running.foreign, atQuestions: bytesAtQuestions(log, QUESTIONS), left });
+  error = verdict(error, { foreign: running.foreign, paused: running.paused, atQuestions: bytesAtQuestions(log, QUESTIONS), left });
   keepEvidence(paths, folder);
   if (!keep) wipe(paths);
   return { ...scenario, outcome: outcome(scenario, error), error: error?.message ?? null, evidence, seconds: (Date.now() - began) / 1000, files: folder };

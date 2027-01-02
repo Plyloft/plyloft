@@ -14,6 +14,7 @@ import {
 } from "../lib/terminalLinks";
 import { pushToast } from "../store/toastStore";
 import { linkDidNotOpen } from "../lib/linkToast";
+import { openNamedFile } from "../store/chatFiles";
 import { openCenterMode, useUi } from "../store/uiStore";
 
 /**
@@ -75,8 +76,10 @@ function openUrl(url: string): void {
 }
 
 /** 1.180.1: a workspace file in the reading panel beside that workspace's
- *  tiles, at the line (and column) a tool printed. */
-function openBeside(workspaceId: string, path: string, line?: number, col?: number): void {
+ *  tiles, at the line (and column) a tool printed; on the Wall, one of the
+ *  chat's own folder opens in the editor there (card 3.6). */
+function openBeside(workspaceId: string, tileId: string | undefined, path: string, line?: number, col?: number): void {
+  if (openNamedFile(workspaceId, tileId, path, line, col)) return;
   useUi.getState().openReadingPanel(workspaceId, path, line, col);
 }
 
@@ -120,7 +123,7 @@ function rangeOf(cells: { x: number; y: number }[], found: FoundLink, width: (i:
 /** Install the links on a tile's terminal. Returns what removes them. */
 export function installTerminalLinks(
   term: XTerm,
-  ctx: () => { workspaceId: string; cwd: string },
+  ctx: () => { workspaceId: string; cwd: string; tileId?: string },
 ): IDisposable {
   const windows = isWindows();
   const hint = (kind: "url" | "path") => {
@@ -160,7 +163,7 @@ export function installTerminalLinks(
           leave: unhint,
         });
       }
-      const { workspaceId, cwd } = ctx();
+      const { workspaceId, cwd, tileId } = ctx();
       const paths = workspaceId && cwd ? findPaths(text, windows, urls) : [];
       const onThisRow = paths
         .map((p) => ({ p, range: rangeOf(cells, p, widthAt) }))
@@ -175,7 +178,7 @@ export function installTerminalLinks(
             text: p.text,
             decorations: { underline: true, pointerCursor: true },
             activate: (e) => {
-              if (opensLink(e, selecting())) openBeside(workspaceId, target, p.line, p.col);
+              if (opensLink(e, selecting())) openBeside(workspaceId, tileId, target, p.line, p.col);
             },
             hover: () => hint("path"),
             leave: unhint,
@@ -194,10 +197,10 @@ export function installTerminalLinks(
       if (isWebUrl(url)) return openUrl(url);
       const path = fileUrlPath(url, windows);
       if (!path) return;
-      const { workspaceId, cwd } = ctx();
+      const { workspaceId, cwd, tileId } = ctx();
       if (!workspaceId) return;
       void linkTarget(workspaceId, cwd, path).then((target) => {
-        if (target) openBeside(workspaceId, target);
+        if (target) openBeside(workspaceId, tileId, target);
       });
     },
     hover: (_e, url) => {

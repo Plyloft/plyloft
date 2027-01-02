@@ -1,6 +1,7 @@
-import { currentConnectRows, useConnectAttention } from "../store/connectAttention";
+import { currentConnectRows, withoutSaidLine, useConnectAttention } from "../store/connectAttention";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePageVisible } from "./usePageVisible";
+import { useTeamNames } from "../store/teamNames";
 import { useTiles } from "../store/tileStore";
 import { useBuilder } from "../store/builderStore";
 import { useKanban } from "../store/kanbanStore";
@@ -10,9 +11,12 @@ import { useShownFeed } from "../store/inboxStore";
 import { attentionCounts, waitingSessions, type WaitingSession } from "../lib/needsYou";
 import { useIntake } from "../store/intakeStore";
 import { stoppedIntakes } from "../lib/intakeStopped";
+import { wallCounts } from "../lib/wallWaits";
+import { useWallWaits } from "../store/wallWaits";
 import { usePlannerOf } from "../components/usePlanner";
 import { branchCleanupCounts, useBranchCleanup } from "../store/branchCleanupStore";
 import { usePlanExchange } from "../store/planExchangeStore";
+import { useNotSent } from "../store/notSent";
 import { useTileSeen } from "../store/tileSeenStore";
 import type { InboxFeed } from "../ipc";
 import { foldWaitingIntoCardRows, reconcileFeed } from "../lib/inboxReconcile";
@@ -107,6 +111,8 @@ export function useNeedsYou(now: number): NeedsYou {
   const plans = usePlanExchange((s) => s.open);
   // QoL 1.168 (D7): the tile turns the person has seen.
   const tileSeen = useTileSeen((s) => s.seen);
+  const teamName = useTeamNames();
+  const notSent = useNotSent((s) => s.byTile);
   const live = useMemo(
     () =>
       waitingSessions({
@@ -126,15 +132,20 @@ export function useNeedsYou(now: number): NeedsYou {
         intakesStopped: stoppedIntakes(cardsBy, intakeStops, plannerOf),
         plans: Object.values(plans),
         tileSeen,
+        teamName: (ws, id) => { const t = tilesBy[ws]?.tiles.find((x) => x.id === id); return t ? teamName(t) : null; },
+        notSent,
       }),
-    [tilesBy, builders, trustAsking, sessionBlocks, sentAt, submittedAt, doneAt, selfCheck, doneBusy, cardsBy, now, intakeStops, plannerOf, plans, tileSeen],
+    [tilesBy, builders, trustAsking, sessionBlocks, sentAt, submittedAt, doneAt, selfCheck, doneBusy, cardsBy, now, intakeStops, plannerOf, plans, tileSeen, teamName, notSent],
   );
   // UX P-B Mac walk 2: the cards are presented with this render's live
   // sessions, the ones `live` lists — not the store's, a tick behind — so
   // a session row and its card's rule agree from the first frame.
   const builderWaiting = useStableLiveWaiting(sources.builderWaiting, live);
   const liveCards = useMemo(() => liveInboxCards(sourcesWithLiveWaiting(sources, builderWaiting)), [sources, builderWaiting]);
-  return useMemo(() => {
+  // With the Wall on the number is what waits there (`lib/wallWaits.ts`).
+  const walls = useWallWaits((s) => s.all);
+  const onWall = walls !== null;
+  const its = useMemo(() => {
     // P-A: every count reads the feed as the loaded cards say it.
     const feed = reconcileFeed({
       feed: shownFeed,
@@ -145,10 +156,11 @@ export function useNeedsYou(now: number): NeedsYou {
     });
     // UX P-B Mac walk 1: one card, one row — a waiting Builder's row folds
     // into its card's row when the card speaks for itself.
-    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow), ...unsentRows(unsent, cardsBy)];
-    const { byWorkspace, total, needs } = attentionCounts(feed, waiting, branchCleanupCounts(cleanup));
-    return { waiting, byWorkspace, total, needs, feed, builderWaiting };
-  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow, unsent, verdicts, cardsBy]);
+    const asked = currentConnectRows(connect, connectNow);
+    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...(onWall ? asked : withoutSaidLine(asked, live, feed)), ...unsentRows(unsent, cardsBy)];
+    return { waiting, ...attentionCounts(feed, waiting, branchCleanupCounts(cleanup)), feed, builderWaiting };
+  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow, unsent, verdicts, cardsBy, onWall]);
+  return useMemo(() => (walls ? { ...its, ...wallCounts(walls, its.feed, its.waiting) } : its), [its, walls]);
 }
 
 /** A clock for the attention counts: once a second while the window is on

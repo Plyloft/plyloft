@@ -14,6 +14,7 @@
 //! The lock is acquired at the start of `ship_card`/`ship_audit_force` and
 //! released either on early-error or after the detached install fires.
 
+use crate::copy_git::GitArgs as _;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -62,7 +63,9 @@ impl ShipRegistry {
     pub fn try_acquire(&self, workspace_id: &str) -> Option<ShipLockGuard> {
         let arc = self.in_flight.clone();
         let mut held = arc.lock();
-        if held.contains(workspace_id) {
+        // Read under the lock: an archive looks for a ship after it marks the
+        // project, so one of the two always sees the other.
+        if held.contains(workspace_id) || crate::workspace_archive::is_archived(workspace_id) {
             return None;
         }
         held.insert(workspace_id.to_string());
@@ -70,6 +73,13 @@ impl ShipRegistry {
         Some(ShipLockGuard {
             in_flight: arc,
             workspace_id: workspace_id.to_string(),
+        })
+    }
+
+    /// [`Self::try_acquire`], or why not, in the words the person reads.
+    pub fn hold(&self, workspace_id: &str) -> Result<ShipLockGuard, String> {
+        self.try_acquire(workspace_id).ok_or_else(|| {
+            crate::workspace_archive::must_be_open(workspace_id).err().unwrap_or_else(|| SHIP_BUSY.to_string())
         })
     }
 
@@ -223,7 +233,7 @@ pub(crate) fn release_stop<R: tauri::Runtime>(
         return Err(NOTHING_TO_STOP.to_string());
     };
     if release_pr::unbuilt(&record) {
-        let _guard = ship_registry.try_acquire(workspace_id).ok_or_else(|| SHIP_BUSY.to_string())?;
+        let _guard = ship_registry.hold(workspace_id)?;
         if let Some(root) = workspace_repo_root(app, workspace_id) {
             release_pr::discard_unbuilt(&root, &ws_dir, &record)?;
         } else {
@@ -237,7 +247,7 @@ pub(crate) fn release_stop<R: tauri::Runtime>(
     // the ship lock): GitHub is read first, and a failed turn-off of its
     // auto-merge keeps it. Any other record: Dismiss's, as it is.
     if record.pr.is_some() {
-        let _guard = ship_registry.try_acquire(workspace_id).ok_or_else(|| SHIP_BUSY.to_string())?;
+        let _guard = ship_registry.hold(workspace_id)?;
         let mut record = record;
         record.stop_requested = true;
         return settle_without_press(app, project_config, &ws_dir, kanban, workspace_id, &record);
@@ -547,9 +557,8 @@ pub(crate) fn resolve_workspace_repo_root(cwd: &str) -> Result<PathBuf, String> 
     if !p.is_dir() {
         return Err(format!("workspace cwd does not exist: {cwd}"));
     }
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(&p)
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&p)
         .output()
         .map_err(|e| format!("spawn git rev-parse --show-toplevel: {e}"))?;
     if !output.status.success() {
@@ -1002,9 +1011,8 @@ fn bump_patch(version: &str) -> Option<String> {
 }
 
 fn current_branch(repo_root: &Path) -> Result<String, String> {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(repo_root)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(repo_root)
         .output()
         .map_err(|e| format!("spawn git rev-parse: {e}"))?;
     if !output.status.success() {
@@ -1184,9 +1192,8 @@ pub(crate) fn first_release_as_is(
 /// strict `vX.Y.Z`, never an `-unverified` build (which may sort above it).
 pub(crate) fn latest_release_version(repo_root: &Path, prefix: &str) -> Option<String> {
     let pattern = format!("{prefix}v*");
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(repo_root)
         .args(["tag", "--list", &pattern, "--sort=-v:refname"])
-        .current_dir(repo_root)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -1205,9 +1212,8 @@ pub(crate) fn latest_release_version(repo_root: &Path, prefix: &str) -> Option<S
 /// before.
 fn latest_version_tag(repo_root: &Path, prefix: &str) -> Option<String> {
     let pattern = format!("{prefix}v*");
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(repo_root)
         .args(["tag", "--list", &pattern, "--sort=-v:refname"])
-        .current_dir(repo_root)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -1394,8 +1400,7 @@ pub fn ship_card<R: tauri::Runtime>(
     _coordination: &CoordinationRegistry,
 ) -> Result<ShipResult, ShipError> {
     let _guard = ship_registry
-        .try_acquire(&req.workspace_id)
-        .ok_or_else(|| SHIP_BUSY.to_string())?;
+        .hold(&req.workspace_id)?;
 
     // v1.12.2 (Cycle C): per-workspace project_config drives
     // target_branch / version_files / install_script. Atelier's
@@ -1727,6 +1732,7 @@ pub fn ship_card<R: tauri::Runtime>(
                         // The explicit, `-unverified`-tagged opt-out still
                         // ships only the snapshot.
                         crate::builder::require_at_last_snapshot(&cards[card_idx], &wt_path)?;
+                        crate::copy_git::ship::may_ship(&cards[card_idx], &wt_path)?;
                     } else {
                         use tauri::Manager;
                         let in_flight = app
@@ -1736,8 +1742,9 @@ pub fn ship_card<R: tauri::Runtime>(
                     }
                 } else {
                     let msg = crate::commit_message::wip_subject(&card_title);
-                    commit_card_edits(&wt_path, &msg, &card_title)?;
+                    commit_card_edits(&wt_path, &msg, &cards[card_idx])?;
                 }
+                crate::copy_git::ship::note(kanban, &cards[card_idx], &wt_path);
             }
         }
         if let (Some(wt_path_str), Some(branch)) = (&card_wt, &card_branch) {
@@ -2077,8 +2084,7 @@ pub(crate) fn update_release_pr<R: tauri::Runtime>(
     workspace_id: &str,
 ) -> Result<String, ShipError> {
     let _guard = ship_registry
-        .try_acquire(workspace_id)
-        .ok_or_else(|| SHIP_BUSY.to_string())?;
+        .hold(workspace_id)?;
     load_project_config_for(workspace_id, workspaces, project_config)?;
     let snap = workspaces.snapshot();
     let ws = snap
@@ -2119,7 +2125,7 @@ pub(crate) fn run_release_install(
     workspace_id: &str,
     tag: &str,
 ) -> Result<String, String> {
-    let _guard = ship_registry.try_acquire(workspace_id).ok_or_else(|| SHIP_BUSY.to_string())?;
+    let _guard = ship_registry.hold(workspace_id)?;
     // 1.173.0 (B4): the area the tag is of; the branch its record was built
     // for while the record is there, else the area's.
     let mut config = load_ship_area_for_tag(workspace_id, tag, workspaces, project_config)?.config;
@@ -2211,8 +2217,10 @@ fn worktree_gone_message(title: &str, path: &str) -> String {
 /// commit (a hook, a signing prompt) said in its own words, and edits still
 /// left uncommitted after it said too (as `recovery_flush_and_verify`).
 /// Never a release without the card's edits.
-fn commit_card_edits(wt_path: &Path, msg: &str, title: &str) -> Result<(), String> {
+fn commit_card_edits(wt_path: &Path, msg: &str, card: &KanbanCard) -> Result<(), String> {
+    let title = &card.title;
     crate::worktrees::commit_pending_in_worktree(wt_path, msg)?;
+    crate::copy_git::ship::may_ship(card, wt_path)?;
     if crate::worktrees::worktree_is_dirty(wt_path).unwrap_or(true) {
         // Challenger minor: the paths left, as `git status --porcelain` names them.
         let left = git_capture(wt_path, &["status", "--porcelain", "--untracked-files=all"])
@@ -2236,9 +2244,8 @@ const TAG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// message (and may wait on a signing prompt); Plyloft's tag is never
 /// signed, and the call is bounded like its commits.
 fn make_release_tag(repo_root: &Path, tag: &str) -> Result<(), String> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo_root);
     cmd.args(["-c", "tag.gpgSign=false", "tag", tag])
-        .current_dir(repo_root)
         .env("GIT_TERMINAL_PROMPT", "0");
     crate::worktrees::run_bounded(&mut cmd, "git tag", TAG_TIMEOUT).map(|_| ())
 }
@@ -2376,7 +2383,7 @@ pub(crate) fn blocking_record(
         return Ok(own);
     }
     let repo = crate::shared_config::repository_identity(repo_cwd);
-    for ws in workspaces.snapshot().workspaces {
+    for ws in workspaces.everything().workspaces {
         if ws.id == workspace_id
             || crate::shared_config::repository_identity(Path::new(&ws.cwd)) != repo
         {
@@ -2909,7 +2916,9 @@ fn put_away_worktrees<R: tauri::Runtime>(
             Some(busy.reason)
         } else if head.is_none() || head.as_ref() != record.card_revs.get(&card.id) {
             Some("it has commits made after the release".to_string())
-        } else if crate::worktrees::worktree_is_dirty(&wt).unwrap_or(true) {
+        } else if crate::worktrees::worktree_is_dirty(&wt).unwrap_or(true)
+            || !crate::copy_git::submodules_with_work_only_here(&wt).is_ok_and(|with| with.is_empty())
+        {
             Some("it has uncommitted changes".to_string())
         } else {
             None
@@ -3141,8 +3150,7 @@ pub(crate) fn dismiss_pending_release<R: tauri::Runtime>(
     workspace_id: &str,
 ) -> Result<String, String> {
     let _guard = ship_registry
-        .try_acquire(workspace_id)
-        .ok_or_else(|| SHIP_BUSY.to_string())?;
+        .hold(workspace_id)?;
     let ws_dir = project_config.workspace_dir(workspace_id);
     let mut said = String::new();
     if let Ok(Some(record)) = crate::release_record::load(&ws_dir) {
@@ -3171,10 +3179,9 @@ pub(crate) fn dismiss_pending_release<R: tauri::Runtime>(
 /// caller's scope). `(branch tip, tag present)`.
 fn origin_has(repo_root: &Path, branch: &str, tag: &str) -> Result<(Option<String>, bool), String> {
     let (head, tag_ref) = (format!("refs/heads/{branch}"), format!("refs/tags/{tag}"));
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo_root);
     crate::github_account::apply_to_network_git(&mut cmd, repo_root)?;
     cmd.args(["-c", "credential.interactive=never", "ls-remote", "origin", &head, &tag_ref])
-        .current_dir(repo_root)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .env("LC_ALL", "C");
@@ -3216,8 +3223,7 @@ pub(crate) fn undo_local_release<R: tauri::Runtime>(
     workspace_id: &str,
 ) -> Result<String, String> {
     let _guard = ship_registry
-        .try_acquire(workspace_id)
-        .ok_or_else(|| SHIP_BUSY.to_string())?;
+        .hold(workspace_id)?;
     let snap = workspaces.snapshot();
     let ws = snap
         .workspaces
@@ -3563,8 +3569,7 @@ pub fn ship_batch<R: tauri::Runtime>(
 ) -> Result<ShipResult, ShipError> {
     if req.card_ids.is_empty() {
         let _guard = ship_registry
-            .try_acquire(&req.workspace_id)
-            .ok_or_else(|| SHIP_BUSY.to_string())?;
+            .hold(&req.workspace_id)?;
         return Err("ship_batch requires at least one card_id".to_string().into());
     }
     release_cards(
@@ -3734,8 +3739,7 @@ fn release_cards<R: tauri::Runtime>(
     project_config: &ProjectConfigStore,
 ) -> Result<ShipResult, ShipError> {
     let _guard = ship_registry
-        .try_acquire(&req.workspace_id)
-        .ok_or_else(|| SHIP_BUSY.to_string())?;
+        .hold(&req.workspace_id)?;
     // 1.174.0 (DR2): Stop the release reaches this press through its flag.
     let press = PressStop::begin(&req.workspace_id);
     let mut req = req;
@@ -3988,6 +3992,7 @@ fn release_cards<R: tauri::Runtime>(
                 if wt.exists() {
                     let checked = if matches!(card.verify_status, VerifyStatus::Skipped) {
                         crate::builder::require_at_last_snapshot(card, &wt)
+                            .and_then(|_| crate::copy_git::ship::may_ship(card, &wt))
                     } else {
                         use tauri::Manager;
                         let in_flight = app
@@ -4136,8 +4141,9 @@ fn release_cards<R: tauri::Runtime>(
                     // nothing into its open session's tree.
                     if card.builder.is_none() {
                         let msg = crate::commit_message::wip_subject(&card.title);
-                        commit_card_edits(&wt_path, &msg, &card.title)?;
+                        commit_card_edits(&wt_path, &msg, card)?;
                     }
+                    crate::copy_git::ship::note(kanban, card, &wt_path);
                     // v1.31.0 (Phase 3): skip when already landed by card_ship.
                     let publish = crate::builder::publish_rev(card, &branch);
                     if let Some(rev) = resolve_commit(&repo_root, &publish) {
@@ -4418,9 +4424,8 @@ fn stage_release_commit(
             git_run(repo_root, &args)?;
         }
     }
-    let staged = crate::platform::git_command()
-        .args(["diff", "--cached", "--quiet"])
-        .current_dir(repo_root)
+    let staged = crate::platform::git_command(repo_root)
+        .git_args(["diff", "--cached", "--quiet"])
         .status()
         .map_err(|e| format!("spawn git diff --cached: {e}"))?;
     match staged.code() {
@@ -4674,10 +4679,9 @@ impl FolderStart {
         let index = PathBuf::from(git_dir.trim()).join("plyloft-kept-index");
         let _ = std::fs::remove_file(&index);
         let with_index = |args: &[&str]| -> Result<String, String> {
-            let out = crate::platform::git_command()
-                .args(args)
+            let out = crate::platform::git_command(repo_root)
+                .git_args(args)
                 .env("GIT_INDEX_FILE", &index)
-                .current_dir(repo_root)
                 .output()
                 .map_err(|e| format!("spawn git {}: {e}", args.join(" ")))?;
             if !out.status.success() {
@@ -4712,10 +4716,9 @@ impl FolderStart {
 /// `paths` NUL-separated on stdin.
 fn update_index_stdin(repo_root: &Path, index: &Path, paths: &[&str]) -> Result<(), String> {
     use std::io::Write;
-    let mut child = crate::platform::git_command()
+    let mut child = crate::platform::git_command(repo_root)
         .args(["update-index", "--add", "--remove", "-z", "--stdin"])
         .env("GIT_INDEX_FILE", index)
-        .current_dir(repo_root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -4816,14 +4819,13 @@ impl ReleaseStop {
 /// `merge_base` for a skill card's own change. `None` when git can't say
 /// (before 2.38, or `--merge-base` before 2.40).
 fn merges_alone(repo_root: &Path, onto: &str, publish: &str, merge_base: Option<&str>) -> Option<bool> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo_root);
     cmd.args(["merge-tree", "--write-tree", "--quiet"]);
     if let Some(base) = merge_base {
         cmd.arg(format!("--merge-base={base}"));
     }
     let out = cmd
         .args([onto, publish])
-        .current_dir(repo_root)
         .stdin(std::process::Stdio::null())
         .output()
         .ok()?;
@@ -4846,9 +4848,8 @@ pub(crate) const BATCH_STEP_PREFIX: &str = "Plyloft: Ship batch, ";
 /// puts the folder back past it. Returns the paths it changed; `None` when the
 /// squash staged nothing.
 fn commit_batch_step(repo_root: &Path, title: &str) -> Result<Option<(String, Vec<String>)>, String> {
-    let staged = crate::platform::git_command()
-        .args(["diff", "--cached", "--quiet"])
-        .current_dir(repo_root)
+    let staged = crate::platform::git_command(repo_root)
+        .git_args(["diff", "--cached", "--quiet"])
         .status()
         .map_err(|e| format!("spawn git diff --cached: {e}"))?;
     match staged.code() {
@@ -5173,10 +5174,9 @@ fn require_version_files_tracked(repo_root: &Path, config: &ProjectConfig) -> Re
         }
         // Exit 1 (with `--error-unmatch`) is "not tracked"; `:(literal)`
         // keeps a path with glob characters from matching other files.
-        let tracked = crate::platform::git_command()
+        let tracked = crate::platform::git_command(repo_root)
             .args(["ls-files", "--error-unmatch", "--"])
             .arg(format!(":(literal){}", entry.path))
-            .current_dir(repo_root)
             .output()
             .map_err(|e| format!("spawn git ls-files: {e}"))?;
         if !tracked.status.success() {
@@ -5205,9 +5205,8 @@ fn is_valid_version(v: &str) -> bool {
 
 /// `tag` is already made here (`areas::tag_for`: `vX.Y.Z` without areas).
 fn tag_exists(repo_root: &Path, tag: &str) -> Result<bool, String> {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(repo_root)
         .args(["tag", "-l", tag])
-        .current_dir(repo_root)
         .output()
         .map_err(|e| format!("spawn git tag -l: {e}"))?;
     if !output.status.success() {
@@ -5579,9 +5578,8 @@ fn worktree_changes(card: &KanbanCard, base: &str, verified: bool) -> bool {
     if !wt_path.is_dir() {
         return false;
     }
-    if let Ok(out) = crate::platform::git_command()
-        .args(["status", "--porcelain"])
-        .current_dir(wt_path)
+    if let Ok(out) = crate::platform::git_command(wt_path)
+        .git_args(["status", "--porcelain"])
         .output()
     {
         if out.status.success() && !out.stdout.iter().all(|b| b.is_ascii_whitespace()) {
@@ -5598,9 +5596,8 @@ fn worktree_changes(card: &KanbanCard, base: &str, verified: bool) -> bool {
     }
     .map(|b| b.commit)
     .unwrap_or_else(|| base.to_string());
-    if let Ok(out) = crate::platform::git_command()
-        .args(["diff", "--name-only", &format!("{fork}...{branch}")])
-        .current_dir(wt_path)
+    if let Ok(out) = crate::platform::git_command(wt_path)
+        .git_args(["diff", "--name-only", &format!("{fork}...{branch}")])
         .output()
     {
         if out.status.success() && !out.stdout.iter().all(|b| b.is_ascii_whitespace()) {
@@ -6317,7 +6314,7 @@ version = "0.5.0"
         let tmp = tempdir().unwrap();
         let repo = tmp.path();
         let git = |args: &[&str]| {
-            let ok = crate::platform::git_command().args(args).current_dir(repo).status().unwrap();
+            let ok = crate::platform::git_command(repo).args(args).status().unwrap();
             assert!(ok.success(), "git {args:?}");
         };
         git(&["init", "-q", "-b", "main"]);
@@ -6440,7 +6437,7 @@ version = "0.5.0"
         let tmp = tempdir().unwrap();
         let repo = tmp.path();
         let git = |args: &[&str]| {
-            let ok = crate::platform::git_command().args(args).current_dir(repo).status().unwrap();
+            let ok = crate::platform::git_command(repo).args(args).status().unwrap();
             assert!(ok.success(), "git {args:?}");
         };
         git(&["init", "-q", "-b", "trunk"]);
@@ -6925,6 +6922,7 @@ version = "0.5.0"
             builder_vendor_pref: None,
             builder_permissions: None,
             models: None,
+            accounts: None,
             model_retries: Vec::new(),
             worktree_setup: None,
             checks_hold: None,
@@ -6933,6 +6931,7 @@ version = "0.5.0"
             line_comments: Vec::new(),
             branch_cleanup: None,
             kept_copy: None,
+            submodules_unread: None,
             follows_up: None,
             followed_up_by: Vec::new(),
             pr_review: None,

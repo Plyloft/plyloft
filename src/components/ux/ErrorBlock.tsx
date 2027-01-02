@@ -4,6 +4,7 @@ import { CBtn } from "../ui/primitives";
 import { errorForMachine, type UxError, type UxErrorAction } from "../../lib/uxError";
 import { cliRepairActionTool, withCliRepair } from "../../lib/cliNotStarting";
 import { openRepair } from "../../lib/openRepair";
+import { restoreLinkCopy, restoreTheLink, withRestoreLink } from "../../lib/copyLink";
 
 /**
  * UX language card 7 (GH #102; BOARDS.md §5 "The error shape", PATTERNS.md §4):
@@ -70,13 +71,16 @@ export function ErrorBlock({
   // error; Details stay verbatim.
   // 1.176.0 R7: a Claude or Codex that is installed but doesn't start, as
   // the cause: its sentence and Repair, which the block answers itself.
-  const error = errorForMachine(withCliRepair(given));
+  const error = errorForMachine(withRestoreLink(withCliRepair(given)));
   const press = (id: string) => {
     const tool = cliRepairActionTool(id);
+    const copy = restoreLinkCopy(id);
     if (tool) void openRepair(tool);
+    else if (copy) void restoreTheLink(copy);
     else onAction?.(id);
   };
-  const repairs = error.actions.some((a) => cliRepairActionTool(a.id));
+  const itself = (id: string) => cliRepairActionTool(id) != null || restoreLinkCopy(id) != null;
+  const repairs = error.actions.some((a) => itself(a.id));
   const titleId = useId();
   const working = busy != null;
   const output = useRef<HTMLPreElement | null>(null);
@@ -105,7 +109,7 @@ export function ErrorBlock({
       {(onAction || repairs) && error.actions.length > 0 && (
         <div className="ux-error-actions">
           {error.actions.slice(0, 2)
-            .filter((action) => onAction || cliRepairActionTool(action.id))
+            .filter((action) => onAction || itself(action.id))
             .map((action) => (
               <Way
                 key={action.id}

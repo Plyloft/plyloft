@@ -21,6 +21,8 @@ import { useKanban } from "../store/kanbanStore";
 import { useUi } from "../store/uiStore";
 import { pushToast } from "../store/toastStore";
 import { reviewMetTrustQuestion } from "../lib/claudeReviewTrust";
+import { reviewMetLimit, reviewTrust, reviewWaitsForAccount } from "../lib/cardAccounts";
+import { reviewWayOn, useCardAccounts } from "./CardAccountAsk";
 import { cardHasNoChecks } from "../lib/checksWords";
 import { confirmSheet } from "../store/confirmStore";
 import { showPlanRefusal } from "../store/planPrompts";
@@ -134,7 +136,10 @@ function PrReviewPanelOf({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws, card.id, open]);
 
+  const waitsForAccount = open && (reviewWaitsForAccount(card.builder?.review) || reviewMetLimit(card.builder?.review));
+  const accounts = useCardAccounts(card, [{ role: "challenger", vendor: "claude" }], waitsForAccount);
   if (!pr) return null;
+  const reviewWay = waitsForAccount ? reviewWayOn(card, accounts) : null;
   const offer = reviewOffer(card);
   const press = reviewPressLabel(offer, card);
   const label = prReviewLabel(card) ?? "";
@@ -331,11 +336,13 @@ function PrReviewPanelOf({
   if (press) {
     presses.push({
       key: "review",
-      label: busy === "review" ? "Starting…" : press,
+      label: busy === "review" ? "Starting…" : (reviewWay?.label ?? press),
       forward: true,
       disabled: busy !== null,
       data: "data-ply-pr-review-press",
-      act: () => void run("review", () => prReviewStart(ws, card.id), "The review didn't start"),
+      act: () => void run("review", async () => {
+        if (!reviewWay || (await reviewWay.act())) await prReviewStart(ws, card.id);
+      }, "The review didn't start"),
     });
   }
   if (push && pushWaits && !mergeWaits) {
@@ -447,7 +454,7 @@ function PrReviewPanelOf({
 
   return (
     <section className="ux-card-section ux-card-pr-review" aria-label="Pull request review" data-ply-pr-review={offer ?? ""}>
-      <Callout kind="now" state={dot} live={offer === "running"} title={label} text={reviewSentence(card)} actions={actions} />
+      <Callout kind="now" state={dot} live={offer === "running"} title={label} text={reviewWay?.words ?? reviewSentence(card)} actions={actions} />
       <p className="ux-card-muted" data-ply-pr-review-line="">
         Pull request {prLine(pr)}
         {pr.title ? ` · ${pr.title}` : ""} · Reviewer: {who}
@@ -501,7 +508,7 @@ function PrReviewPanelOf({
         />
       )}
       {reviewMetTrustQuestion(card.builder?.review) && (
-        <ClaudeReviewTrustStep refused workspaceId={ws} density="dense" />
+        <ClaudeReviewTrustStep refused {...reviewTrust(card)} density="dense" />
       )}
       {review?.status === "done" && <ChallengerFindings card={card} review={review} />}
       {review?.status === "done" && review.excerpt && (

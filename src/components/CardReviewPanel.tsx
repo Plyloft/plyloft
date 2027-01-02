@@ -71,6 +71,7 @@ import { GlossaryText } from "./GlossaryText";
 import { GLOSSARY } from "../lib/glossary";
 import { targetHere } from "../lib/worktreeBase";
 import { pushErrorToast } from "../lib/errorToast";
+import { noCorrection } from "../lib/noCorrection";
 
 /**
  * v1.31.0 (Cycle 1 — Review surface): interactive post-swarm review for a
@@ -1045,6 +1046,7 @@ function ReviewHunk({
       {composer}
       {verdict?.status === "rejected" && (
         <textarea
+          {...noCorrection}
           className="card-review-feedback"
           placeholder="What should the follow-up swarm change here?"
           value={verdict.feedback}

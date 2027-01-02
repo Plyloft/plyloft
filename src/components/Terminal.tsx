@@ -23,6 +23,7 @@ import { useColorScheme } from "../hooks/useColorScheme";
 import { useSettings } from "../store/settingsStore";
 import { zoomKeyAction } from "../lib/textSize";
 import { textSizeNow, useTextSize, zoomText } from "../store/textZoomStore";
+import { useWallPlace } from "../hooks/useWallPlace";
 import { REFIT_AFTER_SIZE_MS, followScreenReader, trailing } from "./terminalReading";
 import { ptyIdFor, useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
@@ -74,6 +75,7 @@ import { compareClock } from "../lib/compareClock";
 import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
+import { askTarget } from "../store/wallAsk";
 import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
@@ -119,7 +121,8 @@ import {
 import { isWindows } from "../lib/platform";
 import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
 import { tellInputFull } from "../lib/ptyInputFull";
-import { fitGrid, gridFor } from "../lib/gpuGrid";
+import { noteWallRoom, useWallOpen } from "../store/wallOpen";
+import { fitGrid, gpuCell, gridFor, onEachPixelRatio } from "../lib/gpuGrid";
 import { gridSender } from "../lib/builderResize";
 import { keySeen } from "../lib/codexPermission";
 import { ptyWriteSeen } from "../lib/ptyOwnWrite";
@@ -141,6 +144,7 @@ import {
 import { Icon } from "./ux";
 import { installTerminalLinks } from "./terminalLinkProvider";
 import { terminalFailureLines } from "../lib/plainError";
+import { offerRestoreLink } from "../lib/copyLink";
 import "./terminals.css";
 
 // v0.10.0 Command Blocks: one shell command from prompt → exec → exit, read
@@ -230,6 +234,31 @@ function logDictationRefusal(message: string, rows: readonly string[]): void {
   logInfo(`${message}\n${body}`).catch(() => {});
 }
 
+/** How long a window being resized rests before the chat in front on the Wall
+ *  tells its program. */
+const WALL_RESIZE_MS = 150;
+
+/** None where they can't be read: that never keeps WebGL from loading. */
+const canvasesOf = (term: XTerm): HTMLCanvasElement[] => [...(term.element?.querySelectorAll?.("canvas") ?? [])];
+
+/** Gives back what a disposed WebGL addon drew on. xterm only takes its
+ *  canvases off the page, and WebKit keeps up to 16 such contexts alive, each
+ *  as large as its tile. Only after the dispose: until then xterm listens to
+ *  the canvas, and would take this for a lost GPU. */
+function freeCanvases(canvases: readonly HTMLCanvasElement[]): void {
+  for (const canvas of canvases) {
+    try {
+      // Null for the addon's 2D one.
+      const gl = canvas.getContext("webgl2") as WebGL2RenderingContext | null;
+      if (gl && !gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch {
+      // The browser gives it back later, by itself.
+    }
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 /** Whether WebGL loaded the last time a tile asked: a new tile's grid. */
 let webglWorks = true;
 
@@ -274,12 +303,16 @@ export function Terminal({
   const accent = useSettings((s) => s.settings.appearance.accent);
   // v1.63.0: primitive selector (PATTERNS-safe) — true when this terminal's
   // workspace is the active one, or when no workspaceId was provided.
-  const wsActive = useWorkspaces((s) =>
+  // Card 2.2: on the Wall, only those in front.
+  const wsShown = useWorkspaces((s) =>
     workspaceId ? s.activeId === workspaceId : true,
   );
-  // Mirrors termRef as state so the WebGL effect re-binds when the terminal
-  // instance is recreated (cmd/cwd change re-runs the main effect).
-  const [termInst, setTermInst] = useState<XTerm | null>(null);
+  const place = useWallPlace(workspaceId, tileId);
+  const wsActive = wsShown && place !== "parked";
+  // In front on the Wall it follows the window once that rests: null
+  // elsewhere, else when it was opened.
+  const inFrontSince = useRef<number | null>(null);
+  const dropWallRefit = useRef<(() => void) | null>(null);
   // Set by the main effect once the PTY is up: refits the tile when the
   // renderer's cell width changed under it (the WebGL addon floors the
   // device char width, the DOM renderer does not: 7.5 against 7.83 px at
@@ -287,6 +320,20 @@ export function Terminal({
   // renderer's cells, stayed until a layout change: the 2026-10-20 Mac walk's
   // first shell tile got 120 columns where 125 fit, ~40 px short.
   const refitOnRendererChange = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    inFrontSince.current = place === "front" ? Date.now() : null;
+    if (place !== "front") return;
+    // A size it left before telling it is looked at again here.
+    const settled = setTimeout(() => refitOnRendererChange.current?.(), WALL_RESIZE_MS);
+    return () => {
+      clearTimeout(settled);
+      // Put aside while the window moved: that size is nobody's.
+      dropWallRefit.current?.();
+    };
+  }, [place]);
+  // Mirrors termRef as state so the WebGL effect re-binds when the terminal
+  // instance is recreated (cmd/cwd change re-runs the main effect).
+  const [termInst, setTermInst] = useState<XTerm | null>(null);
   // Its grid is WebGL's also while the DOM renderer draws it (lib/gpuGrid).
   const gpu = useRef(webglWorks);
   // QoL 1.168 (D3): Settings › Scrollback, on open tiles too — xterm takes
@@ -310,6 +357,15 @@ export function Terminal({
     sizeRefit.current ??= trailing(() => refitOnRendererChange.current?.(), REFIT_AFTER_SIZE_MS);
     sizeRefit.current.run();
   }, [termInst, textPx, wsActive]);
+  // Card 2.3: how many chats have room on the Wall goes by a character's size.
+  // Only those in front say it: the parked ones keep the text size they had.
+  useEffect(() => {
+    if (place !== "front" || !termInst) return;
+    return onEachPixelRatio(() => {
+      const cell = gpuCell(termInst);
+      if (cell) noteWallRoom({ cell });
+    });
+  }, [place, termInst, textPx]);
   useEffect(() => () => sizeRefit.current?.cancel(), []);
   const commandBlocksEnabled = useSettings(
     (s) => s.settings.behavior.commandBlocksEnabled,
@@ -374,7 +430,7 @@ export function Terminal({
     // in the output are links (one click from 1.180.1; a path opens in the
     // reading panel beside the tiles). A tile only: it knows its workspace
     // and folder.
-    const links = workspaceId && cwd ? installTerminalLinks(term, () => ({ workspaceId, cwd })) : null;
+    const links = workspaceId && cwd ? installTerminalLinks(term, () => ({ workspaceId, cwd, tileId })) : null;
     fitGrid(term, fit, gpu.current);
     setTermInst(term);
 
@@ -395,11 +451,13 @@ export function Terminal({
     // only output that changed what the tile shows and was not its own
     // resize redraw — a focus change's re-sent modes, a repaint of the same
     // screen, never restart it. Claude and Codex tiles only, and only while
-    // Compare is on in the workspace: it reads the screen at every drawn
+    // Compare is on in the workspace or the chat is open on the Wall: it reads the screen at every drawn
     // batch. On Windows the tile's own stamp reads it anyway.
     const compareClocks = screenTileId && cliVendorOf(vendorCmd) ? compareClock(() => screenRows(term).join("\n")) : null;
     const keepCompareClocks = () => {
-      const on = byScreen || !workspaceId || useCompare.getState().byWorkspace[workspaceId]?.on === true;
+      const on = byScreen || !workspaceId || useCompare.getState().byWorkspace[workspaceId]?.on === true ||
+        // A message written in its chat waits for the keys typed here to be drawn.
+        useWallOpen.getState().byWorkspace[workspaceId]?.includes(screenTileId!) === true;
       compareClocks?.keep(on, lastDataStamp);
     };
     // Scrolled while a batch was parsed: real output even when the screen it
@@ -564,7 +622,9 @@ export function Terminal({
       const formId = terminalFormShortcut(e);
       // 1.179.0: with two pairs, only inside a paired place (the tile with
       // the keyboard is this one); outside both it stays the program's.
+      // On the Wall it is its chat's, while there is something to ask about.
       if (formId && (formId !== "comparePass" ||
+          (workspaceId && effectiveCenterMode(useUi.getState().centerMode, workspaceId) === "wall" && askTarget(workspaceId) !== null) ||
           (workspaceId &&
             useCompare.getState().byWorkspace[workspaceId]?.on &&
             effectiveCenterMode(useUi.getState().centerMode, workspaceId) === "terminals" &&
@@ -618,6 +678,9 @@ export function Terminal({
     let unlistenExit: UnlistenFn | null = null;
     let dataDisposable: ReturnType<typeof term.onData> | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    const wallRefit = trailing(() => refitNow?.(), WALL_RESIZE_MS);
+    dropWallRefit.current = () => wallRefit.cancel();
+    let refitNow: (() => void) | null = null;
     let cancelled = false;
 
     // v1.34.0 "wants you": debounced prompt-box scan. The PTY data event
@@ -657,6 +720,7 @@ export function Terminal({
     let sentSinceSpawn = false;
     keepCompareClocks();
     const unsubCompare = compareClocks ? useCompare.subscribe(keepCompareClocks) : null;
+    const unsubWall = compareClocks ? useWallOpen.subscribe(keepCompareClocks) : null;
     const unregisterScreen =
       screenTileId && vendor
         ? registerTileScreen(screenTileId, () => {
@@ -667,6 +731,7 @@ export function Terminal({
               viewingUsage: weekly?.open() && weekly.viewing(rows, weeklyAccount(), Date.now()) &&
                 !usageBlocked(readinessProbe(vendor, rows)),
               overlay: vendor === "codex" && codexOverlayOpen(settledTail(rows, 20).join("\n")),
+              startScreen: vendor === "codex" && codexFacts().start,
               lastOutputAt: lastDataStamp > 0 ? lastDataStamp : null,
               lastWorkOutputAt: compareClocks?.workAt(lastDataStamp) ?? null,
               lastDrawnAt: compareClocks?.drawnAt() ?? null,
@@ -692,10 +757,13 @@ export function Terminal({
     const PROMPT_BOX_TAIL_ROWS = 20;
     let renaming = false;
     let inputRevision = 0;
-    const noteCodexScreen = (id: string) => {
+    const codexFacts = () => {
       const buf = term.buffer.active;
+      return codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
+    };
+    const noteCodexScreen = (id: string) => {
       const before = useTiles.getState().getTileByPtyId(id)?.codexChange;
-      const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
+      const f = codexFacts();
       useTiles.getState().markCodexScreen(id, f.turn, f.start);
       const tile = useTiles.getState().getTileByPtyId(id);
       if (before !== tile?.codexChange) notifyCodexChange(id);
@@ -905,6 +973,11 @@ export function Terminal({
         if (!now && !menuOnRows) useTiles.getState().markMenu(ptyId, false);
       },
     });
+    /** From the Wall, which doesn't pass through this terminal's keys. */
+    const sentFromElsewhere = (id: string) => {
+      const tile = useTiles.getState().getTileByPtyId(id);
+      return tile?.submittedAt !== undefined && tile.submittedAt >= tile.startedAt;
+    };
     const scanReadiness = async () => {
       const id = ptyId;
       if (!id || !readinessKind) return;
@@ -950,7 +1023,7 @@ export function Terminal({
           if (!menuDrawn(visibleRows)) useTiles.getState().markMenu(id, false);
         }
         ({ idle, status, signature, waiting, background, running } = probe);
-        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
+        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn || sentFromElsewhere(id), rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
       const scannedAt = Date.now();
       scanMemory = foldScan(scanMemory, {
@@ -1262,6 +1335,7 @@ export function Terminal({
             // ignore transient resize errors
           }
         };
+        refitNow = refit;
         if (!cancelled) {
           // The renderer swap (the WebGL effect below) changes the cell
           // width with no resize of the pane: refit then (when the size
@@ -1274,7 +1348,12 @@ export function Terminal({
           };
         }
         if (containerRef.current) {
-          resizeObserver = new ResizeObserver(refit);
+          resizeObserver = new ResizeObserver(() => {
+            const since = inFrontSince.current;
+            // As it opens, its size at once.
+            if (since === null || Date.now() - since < WALL_RESIZE_MS) return refit();
+            wallRefit.run();
+          });
           resizeObserver.observe(containerRef.current);
         }
       } catch (e) {
@@ -1296,6 +1375,7 @@ export function Terminal({
           terminalWayOn(failed),
         ))
           term.writeln(line);
+        offerRestoreLink("This session didn't start", e);
         if (failed && !ptyId && onStartFailed) onStartFailed(failed);
         // No PTY means no exit event will ever come: the tile ends here, as a
         // crash, instead of counting "Working" for a process that never ran.
@@ -1317,6 +1397,7 @@ export function Terminal({
       unregisterSettle?.();
       unregisterQuestion?.();
       unsubCompare?.();
+      unsubWall?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       unsubPendingRename();
@@ -1330,6 +1411,7 @@ export function Terminal({
       stopData?.();
       stopExit?.();
       if (resizeObserver) resizeObserver.disconnect();
+      wallRefit.cancel();
       // Also after its program ended: Connect forgets a chat's links here.
       // Asked for and not answered yet: it is still being prepared, and
       // starts nothing once it is closed (`pty_prepare.rs`).
@@ -1369,6 +1451,19 @@ export function Terminal({
     const term = termInst;
     if (!term || !wsActive) return;
     let addon: WebglAddon | null = null;
+    let drawnOn: HTMLCanvasElement[] = [];
+    const letGo = () => {
+      if (!addon) return;
+      const its = addon;
+      addon = null;
+      try {
+        its.dispose();
+      } catch {
+        // already disposed (term.dispose) — ignore
+      }
+      freeCanvases(drawnOn);
+      drawnOn = [];
+    };
     let cancelled = false;
     // Tier-4 fix: defer context creation off the activation critical path.
     // Creating N WebGL contexts synchronously on workspace switch stalled
@@ -1380,18 +1475,18 @@ export function Terminal({
       try {
         const candidate = new WebglAddon();
         candidate.onContextLoss(() => {
-          try {
-            candidate.dispose();
-          } catch {
-            // ignore
-          }
-          addon = null;
+          // One let go already has nothing to lose.
+          if (addon !== candidate) return;
+          letGo();
           // Back on the DOM renderer until WebGL loads again: its cells.
           gpu.current = false;
           refitOnRendererChange.current?.();
         });
+        // Kept from here: a term.dispose takes them out of the page first.
+        const before = new Set(canvasesOf(term));
         term.loadAddon(candidate);
         addon = candidate;
+        drawnOn = canvasesOf(term).filter((c) => !before.has(c));
         gpu.current = webglWorks = true;
         // Not on the dispose below (a workspace switched away): the tile is
         // hidden then, and a PTY resize there would make every switch redraw
@@ -1407,12 +1502,7 @@ export function Terminal({
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      try {
-        addon?.dispose();
-      } catch {
-        // already disposed (context loss or term.dispose) — ignore
-      }
-      addon = null;
+      letGo();
     };
   }, [termInst, wsActive]);
 

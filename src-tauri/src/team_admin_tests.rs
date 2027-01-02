@@ -423,9 +423,8 @@ fn a_team_name_with_control_characters_is_refused() {
 // ── Create team: against a real git ─────────────────────────────────
 
 fn git(dir: &Path, args: &[&str]) {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "Plyloft Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
         .env("GIT_COMMITTER_NAME", "Plyloft Test")
@@ -440,9 +439,8 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn capture(dir: &Path, args: &[&str]) -> String {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .unwrap();
     assert!(output.status.success(), "git {args:?}");
@@ -500,9 +498,8 @@ fn origin_says(url: &'static str) -> impl Fn(&Path) -> Option<String> {
 
 /// The real thing, for the paths where no clone exists to ask about.
 fn origin_of(dir: &Path) -> Option<String> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(["remote", "get-url", "origin"])
-        .current_dir(dir)
         .output()
         .ok()?;
     let url = String::from_utf8_lossy(&out.stdout).trim().to_string();

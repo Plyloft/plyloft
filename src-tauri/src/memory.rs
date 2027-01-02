@@ -617,9 +617,8 @@ fn is_legacy_publish_temp(name: &str) -> bool {
 /// The names of the files directly in `dir` that git tracks. An empty set when
 /// `dir` is not in a git work tree; `None` when git cannot be asked or fails.
 fn tracked_names(dir: &Path) -> Option<std::collections::HashSet<String>> {
-    let inside = crate::platform::git_command()
+    let inside = crate::platform::git_command(dir)
         .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(dir)
         // The "not a git repository" test below reads git's own words.
         .env("LC_ALL", "C")
         .output()
@@ -636,9 +635,8 @@ fn tracked_names(dir: &Path) -> Option<std::collections::HashSet<String>> {
         // Inside `.git` itself, or a bare repository: leave it alone.
         return None;
     }
-    let listed = crate::platform::git_command()
+    let listed = crate::platform::git_command(dir)
         .args(["ls-files", "-z", "--", "."])
-        .current_dir(dir)
         .env("LC_ALL", "C")
         .output()
         .ok()?;
@@ -2092,10 +2090,9 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(["-c", "commit.gpgsign=false"])
             .args(args)
-            .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "Plyloft Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Plyloft Test")
