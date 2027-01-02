@@ -19,6 +19,7 @@
 //! whenever they like, with nothing in between to reset, so they keep
 //! their own `target/`.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -385,11 +386,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
 fn cargo_manifests(repo_root: &Path) -> Vec<PathBuf> {
     // `--recurse-submodules` can't be combined with `--others`: two lists.
     let list = |args: &[&str]| {
-        crate::platform::git_command()
+        crate::platform::git_command(repo_root)
             .args(["ls-files", "-z"])
-            .args(args)
+            .git_args(args)
             .args(["--", "*Cargo.toml"])
-            .current_dir(repo_root)
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -672,7 +672,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 

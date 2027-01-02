@@ -98,6 +98,12 @@ export function syncedWarning(by: SyncedBy): string {
     : "Folders synced by OneDrive can corrupt Git projects. Choose a folder outside it.";
 }
 
+/** The same, of a folder that is already open. */
+export function syncedHere(by: SyncedBy): string {
+  const it = by === "icloud" ? "iCloud" : "OneDrive";
+  return `${it} syncs this folder, which can damage Git's files. A folder outside ${it} is safer.`;
+}
+
 /** "Plyloft found 6 projects here." — only when there are some. */
 export function foundProjectsLine(projects: number): string | null {
   if (projects <= 0) return null;

@@ -145,7 +145,10 @@ export function useMacSettings(): MacSettings {
         // what was there and what landed are the backend's, read under its
         // lock — a value Plyloft wrote after this window's copy included, and
         // the Undo puts that back too.
-        ({ before, saved } = await resetSettings((latest) => resetPage(latest, page), paths));
+        ({ before, saved } = await resetSettings(
+          (latest) => resetPage(latest, page),
+          paths,
+        ));
       } catch (e) {
         pushErrorToast("Couldn't put this page back to how Plyloft ships", e);
         return false;

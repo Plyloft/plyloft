@@ -17,7 +17,7 @@ import { CBtn, Details, Row } from "./ux";
  * system's settings when turned off, else a test. In Setup's Your AI step
  * and in Settings › Claude and Codex › Notifications.
  */
-export function NotificationAccessRow() {
+export function NotificationAccessRow({ onlyBlocked = false }: { onlyBlocked?: boolean } = {}) {
   const windows = isWindows();
   const [access, setAccessState] = useState<NotificationAccess | null>(null);
   const setAccess = useCallback((a: NotificationAccess | null) => {
@@ -78,6 +78,8 @@ export function NotificationAccessRow() {
       })
       .finally(() => setBusy(false));
   };
+
+  if (onlyBlocked && access !== "denied") return null;
 
   return (
     <>

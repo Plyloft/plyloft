@@ -1,5 +1,5 @@
 import { showBackendText } from "../lib/backendMarks";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   onPlanMessages,
   onPlanState,
@@ -13,6 +13,7 @@ import {
 import { attachmentFacts, attachmentLabels, chatVendorName } from "../lib/chatView";
 import { isFolderTrustRefusal } from "../lib/claudeReviewTrust";
 import {
+  activeRole,
   anotherRound,
   CODEX_NO_TERMINAL,
   codexTurnRunning,
@@ -29,11 +30,14 @@ import {
   replaceConfirmNeeded,
   showTerminalLane,
 } from "../lib/planExchangeView";
-import { twoAisBlocker, vendorReadiness } from "../lib/vendorReadiness";
+import { twoAisBlocker, twoAisLineup, vendorReadiness } from "../lib/vendorReadiness";
 import { chatKey, useChat } from "../store/chatStore";
 import { confirmSheet } from "../store/confirmStore";
 import { useDoctor } from "../store/doctorStore";
+import { cardPick, namedOn } from "../lib/cardAccounts";
+import { cardInWorkspace } from "../lib/cardClaim";
 import { useKanban } from "../store/kanbanStore";
+import { CardAccountAsk, useCardAccounts } from "./CardAccountAsk";
 import { formRequestFresh, usePlanExchange } from "../store/planExchangeStore";
 import { ChatItem } from "./ChatThread";
 import { ChatTerminal } from "./ChatTerminal";
@@ -42,6 +46,7 @@ import { MarkdownText } from "./MarkdownText";
 import { Callout, CBtn, FailureText } from "./ux";
 import { failureWith } from "../lib/plainError";
 import type { Failure } from "../lib/failure";
+import { noCorrection } from "../lib/noCorrection";
 
 /** What the card page tells the Plan mode. */
 export type PlanContext = {
@@ -87,6 +92,15 @@ export function PlanExchangePanel({
   const current = snapshot?.current ?? null;
   const attachments = useChat((s) => s.byKey[key]?.attachments ?? EMPTY_ATTACHMENTS);
   const readiness = vendorReadiness(useDoctor((s) => s.report));
+  // The one that proposes is on the Builder's account of this card, the one
+  // that critiques on the Reviewer's.
+  const card = useKanban((s) => cardInWorkspace(s.byWorkspace, workspaceId, cardId));
+  const lineup = twoAisLineup(context.preferred, readiness);
+  const accounts = useCardAccounts(
+    card,
+    lineup ? [{ role: "builder", vendor: lineup.proposer }, { role: "challenger", vendor: lineup.critic }] : [],
+    Boolean(view?.loaded) && !current,
+  );
   // QoL 1.168 block 8 (A5): plain words, the raw text behind Details.
   const [error, setError] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
@@ -200,7 +214,9 @@ export function PlanExchangePanel({
           attachments={attachments}
           chatVendor={chatVendor}
           blocker={twoAisBlocker(readiness) ?? context.heldReason ?? (snapshot?.runningElsewhere ? `Two AIs are planning "${snapshot.runningElsewhere}" now. Try again when they finish.` : null)}
-          line={lineupLine(context.preferred, readiness)}
+          line={lineupLine(context.preferred, readiness, 2, (vendor, role) => namedOn(accounts.rows, card, vendor, role))}
+          ask={card && accounts.question ? <CardAccountAsk card={card} question={accounts.question} /> : null}
+          said={accounts.said}
           busy={busy}
           starting={starting}
           onStart={(ask, ids) => {
@@ -223,6 +239,8 @@ function StartForm({
   chatVendor,
   blocker,
   line,
+  ask: accountAsk,
+  said,
   busy,
   starting,
   onStart,
@@ -234,6 +252,10 @@ function StartForm({
   chatVendor: ChatVendor;
   blocker: string | null;
   line: string | null;
+  /** An account of the two to settle before Start. */
+  ask: ReactNode;
+  /** Limits that stop nothing. */
+  said: readonly string[];
   busy: boolean;
   starting: boolean;
   onStart: (ask: string, attachmentIds: string[]) => void;
@@ -255,7 +277,7 @@ function StartForm({
       aria-label={PLAN_TWO_AIS_LABEL}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!blocker && !busy) onStart(ask, chosen);
+        if (!blocker && !accountAsk && !busy) onStart(ask, chosen);
       }}
     >
       <label className="ux-card-field ux-plan-field">
@@ -263,7 +285,7 @@ function StartForm({
           What should the plan cover?
           <span className="ux-card-field-note">Optional — the card's brief is sent anyway.</span>
         </span>
-        <textarea className="ux-chat-input" rows={3} value={ask} onChange={(e) => setAsk(e.target.value)} />
+        <textarea {...noCorrection} className="ux-chat-input" rows={3} value={ask} onChange={(e) => setAsk(e.target.value)} />
       </label>
       {attachments.length > 0 && (
         <fieldset className="ux-plan-files">
@@ -302,8 +324,10 @@ function StartForm({
           {blocker}
         </p>
       )}
+      {!blocker && accountAsk}
+      {!blocker && !accountAsk && said.map((words) => <p key={words} className="ux-card-muted">{words}</p>)}
       <div className="ux-chat-actions">
-        <CBtn type="submit" tone={blocker ? "ghost" : "accent"} disabled={Boolean(blocker) || busy} title={blocker ?? undefined}>
+        <CBtn type="submit" tone={blocker || accountAsk ? "ghost" : "accent"} disabled={Boolean(blocker) || Boolean(accountAsk) || busy} title={blocker ?? undefined}>
           {starting ? "Starting…" : "Start"}
         </CBtn>
       </div>
@@ -400,6 +424,13 @@ function ExchangeView({
   }, [deciding, request, key]);
 
   const pause = exchange.pause;
+  // The side whose turn stopped, on its role's account. Only a side that
+  // couldn't start for it is asked about: one that began stays where it is.
+  const card = useKanban((s) => cardInWorkspace(s.byWorkspace, workspaceId, cardId));
+  const critic = activeRole(exchange) === "critic";
+  const role = critic ? "challenger" : "builder";
+  const accounts = useCardAccounts(card, [{ role, vendor: critic ? exchange.critic : exchange.proposer }], exchange.status === "paused");
+  const ask = accounts.question && pause?.reason?.includes(accounts.question.trouble.words) ? accounts.question : null;
   const trust = pause?.kind === "trust" || isFolderTrustRefusal(pause?.reason ?? null);
 
   return (
@@ -439,7 +470,7 @@ function ExchangeView({
       {pause && exchange.status === "paused" && (
         <>
           {trust ? (
-            <ClaudeReviewTrustStep refused subject="chat" workspaceId={workspaceId} density="dense" />
+            <ClaudeReviewTrustStep refused subject="chat" workspaceId={workspaceId} account={card ? cardPick(card, "claude", role).account : null} density="dense" />
           ) : (
             <Callout
               kind={pause.kind === "stopped" || pause.kind === "quit" ? "info" : "warn"}
@@ -447,10 +478,11 @@ function ExchangeView({
               text={showBackendText(pause.reason)}
             />
           )}
+          {card && ask && <CardAccountAsk card={card} question={ask} />}
           <div className="ux-chat-actions" data-ply-plan-pause-actions="">
             <CBtn
               tone="accent"
-              disabled={!actions.retry || busy}
+              disabled={!actions.retry || busy || ask !== null}
               title={context.archived ? "Restore the card to go on with its plan." : undefined}
               onClick={() => void onAct(() => store.retry(workspaceId, cardId), "The turn wasn't retried")}
             >
@@ -506,6 +538,7 @@ function ExchangeView({
           {editing != null ? (
             <>
               <textarea
+                {...noCorrection}
                 className="ux-card-brief"
                 aria-label="Edit the plan"
                 rows={12}
@@ -528,7 +561,7 @@ function ExchangeView({
                   A note to both
                   <span className="ux-card-field-note">Optional.</span>
                 </span>
-                <textarea className="ux-chat-input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+                <textarea {...noCorrection} className="ux-chat-input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
               <div className="ux-chat-actions">
                 <CBtn

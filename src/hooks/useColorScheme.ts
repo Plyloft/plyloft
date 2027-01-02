@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { wallOn } from "../lib/settingsShape";
 import { useSettings } from "../store/settingsStore";
 
 /**
@@ -49,6 +50,12 @@ export function useColorScheme(): EffectiveTheme {
       document.documentElement.removeAttribute("data-accent");
     }
   }, [accent]);
+
+  // The Wall has no accent of its own: App.css, `data-wall`.
+  const wall = useSettings((s) => wallOn(s.settings));
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-wall", wall);
+  }, [wall]);
 
   return effective;
 }

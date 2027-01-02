@@ -605,7 +605,7 @@ fn git_repo() -> tempfile::TempDir {
         vec!["config", "user.email", "t@example.com"],
         vec!["config", "user.name", "T"],
     ] {
-        let ok = crate::platform::git_command().args(args).current_dir(root).status().unwrap();
+        let ok = crate::platform::git_command(root).args(args).status().unwrap();
         assert!(ok.success());
     }
     std::fs::create_dir_all(root.join(".claude/skills/deploy")).unwrap();
@@ -665,9 +665,8 @@ fn the_check_writes_nothing_at_all() {
     applies_cleanly_with("git", repo.path(), SKILL_DIFF).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before, "--check never applies");
     // And nothing new appeared: the patch went to a temporary directory.
-    let status = crate::platform::git_command()
+    let status = crate::platform::git_command(repo.path())
         .args(["status", "--porcelain"])
-        .current_dir(repo.path())
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&status.stdout).to_string();
@@ -1416,7 +1415,7 @@ fn a_first_publish_out_of_a_dirty_skill_directory_is_refused() {
     // Committed: the first publish goes, out of the checkout, because there is no
     // branch copy to take it from.
     for args in [vec!["add", "-A"], vec!["commit", "-m", "skills"]] {
-        assert!(crate::platform::git_command().args(args).current_dir(cwd).status().unwrap().success());
+        assert!(crate::platform::git_command(cwd).args(args).status().unwrap().success());
     }
     let change = approve_change_with("git", &proposal, cwd, &mirror).unwrap();
     let files = change.files.expect("its files");
@@ -1445,7 +1444,7 @@ fn a_first_publish_out_of_a_dirty_skill_directory_is_refused() {
     // wouldn't be clean — stops it.
     std::fs::write(cwd.join(".claude/skills/deploy/deploy.key"), "key\n").unwrap();
     for args in [vec!["add", "-f", ".claude/skills/deploy/deploy.key"], vec!["commit", "-m", "a key"]] {
-        assert!(crate::platform::git_command().args(args).current_dir(cwd).status().unwrap().success());
+        assert!(crate::platform::git_command(cwd).args(args).status().unwrap().success());
     }
     let why = approve_change_with("git", &proposal, cwd, &mirror).expect_err("a private name stops it");
     assert!(why.starts_with("deploy holds deploy.key, which looks private, so nothing was shared."), "{why}");
@@ -1458,7 +1457,7 @@ fn a_first_publish_git_cannot_vouch_for_is_refused() {
     let repo = git_repo();
     let cwd = repo.path();
     for args in [vec!["add", "-A"], vec!["commit", "-m", "skills"]] {
-        assert!(crate::platform::git_command().args(args).current_dir(cwd).status().unwrap().success());
+        assert!(crate::platform::git_command(cwd).args(args).status().unwrap().success());
     }
     let mirror = cwd.join("empty-mirror");
     std::fs::create_dir_all(&mirror).unwrap();
@@ -1795,7 +1794,7 @@ fn a_first_publish_never_claims_the_branchs_codex_copy_from_a_stale_checkout() {
     std::fs::create_dir_all(cwd.join(".agents/skills/deploy")).unwrap();
     std::fs::write(cwd.join(".agents/skills/deploy/SKILL.md"), "# Deploy\nPush it.\n").unwrap();
     for args in [vec!["add", "."], vec!["commit", "-q", "-m", "init"]] {
-        assert!(crate::platform::git_command().args(args).current_dir(cwd).status().unwrap().success());
+        assert!(crate::platform::git_command(cwd).args(args).status().unwrap().success());
     }
     // The branch (mirror): only a newer Codex copy, no Claude copy.
     let mirror = cwd.join("mirror");

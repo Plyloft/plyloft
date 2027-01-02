@@ -20,7 +20,7 @@
  * Pure — no React, no zustand, no Tauri — so node runs the test.
  */
 
-import { DEFAULT_SETTINGS, newCardBuilderVendor, type Settings } from "./settingsShape.ts";
+import { DEFAULT_SETTINGS, howManyWaitLabel, newCardBuilderVendor, type Settings } from "./settingsShape.ts";
 import { isWindows, machineWords } from "./platform.ts";
 import { builderPermissionsLabel, readBuilderPermissions } from "./builderPermissions.ts";
 import { chosenNewTileKind, writeNewTileKind } from "./newTileKind.ts";
@@ -582,6 +582,26 @@ export const MAC_FIELDS: MacField[] = [
     words: (v) => (v === "board" ? "Board" : v === "terminals" ? "Terminals" : "Inbox"),
   },
   {
+    // Card 6.4: drawn while the Wall is on (AI).
+    id: "behavior.answerQuestionsOnWall",
+    page: "claude-codex",
+    label: "Answer Claude’s questions",
+    kind: "toggle",
+    read: (s) => s.behavior.answerQuestionsOnWall !== false,
+    write: (s, v) => behavior(s, { answerQuestionsOnWall: v === true }),
+    words: onOff,
+  },
+  {
+    // Card 4.4: drawn while the Wall is on.
+    id: "behavior.showHowManyWait",
+    page: "appearance",
+    label: howManyWaitLabel(isWindows()),
+    kind: "toggle",
+    read: (s) => s.behavior.showHowManyWait,
+    write: (s, v) => behavior(s, { showHowManyWait: v === true }),
+    words: onOff,
+  },
+  {
     // Windows (W4): drawn on Windows only; the Mac's close always hides.
     id: "behavior.windowsCloseAction",
     page: "appearance",
@@ -766,6 +786,8 @@ export const NOT_A_FIELD: Record<string, string> = {
   schemaVersion: "the file's own format, not a preference.",
   "terminals.newTileKind":
     "the What a new tile opens row's own value (QoL 1.168), edited by that row, `terminals.defaultNewPaneKind`, which writes both: this one holds Codex, the other what 1.167 and earlier read.",
+  "behavior.wall":
+    "on for everyone from 1.193.0, whatever was saved (`settings.rs::on_whatever_was_saved`): there is nothing to choose.",
   "behavior.lastBuilderVendor":
     "the Builder last chosen on a card (1.171.0, K7) — a record a new card takes as its own pick when it is made, not a row of its own: a choice in Who builds new cards forgets it.",
   "windows.settings.width":

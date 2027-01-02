@@ -74,6 +74,8 @@ async function look(urgentOnly = false): Promise<void> {
       if (got.cliSessionId) store.setCliSession(current.id, got.cliSessionId);
       // 1.179.0 (C2): the account the backend spawned it on (absent: Main).
       if (current.kind === "claude") store.setTileAccount(current.id, got.account ?? null);
+      // Of this conversation alone: a `/clear` leaves it behind.
+      store.setTeamName(current.id, got.teamName);
       const name = current.labelSource === "user" ? current.userName : undefined;
       if (name) {
         if (got.followed && !got.continued && got.conversationNamed && current.pendingCliRename && tile.userName === current.userName) {

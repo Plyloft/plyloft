@@ -18,6 +18,7 @@ import {
   type SetupLevel,
   type SetupStepId,
   type WorkMode,
+  wallOn,
 } from "./settingsShape.ts";
 
 /** A step's state word in the list (§3.1): `done`, `skipped`, `needs you`, or
@@ -797,6 +798,21 @@ export function finishRow(
   };
 }
 
+/** With the Wall Setup isn't asked whole: what is missing is asked where it is
+ *  needed. What is left to say of it is the name Git signs saved versions with,
+ *  where a project already has them: without one no card can be saved. Git or
+ *  an AI that went away has its own row. */
+export function wallFinishRow(facts: SetupFacts, items: readonly RequiredItemView[], setupOpen: boolean): WallFinishView | null {
+  if (setupOpen || !facts.workspaceCount || !facts.configuredWorkspaceCount) return null;
+  const missing = items.filter((i) => i.state === "missing" && i.step === "git");
+  if (!missing.some((i) => i.id === "identity")) return null;
+  return { text: `Setup isn't finished: ${missing.map((i) => i.todo).join(" and ")}`, step: "git" };
+}
+export interface WallFinishView {
+  text: string;
+  step: SetupStepId;
+}
+
 /** Where Finish opens: where Setup was closed before Ready, unless a
  *  required step is missing before it — then that step (review of the
  *  immediacy walk fixes). */
@@ -1116,4 +1132,11 @@ export function closedOnboarding<T extends { firstRunCompletedAt: string | null 
     setupVersion: SETUP_VERSION,
     currentStep,
   };
+}
+
+/** With the Wall the first screen is a folder to open, and what Setup asks is
+ *  asked where it is needed: it opens on a press only, and where one had
+ *  stopped stays as it was (also for the Wall turned off again). */
+export function setupOpensByItself(settings: Parameters<typeof wallOn>[0]): boolean {
+  return setupAutoOpens() && !wallOn(settings);
 }

@@ -23,21 +23,29 @@
 import { cardIdOfSessionKey, parseLaneKey } from "./buildBoth.ts";
 import type { BuildLaneId, InboxFeed, KanbanCard, PlanOpenCard } from "../ipc";
 import { bothAwaitPick, liveBuilderSessionState } from "./cardLifecycle.ts";
-import { deriveTileAttention, type AttentionTile } from "./attention.ts";
+import { deriveTileAttention, SILENCE_MS, type AttentionTile } from "./attention.ts";
+import { notSentRow, type NotSent } from "./notSent.ts";
 import { trustWords, type TrustAsking } from "./trustQuestion.ts";
 import { sessionBlockWords, type SessionBlocks } from "./sessionBlock.ts";
 import { typingAtPrompt } from "./sessionActor.ts";
 import { intakeStoppedWords, type StoppedIntake } from "./intakeStopped.ts";
 import { unsentInboxWords } from "./heldOrigins.ts";
 import { planInboxWords } from "./planExchangeView.ts";
-import { tileHeaderStatusFor, type Readiness } from "./tileHeaderStatus.ts";
+import { READY_QUIET_MS, tileHeaderStatusFor, type Readiness } from "./tileHeaderStatus.ts";
+import { stillOver, turnOverAt, type TurnOver } from "./turnOver.ts";
 import { SESSION_WORDS } from "./deliveryWords.ts";
 import { inboxLimitWords } from "./claudeAccountNames.ts";
 
 /** A live session waiting for an answer. */
 export type WaitingSession = {
-  /** `review`: proposed cards, which open for reading. */
-  connect?: { request: string; label: string; deadline: number; review?: boolean };
+  /** `review`: proposed cards, which open for reading. `decision`: nothing of
+   *  it goes on until the person does something. */
+  connect?: { request: string; label: string; deadline: number; review?: boolean; decision?: boolean;
+    /** The line of a Create and start: `label` and `where` are its words.
+     *  `card`: the one it waits for, which may have a row of its own. */
+    cards?: { card?: string };
+    /** Of a team that was over before Plyloft was closed: said then. */
+    told?: true };
   /** Stable while the session waits: `tile:<id>` or `builder:<cardId>`. */
   id: string;
   workspaceId: string;
@@ -53,9 +61,11 @@ export type WaitingSession = {
   /** v1.154.1 (walk G1): it waits on its CLI's folder-trust question.
    *  N14 walk F14: `intake-stopped` — the card's intake conversation ended
    *  while the card still plans; the card offers Plan again and Cancel. */
-  question?: "trust" | "intake-stopped" | "plan" | "bypass" | "usage-limit" | "unsent";
+  question?: "trust" | "intake-stopped" | "plan" | "bypass" | "account" | "usage-limit" | "unsent" | "not-sent";
   /** 1.186.0: how many of Plyloft's messages weren't sent (`"unsent"`). */
   unsent?: number;
+  /** What the person wrote in this chat and it didn't get (`"not-sent"`). */
+  notSent?: NotSent;
   /** Plyloft had started to type one of them: it may be there. */
   unsentMaybe?: boolean;
   /** That message, by id, when its card isn't on the board: read from here. */
@@ -105,6 +115,7 @@ export type WaitingTileInput = AttentionTile & {
   readiness?: Readiness;
   /** When the member last submitted a line (`tileStore.markSubmitted`). */
   submittedAt?: number;
+  turnOver?: TurnOver;
   /** 1.187.0: its question waits in the Inbox since then. */
   askedInInboxAt?: number;
 };
@@ -137,7 +148,7 @@ export function tileTurnEpisode(t: WaitingTileInput, now: number): string | null
  * notifier (`waitingNotify.ts::turnsEnded`).
  */
 export function ptyTurnEpisode(
-  t: { status: string; kind: string; startedAt: number; readiness?: Readiness; submittedAt?: number },
+  t: { status: string; kind: string; startedAt: number; readiness?: Readiness; submittedAt?: number; turnOver?: TurnOver },
   now: number,
 ): string | null {
   if (t.status !== "running" || (t.kind !== "claude" && t.kind !== "codex")) return null;
@@ -145,6 +156,8 @@ export function ptyTurnEpisode(
   const sent = t.submittedAt;
   if (!r || sent == null || sent < t.startedAt) return null;
   if (r.lastOutputAt <= sent) return null;
+  // Claude's own recap, later, is no work: the same turn, still over.
+  if (stillOver(t, now, READY_QUIET_MS)) return `ready@${sent}`;
   if (!tileHeaderStatusFor(t.kind, r, t.startedAt, now).ready) return null;
   return `ready@${sent}`;
 }
@@ -152,7 +165,7 @@ export function ptyTurnEpisode(
 /** A tile asking its person something: counted while it asks, seen or not. */
 function tileAsks(t: WaitingTileInput): boolean {
   if (t.kind === "codex-chat") return t.sessionApprovalPending === true;
-  return t.questionInView === true || t.question === "decision" || t.question === "trust" || t.question === "bypass";
+  return t.questionInView === true || t.question === "decision" || t.question === "trust" || t.question === "bypass" || t.question === "account";
 }
 
 export type WaitingBuilderInput = {
@@ -258,6 +271,10 @@ export function waitingSessions(input: {
   /** QoL 1.168 (D7): each tile's finished turn the person has seen
    *  (`tileSeenStore`), by tile id. */
   tileSeen?: Readonly<Record<string, string>>;
+  /** What its team calls it (`store/teamNames.ts`), before its own label. */
+  teamName?: (workspaceId: string, tileId: string) => string | null;
+  /** By tile: a message of the person's it didn't get (`store/notSent.ts`). */
+  notSent?: Readonly<Record<string, NotSent>>;
 }): WaitingSession[] {
   const out: WaitingSession[] = [];
   for (const p of input.plans ?? []) {
@@ -326,7 +343,7 @@ export function waitingSessions(input: {
       where: input.cardTitle(q.workspaceId, card) ?? "a card's session",
       since: input.builders[key]?.lastOutputAt ?? input.builders[key]?.startedAt ?? input.now,
       target: lane ? { kind: "card", cardId: card, lane } : { kind: "card", cardId: card },
-      question: q.kind === "usageLimit" ? "usage-limit" : "bypass",
+      question: q.kind === "usageLimit" ? "usage-limit" : q.kind,
       ...(q.kind === "usageLimit" ? { resetsAt: q.resetsAt, muted: "usage-limit" as const } : {}),
       ...(q.kind === "usageLimit" && q.account ? { account: q.account } : {}),
     });
@@ -403,7 +420,17 @@ export function waitingSessions(input: {
   }
   for (const [workspaceId, state] of Object.entries(input.tilesByWorkspace)) {
     for (const t of state?.tiles ?? []) {
-      if (!waits(deriveTileAttention(t, input.now))) continue;
+      const waiting = waits(deriveTileAttention(t, input.now)) || (t.status === "running" && stillOver(t, input.now, SILENCE_MS));
+      const notSent = input.notSent?.[t.id];
+      // One row for a chat: its own question comes first, as on its tile.
+      if (notSent && !(waiting && tileAsks(t))) {
+        out.push({
+          id: `tile:${t.id}`, workspaceId, agent: t.kind === "claude" ? "Claude" : "Codex", where: input.teamName?.(workspaceId, t.id) ?? t.label,
+          since: notSent.since, target: { kind: "tile", tileId: t.id }, question: "not-sent", notSent,
+        });
+        continue;
+      }
+      if (!waiting) continue;
       // QoL 1.168 (D7): a question counts; a usage limit is listed, grey; a
       // finished turn counts until seen, then leaves the list; anything else
       // (a fresh tile, a quiet one still working) is not listed.
@@ -419,16 +446,16 @@ export function waitingSessions(input: {
         id: `tile:${t.id}`,
         workspaceId,
         agent: t.kind === "claude" ? "Claude" : "Codex",
-        where: t.label,
-        since: t.askedInInboxAt ?? t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt,
+        where: input.teamName?.(workspaceId, t.id) ?? t.label,
+        since: t.askedInInboxAt ?? t.sessionIdleSince ?? (episode != null ? turnOverAt(t) : null) ?? t.lastOutputAt ?? t.startedAt,
         target: { kind: "tile", tileId: t.id },
         // P3: the trust question and the usage limit in their own words.
         ...(t.question === "trust"
           ? { question: "trust" as const }
           : t.question === "usageLimit"
             ? { question: "usage-limit" as const, resetsAt: t.questionResetsAt ?? null }
-            : t.question === "bypass"
-              ? { question: "bypass" as const }
+            : t.question === "bypass" || t.question === "account"
+              ? { question: t.question }
               : {}),
       });
     }
@@ -454,8 +481,10 @@ export function waitingWords(
    *  accounts are named (more than one). */
   limitAccountName: string | null = null,
 ): { title: string; detail: string } {
+  if (s.connect?.cards) return { title: s.connect.label, detail: s.where };
   if (s.connect) return { title: "Connect · " + s.connect.label, detail: s.where };
   if (s.question === "unsent") return unsentInboxWords(s.unsent ?? 1, s.lost ? null : s.where, s.unsentMaybe);
+  if (s.notSent) return notSentRow(s.agent, s.where, s.notSent);
   const tile = s.target.kind === "tile";
   if (s.question === "usage-limit" && s.agent === "Claude" && limitAccountName) {
     return { title: inboxLimitWords(limitAccountName, s.resetsAt), detail: `In “${s.where}”` };
@@ -463,9 +492,9 @@ export function waitingWords(
   if (s.question === "trust") {
     return trustWords(s.agent === "Codex" ? "codex" : "claude", s.where, tile ? "tile" : s.intake === true ? "intake" : "builder");
   }
-  if (s.question === "usage-limit" || s.question === "bypass") {
+  if (s.question === "usage-limit" || s.question === "bypass" || s.question === "account") {
     const vendor = s.agent === "Codex" ? "codex" : "claude";
-    const kind = s.question === "bypass" ? "bypass" : "usageLimit";
+    const kind = s.question === "usage-limit" ? "usageLimit" : s.question;
     return sessionBlockWords(vendor, kind, s.where, s.resetsAt ?? null, tile ? "tile" : "builder");
   }
   if (s.question === "plan" && s.plan) {
@@ -575,3 +604,6 @@ export function sumCounts(byWorkspace: Record<string, number>): number {
   for (const n of Object.values(byWorkspace)) total += n;
   return total;
 }
+
+/** "2 need you", as every count of them reads. */
+export const needYou = (n: number): string => `${n} ${n === 1 ? "needs" : "need"} you`;

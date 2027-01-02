@@ -5,10 +5,14 @@ import {
   projectLocalOrigin,
   workspaceDefinitionGet,
 } from "../ipc";
+import { NotNow } from "./notNow";
+import { keepVersions } from "../store/keepVersions";
 import { refreshConfiguredProjects } from "../store/setupFinishStore";
+import { useSettings } from "../store/settingsStore";
 import { pushToast } from "../store/toastStore";
 import { changeSetUpAction } from "../store/uiStore";
 import { useWorkspaces } from "../store/workspaceStore";
+import { wallOn } from "./settingsShape";
 import { autoSetUpConfig } from "./projectSettingsStep";
 import { autoSetUpBranchIsSafe, setUpOnAddNotice, setUpOnStartNotice } from "./projectSetup";
 
@@ -93,7 +97,8 @@ function markSettingUp(cardId: string, on: boolean): void {
   });
 }
 
-/** The same set-up for a start a missing config refused. Resolves what the
+/** The same set-up for a start a missing config refused. Throws `NotNow` when
+ *  the person leaves what it needs for later. Resolves what the
  *  start says once its retry went through (a saved config's toast, with
  *  Change; nothing for one already there), or `null`: the refusal stands.
  *  `cardId`: the card whose start waits on it, marked in `useSettingUp`
@@ -105,6 +110,8 @@ export async function autoSetUpForStart(
   if (cardId) markSettingUp(cardId, true);
   let outcome: AutoSetUp | null;
   try {
+    // A folder opened without Git has nothing to copy from yet: asked now.
+    if ((await keepVersions(workspaceId, "copy")) === "left") throw new NotNow();
     outcome = await autoSetUp(workspaceId);
   } finally {
     if (cardId) markSettingUp(cardId, false);
@@ -123,8 +130,13 @@ export async function autoSetUpAdded(workspaceId: string): Promise<void> {
   announced.add(outcome);
   const name =
     useWorkspaces.getState().workspaces.find((w) => w.id === workspaceId)?.name?.trim() || "This repository";
-  pushToast({ kind: "info", ...setUpOnAddNotice(name, outcome.branch), action: changeSetUpAction(workspaceId) });
+  pushToast({ kind: "info", ...setUpOnAddNotice(name, outcome.branch), action: changeSetUpAction(workspaceId), ...goesByItself() });
 }
+
+/** On the Wall it is done and asks nothing: read, it goes, with Change also in
+ *  Settings. Elsewhere it stays, as every toast with a press. */
+export const SET_UP_SAID_MS = 12_000;
+const goesByItself = () => (wallOn(useSettings.getState().settings) ? { ttlMs: SET_UP_SAID_MS } : {});
 
 /** Each saved set-up is said once, however many starts waited on it. */
 const announced = new WeakSet<AutoSetUp>();
@@ -134,5 +146,5 @@ function announce(workspaceId: string, outcome: AutoSetUp & { kind: "saved" }): 
   announced.add(outcome);
   const name =
     useWorkspaces.getState().workspaces.find((w) => w.id === workspaceId)?.name?.trim() || "This repository";
-  pushToast({ kind: "info", ...setUpOnStartNotice(name, outcome.branch), action: changeSetUpAction(workspaceId) });
+  pushToast({ kind: "info", ...setUpOnStartNotice(name, outcome.branch), action: changeSetUpAction(workspaceId), ...goesByItself() });
 }

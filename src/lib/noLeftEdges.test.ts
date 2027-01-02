@@ -40,6 +40,11 @@ const ALLOWED: Allowed[] = [
     reason: "the pane divider between the editor and its preview",
   },
   {
+    file: "App.css",
+    selector: ".code-beside.center-mode-sticky",
+    reason: "the pane divider between a chat of the Wall and its file",
+  },
+  {
     file: "components/ux/ux.css",
     selector: ".ux-reading-panel",
     reason: "the pane divider between Terminals' tiles and the reading panel",
@@ -58,6 +63,21 @@ const ALLOWED: Allowed[] = [
     file: "components/ux/ux.css",
     selector: ":is(.ux-page, .ux-surface, .ux-sheet) .cbtn.ux-split-toggle",
     reason: "the seam between a split button's two halves",
+  },
+  {
+    file: "components/wallPage/teamMap.css",
+    selector: ".wall-map-line[data-up]::after, .wall-map-line[data-down]::after",
+    reason: "the Map's line that joins two tiles, its upright part: not an edge of either",
+  },
+  {
+    file: "components/wallPage/wallPage.css",
+    selector: ".wall-team-aside li[data-place]::before",
+    reason: "the small Map's line that joins a chat to the one above it: not an edge of its row",
+  },
+  {
+    file: "components/wallPage/teamMap.css",
+    selector: ".wall-map-down::before",
+    reason: "the Map's line that joins a tile to the one under it: not an edge of either",
   },
   {
     file: "components/editorTheme.ts",

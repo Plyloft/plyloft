@@ -29,6 +29,7 @@ import {
   Info,
   Keyboard,
   Laptop,
+  LayoutGrid,
   LibraryBig,
   Layers,
   Link2,
@@ -40,6 +41,7 @@ import {
   Minimize2,
   OctagonAlert,
   PackageCheck,
+  Columns2,
   PanelLeft,
   Pencil,
   Plus,
@@ -62,6 +64,8 @@ export const ICONS = {
   search: Search,
   inbox: Inbox,
   history: History,
+  // The Wall: tiles side by side.
+  wall: LayoutGrid,
   board: SquareKanban,
   list: List,
   code: Code,
@@ -72,6 +76,8 @@ export const ICONS = {
   shipBatch: PackageCheck,
   settings: Settings,
   sidebar: PanelLeft,
+  // One more chat beside the open ones, on the Wall.
+  beside: Columns2,
   // GH #321: the keyboard shortcuts sheet (⌘/).
   shortcuts: Keyboard,
   // Getting started TU-4 (TUTORIAL_SPEC §3.3): the Help menu (its sidebar row since 1.169.0, C9).

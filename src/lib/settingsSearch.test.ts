@@ -370,6 +370,7 @@ const ALL_ON = {
   isWindows: true,
   repositorySharesSettings: true,
   hasKeptBranches: true,
+  wallIsOn: true,
 };
 assert.equal(conditionHolds("teamMode", ALL_ON), true);
 // 1.169.0 (A2): the team rows only where the repository shares its settings
@@ -526,6 +527,11 @@ for (const label of ["Team name", "Team repository"]) {
  * is left (review 3, NF4).
  */
 const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; page?: EntryId }> = {
+  // Card 6.4: a row of the Wall's Settings only, drawn there always.
+  "Answer Claude’s questions": {
+    file: "../wallSettings/AiPage.tsx",
+    guards: ["label={WALL_ROW.questions}"],
+  },
   // One ternary, both ways round: the row that moves the board back is the
   // `ghBacked` side, and the row that backs it with GitHub is the other side —
   // in two variants, with a key and without.
@@ -554,8 +560,8 @@ const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; pa
   // 1.178.0 (A3 D12): This device only where Team is active; Last checked
   // only while signed in.
   "This device": { file: "PlanPage.tsx", guards: ["{teamHere(info) && ("] },
-  "Last checked": { file: "PlanPage.tsx", guards: ["{signedIn && ("] },
-  Billing: { file: "PlanPage.tsx", guards: ["{isTeamMember(info) && ("] },
+  "Last checked": { file: "PlanPage.tsx", guards: ["signedIn && ("] },
+  Billing: { file: "PlanPage.tsx", guards: ["isTeamMember(info) && ("] },
   "Join or create a team": { file: "TeamPage.tsx", guards: ["if (!teamRepo) {"] },
   // Onboarding §11.1: while teams are free; under a paid tier the key is the way out.
   "Leave this team": { file: "TeamPage.tsx", guards: ["if (!teamRepo) {"] },
@@ -590,6 +596,7 @@ const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; pa
     guards: ["{isOwner && (", "{ignoredCount > 0 && ("],
   },
   "Team skills": { file: "DiagnosticsPage.tsx", guards: ["{report.teamSkills && ("] },
+  "Show how many wait in the menu bar": { file: "ThisMacPages.tsx", guards: ["{wall && ("] },
   "When I close the window": { file: "ThisMacPages.tsx", guards: ["{isWindows() && ("] },
 };
 for (const [label, { file, guards, page }] of Object.entries(GUARDED_ROWS)) {
@@ -1176,6 +1183,8 @@ const ROWS_NOT_IN_A_PAGE_FILE: Record<EntryId, string> = {
 for (const e of SETTINGS_INDEX) {
   if (e.kind !== "setting") continue;
   if (drawn.has(entryKey(e))) continue;
+  // Card 6.4: `wallSettings.test.tsx` finds it on the Wall's AI page.
+  if (e.label === "Answer Claude’s questions") continue;
   assert.ok(
     ROWS_NOT_IN_A_PAGE_FILE[e.page],
     `the index holds "${e.label}" on ${e.page}, but no page draws a row with that label`,

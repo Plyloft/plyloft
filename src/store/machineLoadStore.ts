@@ -12,6 +12,10 @@ import { useWorkspaces } from "./workspaceStore";
 /** The last answer; null before the first and after one that failed. */
 export const useMachineLoad = create<{ load: MachineLoad | null }>(() => ({ load: null }));
 
+/** *This computer*, in the Wall's More, asked for the list: its row shows until
+ *  the list closes. */
+export const useLoadList = create<{ asked: boolean }>(() => ({ asked: false }));
+
 /** One question at a time, however slow the computer answers: since when. An
  *  answer this late takes the old figures away. */
 let asking: number | null = null;

@@ -182,6 +182,9 @@ pub fn heal_dangling_worktree_handles(
     if missing.is_empty() {
         return Vec::new();
     }
+    for (_, path) in &missing {
+        crate::copy_git::forget::folder_not_trashed(workspace_cwd, std::path::Path::new(path));
+    }
     let registered = match crate::worktrees::registered_worktree_paths(workspace_cwd) {
         Ok(paths) => paths,
         Err(e) => {
@@ -2949,6 +2952,7 @@ local notes
         models.rows.claude.builder = Some("opus-secret-model".into());
         models.rows.codex.challenger_reasoning = Some("high".into());
         chosen.models = Some(models);
+        chosen.accounts = crate::card_accounts::CardAccounts::with(None, "claude", crate::settings::AgentRole::Builder, Some("5ec2e7aa".into()));
         store.create_card("ws", chosen.clone()).unwrap();
 
         let mut push = |card: &KanbanCard| {
@@ -2968,7 +2972,7 @@ local notes
         let without = push(&plain);
         assert_eq!(with, without, "the same gh calls");
         let all = with.concat().join(" ");
-        assert!(!all.contains("opus-secret-model") && !all.contains("models"), "{all}");
+        assert!(!all.contains("opus-secret-model") && !all.contains("models") && !all.contains("5ec2e7aa"), "{all}");
     }
 
     #[test]
@@ -4119,6 +4123,10 @@ local notes
         let tmp = tempfile::tempdir().unwrap();
         let store = KanbanStore::new(tmp.path().to_path_buf()).unwrap();
         store.create_card("ws", local_card(Some(21), "T", KanbanColumnId::Todo)).unwrap();
+        // An account chosen here stays through what a teammate changed there
+        // and an edit made here.
+        let role = crate::settings::AgentRole::Challenger;
+        store.set_card_account("ws", "gh-issue-21", "claude", role, Some("aaaa1111".into())).unwrap();
         let mut pending = local_card(Some(22), "local", KanbanColumnId::Todo);
         pending.sync_pending = true;
         store.create_card("ws", pending).unwrap();
@@ -4142,9 +4150,12 @@ local notes
         let list_call = calls.last().unwrap().join(" ");
         assert!(list_call.contains("author"), "the list asks for the author: {list_call}");
 
+        let edit = crate::kanban::CardPatch { title: Some("edited here".into()), ..Default::default() };
+        store.patch_card("ws", "gh-issue-21", edit, None).unwrap();
         let reopened = KanbanStore::new(tmp.path().to_path_buf()).unwrap();
         let card = |id: &str| reopened.get_card("ws", id).unwrap();
         assert_eq!(card("gh-issue-21").gh_author.as_deref(), Some("test-user"));
+        assert_eq!(crate::card_accounts::wanted(&card("gh-issue-21"), "claude", role), Some("aaaa1111"));
         assert_eq!(card("gh-issue-22").gh_author.as_deref(), Some("test-owner"));
         assert_eq!(card("gh-issue-22").title, "local", "the pending edit is not clobbered");
         assert_eq!(card("gh-issue-23").gh_author, None);
@@ -4276,9 +4287,8 @@ local notes
             &["init", "-b", "main"][..],
             &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
         ] {
-            let ok = crate::platform::git_command()
+            let ok = crate::platform::git_command(dir)
                 .args(args)
-                .current_dir(dir)
                 .status()
                 .is_ok_and(|s| s.success());
             assert!(ok, "git {args:?} failed");
@@ -4331,10 +4341,9 @@ local notes
         git_repo(&ws);
         let store = KanbanStore::new(tmp.path().join("state")).unwrap();
         let wt = crate::worktrees::worktree_path_for_card(&ws, "gh-issue-20");
-        let ok = crate::platform::git_command()
+        let ok = crate::platform::git_command(&ws)
             .args(["worktree", "add", "-b", "atelier/20"])
             .arg(&wt)
-            .current_dir(&ws)
             .status()
             .is_ok_and(|s| s.success());
         assert!(ok, "git worktree add failed");
@@ -4343,14 +4352,21 @@ local notes
         card.branch_name = Some("atelier/20".into());
         store.create_card("ws", card).unwrap();
 
-        // Moved away (a prune mid-move) but still registered with git.
-        std::fs::rename(&wt, tmp.path().join("away")).unwrap();
+        // Halfway to the trash: git still needs its record to bring it back.
+        let trashed = wt.parent().unwrap().join(".trash/gh-issue-20-1");
+        std::fs::create_dir_all(trashed.parent().unwrap()).unwrap();
+        std::fs::rename(&wt, &trashed).unwrap();
         assert!(heal_dangling_worktree_handles(&store, "ws", &ws).is_empty());
         // Git can't be read at all.
         assert!(heal_dangling_worktree_handles(&store, "ws", &tmp.path().join("nowhere")).is_empty());
         let kept = store.get_card("ws", "gh-issue-20").unwrap();
         assert_eq!(kept.worktree_path.as_deref(), Some(wt.to_string_lossy().as_ref()));
         assert_eq!(kept.branch_name.as_deref(), Some("atelier/20"));
+        assert!(ws.join(".git/worktrees/gh-issue-20").is_dir());
+        // Deleted by hand: git forgets it, and the card.
+        std::fs::remove_dir_all(&trashed).unwrap();
+        assert_eq!(heal_dangling_worktree_handles(&store, "ws", &ws), vec!["gh-issue-20"]);
+        assert!(!ws.join(".git/worktrees/gh-issue-20").exists());
     }
 
     #[test]

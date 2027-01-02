@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   worktreeDelete,
   worktreeKeptDelete,
@@ -56,10 +56,17 @@ export function WorktreesPage({
   scope,
   hiddenNote,
   workspaceId,
+  onWall = false,
+  onNone,
 }: {
   scope: Scope;
   hiddenNote?: string | null;
   workspaceId: string;
+  /** Card 6.4: inside the Wall's Copies, which lists the chats' own copies
+   *  above and is read again each time it opens. */
+  onWall?: boolean;
+  /** Whether it was read and has none to list. */
+  onNone?: (none: boolean) => void;
 }) {
   const [items, setItems] = useState<WorktreeInfo[]>([]);
   // GH #116: staged checkouts no sweep will reap.
@@ -94,6 +101,11 @@ export function WorktreesPage({
     void useCopies.getState().refresh(workspaceId);
   }, [workspaceId]);
   const copyOf = (dirName: string) => copies.find((c) => c.id === dirName && c.state === "active");
+  // The folders were read before a copy was thrown away: it is in the Trash
+  // now, and nobody's card copy.
+  const shown = items.filter((item) => !(onWall && copyOf(item.dirName)) && !copies.some((c) => c.id === item.dirName && c.state === "trashed"));
+  const none = read && !error && shown.length === 0 && kept.length === 0;
+  useLayoutEffect(() => onNone?.(none), [onNone, none]);
   const cardAt = (path: string) => cards.find((c) => c.worktreePath === path);
   const rowLabel = (item: WorktreeInfo): string => {
     const copy = copyOf(item.dirName);
@@ -231,7 +243,7 @@ export function WorktreesPage({
               <pre className="ux-output">{error}</pre>
             </Details>
           </>
-        ) : loading ? (
+        ) : loading && !onWall ? (
           <StatusLine state="running">Reading the copies…</StatusLine>
         ) : null
       }
@@ -242,15 +254,15 @@ export function WorktreesPage({
       {/* E3: the local branch's lasting state, said once in a toast, kept here. */}
       <LocalBranchState workspaceId={workspaceId} />
 
-      <Section title="Copies" scope="this-mac" count={`${items.length}`}>
-        {items.length === 0 && !loading && !error ? (
+      {(!onWall || shown.length > 0) && <Section title={onWall ? "Cards’ copies" : "Copies"} scope={onWall ? undefined : "this-mac"} count={`${shown.length}`}>
+        {shown.length === 0 && !loading && !error ? (
           // G2 walk: one Look again — "Read them again", below.
           <EmptyState>
             No card or copy has its own copy on this Mac right now.
           </EmptyState>
         ) : (
           <Group>
-            {items.map((item) => (
+            {shown.map((item) => (
               // GH #317: the card's words first — its title and where it is
               // on the board; the path and the branch are behind ⋯.
               <Row
@@ -285,12 +297,12 @@ export function WorktreesPage({
             ))}
           </Group>
         )}
-      </Section>
+      </Section>}
 
       {/* GH #116: nothing else in the app shows the trash, so a folder the
           card's delete could not judge would otherwise be invisible. */}
       {kept.length > 0 && (
-        <Section title="Kept from deleted cards" scope="this-mac" count={`${kept.length}`}>
+        <Section title="Kept from deleted cards" scope={onWall ? undefined : "this-mac"} count={`${kept.length}`}>
           <p className="ux-footnote">
             Something was written to these folders that the card's delete never judged, so Plyloft kept
             them instead of queueing them for the 7-day sweep. They stay until you deal with them.
@@ -324,7 +336,7 @@ export function WorktreesPage({
 
       {/* 1.174.0 (DS2, SL-3): Fix failing checks by itself, the card-branch
           cleanup and the branches it kept are in Settings › Shipping. */}
-      <Section title="Read them again" scope="this-mac">
+      {!onWall && <Section title="Read them again" scope="this-mac">
         <Group>
           <Row
             kind="procedure"
@@ -337,7 +349,7 @@ export function WorktreesPage({
             }
           />
         </Group>
-      </Section>
+      </Section>}
     </SettingsPage>
   );
 }

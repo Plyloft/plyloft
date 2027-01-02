@@ -106,6 +106,7 @@ export function CardAreaPick({ card }: { card: KanbanCard }) {
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const there = areaChoosable(state);
   useEffect(() => {
     if (state) setChoice(areaChoiceStart(state));
   }, [state]);
@@ -114,7 +115,7 @@ export function CardAreaPick({ card }: { card: KanbanCard }) {
     const field = box.current?.querySelector("select");
     field?.scrollIntoView?.({ block: "center" });
     field?.focus();
-  }, [asked]);
+  }, [asked, there]);
   if (!areaChoosable(state) || !state) return null;
   const choose = async (area: string) => {
     if (!area || busy) return;

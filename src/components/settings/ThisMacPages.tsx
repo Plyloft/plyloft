@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { CBtn, Details, Group, Row, RowValue, Section, Segmented, Select, Swatches, Toggle, TypeOrChoose } from "../ux";
+import { useContext, useEffect, useState } from "react";
+import { CBtn, Details, Group, Row, Section, Segmented, Select, Swatches, Toggle, TypeOrChoose, RowBriefContext, RowSays } from "../ux";
 import { useCheckedField } from "./CheckedField";
 import { useSettings } from "../../store/settingsStore";
 import { saveSidebarLayout } from "../../store/uiStore";
@@ -7,6 +7,7 @@ import { sidebarLayoutOf } from "../../lib/sidebarLayout";
 import { ChoiceRow, ResetThisPage, SettingsPage, TextRow, ToggleRow } from "./rows";
 import { useMacSettings, type MacSettings } from "./useMacSettings";
 import { field } from "./fields";
+import { howManyWaitHint, howManyWaitLabel, wallOn } from "../../lib/settingsShape";
 import { HIDDEN_FILES_HINT } from "../../lib/hiddenFiles";
 import { useDoctor } from "../../store/doctorStore";
 import { shellIntegrationScript, type SnippetShell } from "../../ipc";
@@ -40,7 +41,7 @@ const ACCENTS = [
   { id: "sunset", name: "Sunset", value: "sunset" },
 ];
 
-const THEMES = [
+export const THEMES = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
@@ -48,7 +49,7 @@ const THEMES = [
 ];
 
 /** SP-7: the Theme row's hint says what the chosen theme does. */
-const THEME_HINT: Record<string, string> = {
+export const THEME_HINT: Record<string, string> = {
   system: "Light or dark, as macOS is.",
   light: "Stays light whatever macOS uses.",
   dark: "Stays dark whatever macOS uses.",
@@ -62,6 +63,7 @@ export function AppearancePage({ scope, hiddenNote }: PageProps) {
   const theme = field("appearance.theme");
   const themeChosen = String(mac.value(theme) ?? "system");
   // GH #275: the sidebar ⌘\ hides, remembered in `windows.sidebar.collapsed`.
+  const wall = useSettings((s) => wallOn(s.settings));
   const sidebarShown = !useSettings((s) => sidebarLayoutOf(s.settings.windows).collapsed);
   return (
     <SettingsPage entry="appearance" scope={scope} hiddenNote={hiddenNote}>
@@ -110,7 +112,11 @@ export function AppearancePage({ scope, hiddenNote }: PageProps) {
             mac={mac}
             field={field("behavior.openOn")}
             label="Open on"
-            hint="Where Plyloft opens, and where a workspace opens when you switch to it."
+            hint={
+              wall
+                ? "Where a workspace opens when you switch to it. While the Wall is on, Plyloft itself opens on your projects."
+                : "Where Plyloft opens, and where a workspace opens when you switch to it."
+            }
             options={[
               { value: "inbox", label: "Inbox" },
               { value: "board", label: "Board" },
@@ -126,6 +132,14 @@ export function AppearancePage({ scope, hiddenNote }: PageProps) {
               }}
             />
           </Row>
+          {wall && (
+            <ToggleRow
+              mac={mac}
+              field={field("behavior.showHowManyWait")}
+              label={howManyWaitLabel(isWindows())}
+              hint={howManyWaitHint(isWindows())}
+            />
+          )}
           {/* QoL 1.168 S1-2: the quit sheet's "Don't ask again" for sessions. */}
           <ToggleRow
             mac={mac}
@@ -155,8 +169,8 @@ export function AppearancePage({ scope, hiddenNote }: PageProps) {
         page="appearance"
         hint={
           isWindows()
-            ? "The theme, the accent colour, screen reader support, where a workspace opens, what closing the window does and the question before quitting go back to how Plyloft ships."
-            : "The theme, the accent colour, screen reader support, where a workspace opens and the question before quitting go back to how Plyloft ships."
+            ? "The theme, the accent colour, screen reader support, where a workspace opens, the Wall, what closing the window does and the question before quitting go back to how Plyloft ships."
+            : "The theme, the accent colour, screen reader support, where a workspace opens, the Wall and the question before quitting go back to how Plyloft ships."
         }
       />
     </SettingsPage>
@@ -326,21 +340,29 @@ export function TileShellGroup({
   });
   // The commit is the setting's write, read first.
   const setTileShell = checked.onCommit;
+  // The Wall's line is made from plain words.
+  const plain = useContext(RowBriefContext) !== null;
+  const runs = `The program a new shell tile runs. Left empty it runs your ${isWindows() ? "default" : "login"} shell`;
+  const needs = isWindows()
+    ? " Dictation needs one that understands pasted text, such as PowerShell 7 (pwsh)."
+    : " Dictation needs one that understands pasted text: zsh, fish, or bash 5.1 and later — macOS ships bash 3.2, which does not.";
   return (
     <>
       <Group>
         <Row
           kind="text"
           label="Tile shell"
+          noticeBelow={checked.hasNotice}
           hint={
-            <>
-              {/* Walk (1.176.1): one line, so JSX keeps the space before "shell". */}
-              {`The program a new shell tile runs. Left empty it runs your ${isWindows() ? "default" : "login"} shell`}
-              {loginShell ? <> (<span className="ux-mono-fg">{loginShell}</span>)</> : null}.
-              {isWindows()
-                ? " Dictation needs one that understands pasted text, such as PowerShell 7 (pwsh)."
-                : " Dictation needs one that understands pasted text: zsh, fish, or bash 5.1 and later — macOS ships bash 3.2, which does not."}
-            </>
+            plain ? (
+              `${runs}${loginShell ? ` (${loginShell})` : ""}.${needs}`
+            ) : (
+              <>
+                {runs}
+                {loginShell ? <> (<span className="ux-mono-fg">{loginShell}</span>)</> : null}.
+                {needs}
+              </>
+            )
           }
         >
           <TypeOrChoose
@@ -355,7 +377,7 @@ export function TileShellGroup({
             label="Tile shell"
             placeholder={loginShell ?? (isWindows() ? "Your default shell" : "Your login shell")}
           />
-          {checked.line && <RowValue>{checked.line}</RowValue>}
+          <RowSays text={checked.line} warn={checked.warns} />
         </Row>
       </Group>
       {checked.notice}
@@ -449,7 +471,7 @@ export function snippetWhereHint(shell: SnippetShell, windows: boolean): string 
   return "Paste it at the end of the file, then open a fresh shell tile.";
 }
 
-function ShellIntegrationSnippet() {
+export function ShellIntegrationSnippet() {
   const choices = shellSnippetChoices(isWindows());
   const [which, setWhich] = useState<SnippetShell>(choices[0].value);
   const [script, setScript] = useState("");

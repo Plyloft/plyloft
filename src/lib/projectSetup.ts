@@ -5,6 +5,8 @@
 // Re-detect row. Pure (no React, no stores), so node runs it
 // (`src/lib/projectSetup.test.ts`).
 
+import { isNotNow } from "./notNow.ts";
+
 /** `project_config::SET_UP_TODO`, word for word (the test reads it there). */
 export const SET_UP_TODO =
   "Open Settings › Cards › Building and checking and press Re-detect";
@@ -137,7 +139,10 @@ export async function startSettingUpOnce<T>(
     return await run();
   } catch (e) {
     if (!canSetUpOnStart(e)) throw e;
-    const announce = await setUp().catch(() => null);
+    const announce = await setUp().catch((no) => {
+      if (isNotNow(no)) throw no;
+      return null;
+    });
     if (!announce) throw e;
     const result = await run();
     announce();

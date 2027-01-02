@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TutorialProgress } from "../lib/settingsShape";
 import { HelpMenu } from "../components/tutorial/HelpMenu";
 import { HelpSheets } from "../components/tutorial/HelpSheets";
+import { useSetup } from "../store/setupStore";
 import { DiagnosticsPage } from "../components/settings/DiagnosticsPage";
 import { resetHelpForTests, startHelp, useHelp } from "../store/helpStore";
 import { CHANGELOG_URL, highlightsFor } from "../lib/releaseHighlights";
@@ -354,5 +355,67 @@ describe("Updated to (QoL 1.168 S3)", () => {
     renderHelp();
     await waitFor(() => expect(useHelp.getState().version).toBe("1.167.0"));
     expect(useToasts.getState().toasts.map((t) => t.title)).not.toContain("Updated to 1.167.0");
+  });
+});
+
+describe("what changed with the Wall, once (card 6.5)", () => {
+  const wall = (on = true) =>
+    act(() => useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: on } } })));
+  const begin = async (version = "1.193.0") => {
+    localStorage.removeItem("ply.updateAnnounced");
+    act(() => useToasts.setState({ toasts: [], queue: [] }));
+    const view = renderHelp(undefined, version);
+    await waitFor(() => expect(useHelp.getState().version).toBe(version));
+    return view;
+  };
+  const sheet = () => screen.queryByRole("dialog", { name: "Your projects now open on the Wall" });
+
+  it("who comes from 1.192.0 reads it in place of the toast, with one button, and never again", async () => {
+    seed({ tutorial: { seenVersion: "1.192.0", seenSections: ["code"] } });
+    wall();
+    const { user, unmount } = await begin();
+    await waitFor(() => expect(sheet()).not.toBeNull());
+    expect(useToasts.getState().toasts).toEqual([]);
+    expect(sheet()!.textContent).toContain("Terminals, Library and History are under More.");
+    await user.click(within(sheet()!).getByRole("button", { name: "Got it" }));
+    expect(sheet()).toBeNull();
+    await waitFor(() => expect(record()).toEqual({ seenVersion: "1.192.0", seenSections: ["code", "wall-news"] }));
+    unmount();
+    resetHelpForTests();
+    await begin();
+    expect(sheet()).toBeNull();
+  });
+
+  it("All that's new goes on to New in this version", async () => {
+    seed();
+    wall();
+    const { user } = await begin();
+    await waitFor(() => expect(sheet()).not.toBeNull());
+    await user.click(within(sheet()!).getByRole("button", { name: "All that’s new" }));
+    expect(sheet()).toBeNull();
+    expect(screen.getByRole("dialog", { name: "New in this version" })).toBeTruthy();
+    await waitFor(() => expect(record()).toEqual({ seenVersion: "1.193.0", seenSections: ["wall-news"] }));
+  });
+
+  it("not on a new install, not with the Wall off, not to who started on it", async () => {
+    for (const [how, on] of [[{ newInstall: true }, true], [{}, false], [{ tutorial: { seenVersion: "1.193.0" } }, true]] as const) {
+      seed(how);
+      wall(on);
+      const { unmount } = await begin();
+      expect(sheet()).toBeNull();
+      unmount();
+      resetHelpForTests();
+    }
+  });
+
+  it("waits under Setup, which covers everything", async () => {
+    seed();
+    wall();
+    act(() => useSetup.setState({ open: true }));
+    await begin();
+    await waitFor(() => expect(useHelp.getState().wallNews).toBe(true));
+    expect(sheet()).toBeNull();
+    act(() => useSetup.setState({ open: false }));
+    expect(sheet()).not.toBeNull();
   });
 });

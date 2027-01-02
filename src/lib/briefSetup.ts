@@ -32,26 +32,30 @@ export function briefSetupLine(input: {
    *  the one fact the sentence didn't say (the facts line waits for the
    *  first build). */
   area?: { name: string; areas: number } | null;
+  /** The accounts chosen for this card, by name; null where none is. */
+  accounts?: { builder: string | null; reviewer: string | null };
 }): string {
-  const { builder, challenger, permissions, area } = input;
+  const { builder, challenger, permissions, area, accounts } = input;
+  const on = (account: string | null | undefined) => (account ? ` (${account})` : "");
   const goes = area && area.areas >= 2 && area.name.trim() ? ` It goes to ${area.name.trim()}.` : "";
-  const reviewer = challenger === builder ? `a second ${NAME[challenger]} session` : NAME[challenger];
+  const reviewer = challenger === builder ? `a second ${NAME[challenger]} session${on(accounts?.reviewer)}` : `${NAME[challenger]}${on(accounts?.reviewer)}`;
   // 1.175.0 F9 (owner I1): with "asks", Claude follows its own setting.
   const how = permissions === "asks" && builder === "claude" ? "with its own permission setting" : HOW[permissions];
-  return `${NAME[builder]} builds it in a copy of your project, ${how}; ${reviewer} reviews it.${goes}`;
+  return `${NAME[builder]}${on(accounts?.builder)} builds it in a copy of your project, ${how}; ${reviewer} reviews it.${goes}`;
 }
 
 /** 1.176.3 (first ten minutes): the two sentences after it, always shown
  *  before the build — whose plans it uses, and that it can be undone. The
  *  plans are the Builder's and the Reviewer's own (Claude, ChatGPT), never
- *  an API key of Plyloft's; one AI for both roles names one plan. */
-export function briefSetupMore(builder: Vendor, challenger: Vendor = builder): string {
+ *  an API key of Plyloft's; one AI for both roles names one plan. `where`:
+ *  the simple card page (3.7) has a row in place of the ⋯. */
+export function briefSetupMore(builder: Vendor, challenger: Vendor = builder, where = "its ⋯ menu"): string {
   const plan = (v: Vendor) => (v === "codex" ? "ChatGPT" : "Claude");
   const uses =
     builder === challenger
       ? `your own ${plan(builder)} plan, the same allowance as when you use ${builder === "codex" ? "Codex" : "Claude"} yourself`
       : `your own ${plan(builder)} and ${plan(challenger)} plans, the same allowance as when you use them yourself`;
-  return `It uses ${uses}. Your project does not change until you ship the result. You can delete the card, and its copy once it has one, from its ⋯ menu.`;
+  return `It uses ${uses}. Your project does not change until you ship the result. You can delete the card, and its copy once it has one, from ${where}.`;
 }
 
 /** The press beside the sentence, and what it does. */

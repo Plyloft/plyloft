@@ -187,15 +187,15 @@ const onCard = (patch: Partial<TutorialProgress> = {}): TutorialProgress => ({ .
   assert.equal(BASE_STEPS.filter((s) => s.counted).length, 10, "the base chapter counts 10 (B5b, F4's question and B11 are not)");
   assert.deepEqual(
     CHAPTERS.map((c) => c.id),
-    ["base", "inbox-history", "talk", "terminals", "code", "library", "all-skills", "ship-batch", "team", "settings-search"],
+    ["base", "wall", "inbox-history", "talk", "terminals", "code", "library", "all-skills", "ship-batch", "team", "settings-search"],
     "the base chapter, then §6.1's optional chapters (TU-7); New in this version is each release's highlights, not a chapter",
   );
   const anchors = new Set<string>(TOUR_ANCHORS);
   assert.equal(anchors.size, TOUR_ANCHORS.length, "anchor ids are unique");
   assert.equal(
     TOUR_ANCHORS.length,
-    26,
-    "§4.3's first set, 1.173.0 A3's terminals-new-copy, B2's sidebar-area and E3's board-next-improvement",
+    29,
+    "§4.3's first set, 1.173.0 A3's terminals-new-copy, B2's sidebar-area and E3's board-next-improvement, and the Wall's row and box",
   );
   assert.ok(anchors.has("terminals-new-copy"), "A3: New › In a new copy…");
   assert.ok(anchors.has("sidebar-area"), "B2: the area picker under the workspace's name");

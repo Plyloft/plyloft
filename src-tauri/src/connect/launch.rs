@@ -33,7 +33,8 @@ pub(super) fn retract(node: &mut Peer, keep_version: bool) {
     node.trial_available = node
         .version
         .as_deref()
-        .is_some_and(|v| trial_candidate(&node.provider, v));
+        // One proved here that lost its tools lost them for another reason.
+        .is_some_and(|v| !super::transport::compatible(&node.provider, Some(v)) && trial_candidate(&node.provider, v));
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -150,11 +151,7 @@ impl Launch {
     /// return the normal tile's argv so no Connect MCP is injected.
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str, command: &portable_pty::CommandBuilder) -> Option<Vec<String>> {
-        #[cfg(windows)]
         let as_checked = self.proof.as_ref().is_none_or(|p| p.runs_as_checked(command.get_env("NODE_OPTIONS")));
-        #[cfg(not(windows))]
-        let (as_checked, _) = (true, command);
-        #[cfg(windows)]
         if !as_checked || self.proof.is_none() && super::compatibility::through_another(cmd, path) {
             if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
                 if let Some(node) = room.nodes.iter_mut().find(|p| p.id == self.key) {
@@ -203,10 +200,9 @@ impl Launch {
             {
                 room.nodes[i].pid = Some(pid);
                 drop(rooms);
-                listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid,
-                    #[cfg(windows)]
-                    proof.map(super::transport::Checked::by),
-                );
+                // A program a Mac starts itself was checked as it started.
+                let proof = proof.filter(|p| cfg!(windows) || p.behind_node());
+                listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid, proof.map(super::transport::Checked::by));
             } else {
                 let enabled = room.enabled;
                 retract(&mut room.nodes[i], enabled);

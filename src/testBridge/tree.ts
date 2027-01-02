@@ -3,6 +3,8 @@
 // accessible name, states and a ref stable for the life of the element.
 // Loaded only in test-bridge builds (`__PLY_TEST_BRIDGE__`).
 
+import { headerOf } from "../lib/tileHeader";
+
 export type Node = {
   el: Element;
   ref: string;
@@ -84,6 +86,8 @@ export function roleOf(el: Element): string {
   // UX P1 (P-A): a card surface that says which rule of `presentCard` its
   // words came from is a node of its own, so the walk can compare surfaces.
   if (el.hasAttribute("data-ply-rule") && !NATIVE_ROLE_TAGS.has(tag)) return "group";
+  // 1.193.0: a box on Connect's map, with its words and their colour.
+  if (el.hasAttribute("data-connect-node")) return "group";
   switch (tag) {
     case "button":
     case "summary":
@@ -203,6 +207,8 @@ export function nameOf(el: Element, role = roleOf(el)): string {
   }
   const label = el.getAttribute("aria-label");
   if (label && clean(label)) return clean(label);
+  const box = el.hasAttribute("data-connect-node") && el.querySelector(".ux-connect-graph-name strong");
+  if (box) return clean(textOf(box));
   const tag = el.tagName.toLowerCase();
   if (tag === "input" || tag === "textarea" || tag === "select") {
     const field = el as HTMLInputElement;
@@ -246,6 +252,8 @@ function statesOf(el: Element, role: string): string[] {
   // UX P1 (P-A): the rule of `presentCard` a card surface's words came from.
   const rule = el.getAttribute("data-ply-rule");
   if (rule) states.push(`rule=${rule}`);
+  const said = el.hasAttribute("data-connect-node") && el.querySelector(".ux-connect-graph-node-status");
+  if (said) states.push(`map="${clean(said.querySelector("span")?.textContent ?? "")}"`, `tone=${said.getAttribute("data-tone") || "none"}`);
   // 1.191.0: the rehearsal finds a team's controls by these, not by words.
   for (const { name, value } of Array.from(el.attributes)) {
     if (/^data-run(-|$)/.test(name)) states.push(`${name.slice(5)}=${value}`);
@@ -352,7 +360,8 @@ export function buildTree(root: Element, options: TreeOptions): { nodes: Node[];
 }
 
 function terminalName(el: Element): string {
-  const label = el.closest(".tile")?.querySelector(".tile-label")?.textContent;
+  const tile = el.closest<HTMLElement>(".tile");
+  const label = (tile?.querySelector(".tile-label") ?? (tile && headerOf(tile)?.querySelector(".wall-chat-name")))?.textContent;
   return clean(label ?? "") || "terminal";
 }
 

@@ -22,8 +22,9 @@ import { useSettings } from "../../store/settingsStore";
 import { DEFAULT_PROJECTS_FOLDER } from "../../lib/settingsShape";
 import { projectsFolderLook } from "../../ipc";
 import { FOLDER_HELP, pickerStart } from "../../lib/projectFolderPicker";
-import { CBtn, Callout, CheckList, CheckRow, ChoiceList, Details, Group, Row, Select, Sheet } from "../ux";
+import { CBtn, Callout, CheckList, CheckRow, ChoiceList, Group, Row, Select } from "../ux";
 import { IdentityNeeded, type StepPrimary } from "./GitStep";
+import { SaveFilesSheet } from "./SaveFilesSheet";
 import { openExistingProject, registerProject } from "../../store/firstProjectStore";
 import { openPutOnGithub } from "../../store/putOnGithubStore";
 import { machineWords } from "../../lib/platform";
@@ -43,7 +44,6 @@ import {
 import { accountChoiceNeeded } from "../settings/GitHubAccountsSection";
 import {
   accountChoices,
-  count,
   DEFAULT_WORK_WAY,
   defaultBranch,
   folderView,
@@ -51,10 +51,7 @@ import {
   SAVE_WORK_LABEL,
   saveSheet,
   saveWorkSheet,
-  secretKeptWarning,
-  splitDetails,
   untrackedLeaveOut,
-  size,
   IDENTITY_FOR_SAVE,
   unsavedSkippedNote,
   type UnsavedWorkWay,
@@ -449,114 +446,19 @@ export function ProjectFromFolder({
       {error && <Callout kind="danger" text={error} />}
 
       {sheet && sheetInsp && words8a && (
-        <Sheet
-          title={words8a.title}
-          lede={words8a.lede}
-          onClose={closeSheet}
-          actions={
-            <>
-              <CBtn tone="quiet" onClick={closeSheet}>
-                Cancel
-              </CBtn>
-              <CBtn
-                tone="accent"
-                onClick={() => void save()}
-                disabled={busy || plan === null || Boolean(words8a.refused) || (words8a.incomplete !== null && !goOn)}
-              >
-                {words8a.confirm}
-              </CBtn>
-            </>
-          }
-        >
-          <p className="ux-setup-note">{words8a.list}</p>
-          {words8a.filesLine && <p className="ux-setup-note" data-ply-save-files="">{words8a.filesLine}</p>}
-          {words8a.hugeWarning && <Callout kind="warn" text={words8a.hugeWarning} />}
-          {sheetInsp.toSave && sheetInsp.toSave.topLevel.length > 0 && (words8a.hugeWarning || words8a.incomplete) && (
-            <Details summary="Show what will be saved">
-              <pre className="ux-output">
-                {sheetInsp.toSave.topLevel
-                  .map((e) => `${e.name}${e.isDir ? "/" : ""}  ${count(e.files)} ${e.files === 1 ? "file" : "files"}, ${size(e.bytes)}`)
-                  .join("\n")}
-              </pre>
-            </Details>
-          )}
-          {words8a.incomplete && (
-            <>
-              <Callout kind="warn" text={words8a.incomplete} />
-              <CheckList label="Go on anyway">
-                <CheckRow checked={goOn} onChange={setGoOn}>
-                  Save it anyway
-                </CheckRow>
-              </CheckList>
-            </>
-          )}
-          {words8a.largeIntro && (
-            <>
-              <p className="ux-setup-note">{words8a.largeIntro}</p>
-              <CheckList label="Large files left out">
-                {sheetInsp.largeFiles.map((f) => (
-                  <CheckRow
-                    key={f.path}
-                    checked={leaveOut.includes(f.path)}
-                    onChange={(on) => setLeaveOut((l) => (on ? [...l, f.path] : l.filter((p) => p !== f.path)))}
-                    note={size(f.bytes)}
-                  >
-                    {f.path}
-                  </CheckRow>
-                ))}
-              </CheckList>
-            </>
-          )}
-          {words8a.refused && <Callout kind="warn" text={words8a.refused} />}
-          {words8a.buildIntro && (
-            <>
-              <p className="ux-setup-note">{words8a.buildIntro}</p>
-              <CheckList label="Package and build folders left out">
-                {(sheetInsp.buildFolders ?? []).map((f) => (
-                  <CheckRow
-                    key={f.path}
-                    checked={leaveOut.includes(f.path)}
-                    onChange={(on) => setLeaveOut((l) => (on ? [...l, f.path] : l.filter((p) => p !== f.path)))}
-                    note={f.files === 1 ? "1 file" : `${count(f.files)} files`}
-                  >
-                    {f.path}
-                  </CheckRow>
-                ))}
-              </CheckList>
-            </>
-          )}
-          {words8a.nestedLine && <p className="ux-setup-note">{words8a.nestedLine}</p>}
-          {words8a.secretsIntro && (
-            <>
-              <p className="ux-setup-note">{words8a.secretsIntro}</p>
-              <CheckList label="Passwords or keys left out">
-                {sheetInsp.secrets.map((f) => (
-                  <CheckRow
-                    key={f.path}
-                    checked={leaveOut.includes(f.path)}
-                    onChange={(on) => setLeaveOut((l) => (on ? [...l, f.path] : l.filter((p) => p !== f.path)))}
-                  >
-                    {f.path}
-                  </CheckRow>
-                ))}
-              </CheckList>
-              {sheetInsp.secrets
-                .filter((f) => !leaveOut.includes(f.path))
-                .map((f) => (
-                  <Callout key={f.path} kind="warn" text={secretKeptWarning(f.path)} />
-                ))}
-            </>
-          )}
-          <Details summary="Details">
-            <pre className="ux-output">{words8a.commands.join("\n")}</pre>
-          </Details>
-          {sheetError && <Callout kind="danger" text={splitDetails(sheetError).text} />}
-          {sheetError && splitDetails(sheetError).details && (
-            <Details summary="What Git said">
-              <pre className="ux-output">{splitDetails(sheetError).details}</pre>
-            </Details>
-          )}
-        </Sheet>
+        <SaveFilesSheet
+          insp={sheetInsp}
+          words={words8a}
+          ready={plan !== null}
+          busy={busy}
+          error={sheetError}
+          leaveOut={leaveOut}
+          onLeaveOut={setLeaveOut}
+          goOn={goOn}
+          onGoOn={setGoOn}
+          onCancel={closeSheet}
+          onSave={() => void save()}
+        />
       )}
     </>
   );

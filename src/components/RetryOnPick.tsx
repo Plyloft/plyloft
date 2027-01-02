@@ -13,6 +13,8 @@ import { EMPTY_ROLE_MODELS, type AgentRole, type AgentVendor } from "../lib/role
 import { effortOptions, modelSuggestions } from "../lib/modelCatalog";
 import { TEAM_LABEL, rowValue, withTeam } from "../lib/workspaceModels";
 import { cardRoleModel } from "../lib/cardModels";
+import { movesTo } from "../lib/cardAccounts";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { RETRY_ON_LABEL, retryOffered } from "../lib/retryOn";
 
 /**
@@ -119,6 +121,7 @@ function RetryOnMenu({
   const [model, setModel] = useState(first.model ?? "");
   const [effort, setEffort] = useState(first.reasoning ?? "");
   const [busy, setBusy] = useState(false);
+  const moves = movesTo(useClaudeAccountRows(), card, vendor, role);
   const teamModel = rowValue(team, vendor, role, "model");
   const suggestions = [
     ...(teamModel ? [{ value: teamModel, hint: TEAM_LABEL }] : []),
@@ -159,8 +162,8 @@ function RetryOnMenu({
       />
       <p className="ux-card-model-line">
         {role === "builder"
-          ? "Starts a new session on the work already in the card's copy. The card's own model stays as it is."
-          : "Reviews the same work again once on it. The card's own model stays as it is."}
+          ? moves ? `Starts a new session on ${moves.name}, on the work already in the card's copy. The card's own model stays as it is.` : "Starts a new session on the work already in the card's copy. The card's own model stays as it is."
+          : moves ? `Reviews the same work again once on it, on ${moves.name}. The card's own model stays as it is.` : "Reviews the same work again once on it. The card's own model stays as it is."}
       </p>
       <CBtn tone="strong" size="sm" disabled={busy} onClick={() => void retry()} data-ply-retry-on-start="">
         {role === "builder" ? "Retry the Builder" : "Retry the review"}

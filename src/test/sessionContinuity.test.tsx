@@ -10,7 +10,7 @@
 //     itself away once a session opens or starts in that workspace.
 //  3. Resume… tells two conversations of one name apart.
 //  4. An empty page after closing the tiles says "No sessions open".
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { TileGrid } from "../components/TileGrid";
 import { tilesInGridOrder, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
@@ -415,6 +415,9 @@ describe("after a relaunch", () => {
 
 describe("Resume…", () => {
   it("tells two conversations of one name apart, never with more than a title's words", async () => {
+    // Noon: just after midnight "two minutes ago" is yesterday.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 28, 12, 0) });
+    onTestFinished(() => void vi.useRealTimers());
     const now = Date.now();
     const rows: TerminalConversation[] = [
       { kind: "claude", cliSessionId: "c-1", title: "Walk rename", titleSource: "user", updatedAt: now - 60_000, live: false, opening: "Rename the tiles" },

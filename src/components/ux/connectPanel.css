@@ -932,6 +932,26 @@ section.ux-connect-team {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.ux-connect-proposal-does {
+  display: grid;
+  gap: var(--page-space-md);
+  padding-top: var(--space-lg);
+}
+/* A part of what follows shows under it, so the sheet is seen to go on. */
+.ux-connect-proposal-limits {
+  scroll-margin-bottom: var(--page-space-xl);
+}
+.ux-connect-proposal-told {
+  display: grid;
+  gap: var(--page-space-sm);
+}
+.ux-connect-proposal-told p,
+.ux-connect-proposal-does p {
+  margin: 0;
+}
+.ux-connect-proposal-does .wall-fold {
+  padding-inline: 0;
+}
 .ux-connect-proposal-text {
   box-sizing: border-box;
   resize: none;

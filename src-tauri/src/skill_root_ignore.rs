@@ -88,6 +88,7 @@
 //! newline. Afterwards the doctor's own check runs again and its answer is
 //! returned as it is, including "still ignored".
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -168,9 +169,8 @@ pub struct IgnoreFixOutcome {
 // ── Git ─────────────────────────────────────────────────────────────
 
 fn git(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    crate::platform::git_command()
-        .args(args)
-        .current_dir(dir)
+    crate::platform::git_command(dir)
+        .git_args(args)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))
@@ -268,13 +268,12 @@ impl Hit {
 /// settings (`key=value`).
 fn check_ignore(dir: &Path, config: &[String], paths: &[String]) -> Result<Vec<Hit>, String> {
     use std::io::Write;
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(dir);
     for setting in config {
         cmd.arg("-c").arg(setting);
     }
     let mut child = cmd
         .args(["check-ignore", "-v", "-n", "-z", "--stdin"])
-        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

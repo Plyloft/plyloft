@@ -3,7 +3,7 @@
 // Run: node --experimental-strip-types src/lib/backendMarks.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BACKEND_MARK_PREFIXES, PATH_GONE_PREFIX, backendMarkTool, backendMarks, markedPathGone, showBackendText } from "./backendMarks.ts";
+import { BACKEND_MARK_PREFIXES, COPY_LINK_PREFIX, PATH_GONE_PREFIX, SUBMODULES_UNREAD_PREFIX, backendMarkTool, backendMarks, changedCopyLink, markedPathGone, showBackendText, unreadSubmodules } from "./backendMarks.ts";
 
 // The pair: each prefix is the Rust constant (`cli_fresh.rs`).
 const rust = readFileSync(new URL("../../src-tauri/src/cli_fresh.rs", import.meta.url), "utf8");
@@ -44,3 +44,21 @@ assert.deepEqual(backendMarks(folder), []);
 assert.equal(showBackendText(folder), "workspace cwd does not exist: /p");
 
 console.log("backendMarks: ok");
+
+// The copy whose link to its project changed (`copy_git.rs`).
+const copyGit = readFileSync(new URL("../../src-tauri/src/copy_git.rs", import.meta.url), "utf8");
+assert.ok(copyGit.includes(`LINK_PREFIX: &str = "${COPY_LINK_PREFIX}"`), "COPY_LINK_PREFIX is the Rust constant");
+const link = 'PLY_COPY_LINK_V1:{"copy":"/p/{x}/a"}\nThis copy’s link to its project has changed, so Plyloft ran no Git in it.';
+assert.deepEqual(changedCopyLink(`Couldn't read the copy: ${link}`), { copy: "/p/{x}/a", sentence: link.split("\n")[1] });
+assert.equal(changedCopyLink("This copy’s link"), null);
+assert.equal(changedCopyLink("PLY_COPY_LINK_V1:{oops}\nx"), null);
+assert.equal(showBackendText(`Couldn't read the copy: ${link}`), `Couldn't read the copy: ${link.split("\n")[1]}`);
+assert.equal(showBackendText("PLY_COPY_LINK_V1:{oops}\nx"), "x");
+
+// The card whose submodules nobody could tell about (`copy_git/ship.rs`).
+const copyShip = readFileSync(new URL("../../src-tauri/src/copy_git/ship.rs", import.meta.url), "utf8");
+assert.ok(copyShip.includes(`UNREAD_PREFIX: &str = "${SUBMODULES_UNREAD_PREFIX}"`), "SUBMODULES_UNREAD_PREFIX is the Rust constant");
+const unread = 'ship_batch blocked: card `A`: PLY_SUBMODULES_UNREAD_V1:{"asked":"x1","card":"a","workspace":"ws"}\nPlyloft couldn\'t tell.';
+assert.deepEqual(unreadSubmodules(unread), { workspace: "ws", card: "a", asked: "x1", sentence: "Plyloft couldn't tell." });
+assert.equal(unreadSubmodules("PLY_SUBMODULES_UNREAD_V1:{oops}\nx"), null);
+assert.equal(showBackendText(unread), "ship_batch blocked: card `A`: Plyloft couldn't tell.");

@@ -11,6 +11,8 @@ import { targetHere } from "./worktreeBase.ts";
 import { SESSION_WORDS, agreeWithBuilderLabel } from "./deliveryWords.ts";
 import { nameComesOffSentence, nameOffSentence } from "./cardClaim.ts";
 
+/** The headline of a card whose checks failed. */
+export const CHECKS_FAILED = "Checks failed";
 /** 1.171.0 C2 (CF8): the card's headline when its Builder session is gone
  *  — the session word Closed, said of the session (the card state "Closed"
  *  is a card that finished). */
@@ -613,7 +615,7 @@ export const CARD_STATE_PRESENTATION: Record<
     actionId: "retry-work",
   },
   "verify-failed": {
-    label: "Checks failed",
+    label: CHECKS_FAILED,
     actionLabel: "See what failed",
     // GH #262: the card page counts them (`checksFailedWords`).
     helper: "The checks failed.",

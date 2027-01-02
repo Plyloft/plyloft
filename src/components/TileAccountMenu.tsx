@@ -15,6 +15,7 @@ export function TileAccountMenu({
   label,
   trigger,
   onClose,
+  page,
 }: {
   /** The chip's box when the menu opened. */
   anchor: DOMRect;
@@ -22,6 +23,8 @@ export function TileAccountMenu({
   label: string;
   trigger: RefObject<HTMLElement | null>;
   onClose: (refocus: boolean) => void;
+  /** Which list it shows, for a menu that has more: another starts from its first row. */
+  page?: string;
 }) {
   const root = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -51,7 +54,7 @@ export function TileAccountMenu({
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <MenuList items={items} label={label} onClose={onClose} />
+      <MenuList key={page} items={items} label={label} onClose={onClose} />
     </span>,
     document.body,
   );

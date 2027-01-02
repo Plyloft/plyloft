@@ -219,15 +219,14 @@ fn git_lists_only_the_names_detect_reads_case_blind() {
         std::fs::write(&path, "{}").unwrap();
     }
     let git = |args: &[&str]| {
-        let ok = crate::platform::git_command().args(args).current_dir(root).output().unwrap().status.success();
+        let ok = crate::platform::git_command(root).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     };
     git(&["init", "-q"]);
     git(&["add", "-A"]);
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(root)
         .args(["-c", "core.quotepath=off", "ls-files", "-z", "--"])
         .args(&specs)
-        .current_dir(root)
         .output()
         .unwrap();
     let listed = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -349,7 +348,7 @@ fn the_solo_sandbox_is_found_from_git_with_no_origin() {
         std::fs::write(&path, solo_read(file).unwrap_or_else(|| "<h1>Site</h1>".into())).unwrap();
     }
     let git = |args: &[&str]| {
-        let ok = crate::platform::git_command().args(args).current_dir(root).output().unwrap().status.success();
+        let ok = crate::platform::git_command(root).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     };
     git(&["init", "-q"]);

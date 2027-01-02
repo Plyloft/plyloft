@@ -596,6 +596,16 @@ assert.equal(cardTimeline(base())[0].text, "Card created");
     "6 files changed. Checks passed and the Reviewer approved it.",
   );
   assert.equal(nowFacts("ready-to-ship", base(), { filesChanged: 1, now }), "1 file changed.");
+  // Card 3.7: under a sentence that says it already, only what is new.
+  const said = { ...ctx, said: { checked: true as const } };
+  assert.equal(nowFacts("ready-to-ship", ready, said), "6 files changed.");
+  assert.equal(nowFacts("ready-to-ship", withLedger([finding("F1", "P2")]), said), "6 files changed. The Reviewer left 1 small note.");
+  assert.equal(nowFacts("ready-to-ship", ready, { ...said, filesChanged: null }), "");
+  assert.equal(nowFacts("ready-to-ship", ready, { ...ctx, said: { checked: null } }), nowFacts("ready-to-ship", ready, ctx));
+  const skipped = { ...ready, builder: { ...ready.builder!, review: { ...ready.builder!.review!, status: "skipped", verdict: undefined } } } as typeof ready;
+  assert.equal(nowFacts("ready-to-ship", skipped, { ...ctx, said: { checked: false, skipped: "review" } }), "6 files changed. Checks passed.");
+  assert.equal(nowFacts("ready-to-ship", { ...skipped, verifyStatus: "skipped" }, { ...ctx, said: { checked: false, skipped: "both" } }), "6 files changed.");
+  assert.equal(nowFacts("ready-to-ship", { ...ready, verifyStatus: "skipped" }, { ...ctx, said: { checked: false, skipped: "checks" } }), "6 files changed. The Reviewer approved it.");
   // GH #333: no checks set up is said as such, never "checks passed".
   assert.equal(
     nowFacts("ready-to-ship", { ...ready, verifyHistory: [{ verifyRunId: "v0", status: "passed", endedAt: 4, steps: [] }] }, ctx),

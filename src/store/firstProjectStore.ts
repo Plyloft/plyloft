@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { workspaceSetGithubAccount } from "../ipc";
 import { useWorkspaces, type Workspace } from "./workspaceStore";
 import { pushErrorToast } from "../lib/errorToast";
+import { unarchive } from "./archiveStore";
 
 /**
  * OB-12 (§5 step 8a "Detached HEAD", 8b "Default branch has no commits but
@@ -49,5 +50,7 @@ export async function registerProject(input: {
 
 /** "Open it": a folder already in Plyloft becomes Setup's active workspace. */
 export async function openExistingProject(id: string): Promise<void> {
+  // Archived: it is back, as the person asked for it.
+  await unarchive(id);
   await useWorkspaces.getState().setActive(id);
 }

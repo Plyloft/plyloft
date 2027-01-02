@@ -30,10 +30,14 @@ export const COPIES_TITLE = "Copies";
 export const COPIES_LEDE = "Work started from a terminal, each in its own copy of the project.";
 // G2 (1.173.0): this, PR_SHEET_REACH_TAIL and copies.rs COPY_PR_BODY name
 // the Reviewer (once the Challenger).
+export const TEAM_COPIES_LEDE = "Each chat of this team works in its own copy of the project.";
 export const COPIES_STATUS =
   "“Make it a card” gives the copy to a new card: the Reviewer and your checks then look at it like any card's work.";
 export const COPIES_EMPTY = "No copies yet. New › In a new copy… opens a terminal in one.";
+/** On the Wall, which has no New. */
+export const COPIES_EMPTY_ON_WALL = "No copies yet.";
 
+export const SEE_THE_CHANGES = "See the changes";
 export const MAKE_IT_A_CARD = "Make it a card";
 export const OPEN_A_PULL_REQUEST = "Open a pull request";
 export const OPEN_A_TERMINAL = "Open a terminal";
@@ -243,16 +247,17 @@ export const PR_SHEET_REACH_TAIL = "instead to have the Reviewer and your checks
 export const PR_SHEET_OPEN = "Open the pull request";
 export const PR_SHEET_OPENING = "Opening the pull request…";
 
-/** The Throw away confirmation, asked only when the copy holds saved
- *  changes that exist nowhere else; null when it goes at once (Undo in the
- *  toast). */
-export function throwAwayAsk(saved: number): { title: string; body: string } | null {
-  if (saved <= 0) return null;
-  const what = saved === 1 ? "1 saved change" : `${saved} saved changes`;
-  return {
-    title: "Throw this copy away?",
-    body: `${what} will be deleted with the copy after 7 days in the Trash. Until then, Bring it back restores it whole.`,
-  };
+/** The Throw away confirmation, asked only when the copy holds work that
+ *  exists nowhere else, or git can't say; null when it goes at once (Undo in
+ *  the toast). */
+export function throwAwayAsk({ saved, unsaved }: Pick<CopyView, "saved" | "unsaved">): { title: string; body: string } | null {
+  const what = [
+    unsaved && (unsaved === 1 ? "1 changed file" : `${unsaved} changed files`),
+    saved > 0 && (saved === 1 ? "1 saved change" : `${saved} saved changes`),
+  ].filter(Boolean);
+  if (unsaved !== null && !what.length) return null;
+  const has = [what.length && `It has ${what.join(" and ")}.`, unsaved === null && `Plyloft can’t read what ${what.length ? "else " : ""}changed in it.`].filter(Boolean).join(" ");
+  return { title: "Throw this copy away?", body: `${has} You can bring it back for 7 days.` };
 }
 
 export const THROWN_AWAY_TITLE = "Copy thrown away";

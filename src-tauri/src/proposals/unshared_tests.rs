@@ -8,9 +8,8 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();
@@ -371,10 +370,9 @@ fn a_rebase_of_main_in_progress_refuses_it() {
     std::fs::write(cwd.join("app.txt"), "two\n").unwrap();
     git(cwd, &["commit", "-q", "-am", "two"]);
     let proposal = agents_proposal(cwd);
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(["rebase", "-i", "HEAD~1"])
         .env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 's/^pick/edit/'")
-        .current_dir(cwd)
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

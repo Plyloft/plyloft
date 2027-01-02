@@ -98,7 +98,7 @@ impl LaunchInventory {
                 aside.display()
             ));
         }
-        let ids: Vec<String> = workspaces.snapshot().workspaces.into_iter().map(|w| w.id).collect();
+        let ids: Vec<String> = workspaces.everything().workspaces.into_iter().map(|w| w.id).collect();
         let boards_dir = crate::kanban::boards_dir(config_dir);
         if let Some(aside) = workspaces.set_aside() {
             inventory.doubt(format!("the project list couldn't be read and was set aside as {}", aside.display()));

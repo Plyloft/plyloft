@@ -107,9 +107,9 @@ assert.equal(rows([tile("fresh")]).length, 0);
 // expanded one when one is); Mark all seen takes every counted turn.
 {
   const r = rows([tile("a", { turnAt: now - 90_000 }), tile("b", { turnAt: now - 80_000 }), tile("q", { question: "decision" })]);
-  const onTerminals = { workspaceId: "ws", mode: "terminals", cardId: null, expandedTileId: null };
+  const onTerminals = { workspaceId: "ws", mode: "terminals", cardId: null, tileIds: null };
   assert.deepEqual(tilesSeenOnScreen(r, onTerminals).map((x) => x.tileId), ["a", "b"]);
-  assert.deepEqual(tilesSeenOnScreen(r, { ...onTerminals, expandedTileId: "b" }).map((x) => x.tileId), ["b"]);
+  assert.deepEqual(tilesSeenOnScreen(r, { ...onTerminals, tileIds: ["b"] }).map((x) => x.tileId), ["b"]);
   assert.deepEqual(tilesSeenOnScreen(r, { ...onTerminals, mode: "board" }), []);
   assert.deepEqual(tilesSeenOnScreen(r, { ...onTerminals, workspaceId: "other" }), []);
   assert.deepEqual(tilesSeenOnScreen(r, null), [], "nothing is seen while Plyloft is not in front");
@@ -132,7 +132,7 @@ assert.equal(rows([tile("fresh")]).length, 0);
       ev("review:c1:other-ws", { workspaceId: "ws2" }),
     ],
   } as unknown as InboxFeed;
-  const open = { workspaceId: "ws", mode: "board", cardId: "c1", expandedTileId: null };
+  const open = { workspaceId: "ws", mode: "board", cardId: "c1", tileIds: null };
   assert.deepEqual(cardRowsSeenOnScreen(feed, open), ["changes:c1:b2-1", "failed:c1:b2-1"]);
   assert.deepEqual(cardRowsSeenOnScreen(feed, { ...open, cardId: null }), []);
   assert.deepEqual(cardRowsSeenOnScreen(feed, { ...open, mode: "inbox" }), []);

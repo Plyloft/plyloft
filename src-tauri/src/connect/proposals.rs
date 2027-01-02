@@ -22,6 +22,8 @@ const PER_HOUR: usize = 5;
 const HOUR: i64 = 60 * 60 * 1000;
 /// Decided proposals an orchestrator can still follow.
 const MAX_FOLLOWED: usize = 5;
+/// And those whose cards the Map still shows under their team.
+const MAX_SHOWN: usize = 20;
 
 /// What `cards` may say of the cards with these IDs, in fixed words. A card
 /// that isn't in the answer couldn't be read.
@@ -200,7 +202,7 @@ fn narrow(line: &str) -> String {
 /// The text as the person will read it, and whether something hidden went.
 /// Plyloft's own marks of an issue (`<!-- plyloft:claim … -->`) hide in one
 /// too, and would be believed there: they become plain text.
-pub(super) fn visible(text: &str, lines: bool) -> (String, bool) {
+pub(crate) fn visible(text: &str, lines: bool) -> (String, bool) {
     let text = text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}', '\u{85}'], "\n");
     let mut out = seen(&text);
     let mut cleaned = out.len() != text.len();
@@ -318,7 +320,32 @@ impl Room {
             self.lose_proposal(&chat, true);
         }
         let nodes = &self.nodes;
-        self.proposals.retain(|p| p.who.is_some() || nodes.iter().any(|n| n.id == p.from && n.orchestrator && n.capable));
+        // Its cards go on while it can't be verified: they stay on the Map.
+        self.proposals.retain(|p| {
+            p.who.is_some() || nodes.iter().any(|n| n.id == p.from && n.orchestrator && (n.capable || p.stage != Stage::Open))
+        });
+    }
+
+    /// The chat that plans a team closes, and the team is still there: the
+    /// cards it proposed stay with it, by its conversation.
+    pub(super) fn hold_cards(&mut self, chat: &str) {
+        let Some(who) = self.nodes.iter().find(|n| n.id == chat).map(Peer::who) else { return };
+        if who.conversation.is_none() || self.run.as_ref().and_then(run::Run::planner) != who.conversation {
+            return;
+        }
+        for p in self.proposals.iter_mut().filter(|p| p.from == chat && p.who.is_none() && p.stage == Stage::Decided) {
+            p.outlive(who.clone());
+        }
+    }
+
+    /// What the chat that plans this team proposed, also while it isn't here.
+    pub(super) fn proposed_by(&self, run: &run::Run) -> Vec<String> {
+        let (planner, chats) = (run.planner(), &self.nodes);
+        let its = |p: &&Proposal| {
+            let chat = p.who.as_ref().map(|w| &w.conversation).or_else(|| chats.iter().find(|n| n.id == p.from).map(|n| &n.thread));
+            planner.is_some() && chat == Some(&planner)
+        };
+        self.proposals.iter().filter(its).map(|p| p.id.clone()).collect()
     }
 
     /// The chat goes with a proposal the person hasn't decided on. They
@@ -405,7 +432,7 @@ impl Room {
         let from = p.from.clone();
         let mut over = self.proposals.iter().filter(|p| p.from == from && p.stage == Stage::Decided).count();
         self.proposals.retain(|p| {
-            let old = p.from == from && p.stage == Stage::Decided && over > MAX_FOLLOWED;
+            let old = p.from == from && p.stage == Stage::Decided && over > MAX_SHOWN;
             over -= usize::from(old);
             !old
         });
@@ -416,7 +443,9 @@ impl Room {
     pub(super) fn cards_view(&self, me: &str, known: &HashMap<String, Value>) -> Result<Value> {
         self.leads(me)?;
         let mut cards = vec![];
-        for p in self.proposals.iter().filter(|p| p.from == me) {
+        let mine: Vec<_> = self.proposals.iter().filter(|p| p.from == me).collect();
+        let old = mine.iter().filter(|p| p.stage == Stage::Decided).count().saturating_sub(MAX_FOLLOWED);
+        for p in mine.into_iter().skip(old) {
             for c in &p.cards {
                 let mut said = match (c.created, p.stage) {
                     (true, _) => known.get(&c.id).cloned().unwrap_or_else(|| json!({"state": "unknown"})),

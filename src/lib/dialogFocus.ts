@@ -1,4 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { landOnPage } from "./hiddenFocus";
+import { HEADER } from "./tileHeader";
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -86,6 +88,12 @@ export function useDialogFocus({
   dismissRef.current = onDismiss;
   canDismissRef.current = canDismiss;
   yieldRef.current = yieldTo;
+  // Where the keyboard was as the dialog was asked for: a field of the dialog
+  // that takes it as it is drawn has it by the time the effect runs.
+  const asked = useRef<Element | null>(null);
+  const drawn = useRef(false);
+  if (active && !drawn.current) asked.current = document.activeElement;
+  drawn.current = active;
 
   useEffect(() => {
     if (!active) return;
@@ -94,6 +102,8 @@ export function useDialogFocus({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    const own = opener !== null && containerRef.current?.contains(opener);
+    const before = own ? (asked.current instanceof HTMLElement ? asked.current : null) : opener;
     dialogStack.push({ token, containerRef });
 
     const frame = requestAnimationFrame(() => {
@@ -165,10 +175,17 @@ export function useDialogFocus({
       if (index >= 0) dialogStack.splice(index, 1);
       requestAnimationFrame(() => {
         // The frame can come late: somebody already typing somewhere keeps it.
-        if (inField(document.activeElement)) return;
-        if (opener?.isConnected && isFocusVisible(opener)) {
-          opener.focus({ preventScroll: true });
+        // So does a chat's header (`afterClose`).
+        if (inField(document.activeElement) || document.activeElement?.matches(HEADER)) return;
+        if (before?.isConnected && before !== document.body && isFocusVisible(before)) {
+          before.focus({ preventScroll: true });
+          return;
         }
+        // It is gone, or out of sight: to the page, a frame later, so who has
+        // a better place for the keyboard comes first.
+        requestAnimationFrame(() => {
+          if (topVisibleDialogToken() === null) landOnPage();
+        });
       });
     };
   }, [active, containerRef, initialFocusRef]);

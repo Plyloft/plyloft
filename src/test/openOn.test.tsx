@@ -62,4 +62,13 @@ describe("where Plyloft opens", () => {
     expect((call.args.settings as Settings).behavior.openOn).toBe("terminals");
     expect(effectiveCenterMode(useUi.getState().centerMode, "w1")).toBe("terminals");
   });
+
+  it("says what it does while the Wall is on", () => {
+    const wall = (on: boolean) => act(() => useSettings.setState({ settings: { ...DEFAULT_SETTINGS, behavior: { ...DEFAULT_SETTINGS.behavior, wall: on } }, loaded: true }));
+    wall(false);
+    renderUi(<AppearancePage scope="this-mac" />);
+    expect(screen.getByText("Where Plyloft opens, and where a workspace opens when you switch to it.")).toBeTruthy();
+    wall(true);
+    expect(screen.getByText("Where a workspace opens when you switch to it. While the Wall is on, Plyloft itself opens on your projects.")).toBeTruthy();
+  });
 });

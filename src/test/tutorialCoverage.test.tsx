@@ -25,6 +25,7 @@ import { KanbanBoard } from "../components/KanbanBoard";
 import { CardDetailPanel } from "../components/CardDetailPanel";
 import { TileGrid } from "../components/TileGrid";
 import { CodeModeHost } from "../components/CodeModeHost";
+import { WallBox } from "../components/wallPage/WallBox";
 import { LibraryModeHost } from "../components/library/LibraryModeHost";
 import type { KanbanCard, ShellEnvInfo } from "../ipc";
 import { ALL_STEPS, CHAPTERS, PENDING_ANCHORS, TOUR_ANCHORS, type TourAnchor } from "../lib/tutorial/manifest";
@@ -199,7 +200,7 @@ describe("every tour anchor renders, on one element (§4.3, §12.1 (2))", () => 
     tauri().fixture("ship_pending_cards", null);
     tauri().fixture("ship_unverified_count", 0);
     act(() => {
-      useWorkspaces.setState({ workspaces: [boardWorkspace], activeId: BOARD_WS });
+      useWorkspaces.setState({ workspaces: [boardWorkspace, { ...boardWorkspace, id: "ws-2", name: "Vega" }], activeId: BOARD_WS });
       useShip.setState({ pendingCount: 5 });
       // 1.174.1 P3: the row counts the active project's own ready cards.
       const ready = { columnId: "complete", verifyStatus: "passed", shipStatus: "unshipped" } as const;
@@ -208,7 +209,9 @@ describe("every tour anchor renders, on one element (§4.3, §12.1 (2))", () => 
     });
     renderUi(<WorkspaceSidebar env={env} />);
     await screen.findByText("Release 2 cards…");
-    for (const d of NAV_DESTINATIONS) {
+    // Projects and Wall have their rows in the Wall's own sidebar (below).
+    const today = NAV_DESTINATIONS.filter((d) => d.id !== "projects" && d.id !== "wall");
+    for (const d of today) {
       const row = one(d.tour);
       // Drawn from the list: its words (Ship batch says its count).
       if (d.id !== "ship-batch") expect(row.textContent).toContain(d.label);
@@ -223,8 +226,28 @@ describe("every tour anchor renders, on one element (§4.3, §12.1 (2))", () => 
     // (Help opens a menu, not a destination: its own anchor, above).
     const tours = new Set<string>(NAV_DESTINATIONS.map((d) => d.tour));
     const rows = [...document.querySelectorAll<HTMLElement>(".shell-nav-item:not([data-ply-tour='help'])")];
-    expect(rows).toHaveLength(NAV_DESTINATIONS.length);
+    expect(rows).toHaveLength(today.length);
     for (const row of rows) expect(tours).toContain(row.getAttribute("data-ply-tour"));
+    noteAll();
+  });
+
+  // The Wall's sidebar: the same destinations, the rarely used behind More.
+  it("the sidebar with the Wall on: every nav row, Ship batch, Help and Settings", async () => {
+    tauri().allowUnhandled();
+    tauri().fixture("drain_status", { draining: false, startedAt: null });
+    act(() => {
+      // Projects has its row with more than one.
+      useWorkspaces.setState({ workspaces: [boardWorkspace, { ...boardWorkspace, id: "ws-2", name: "Vega" }], activeId: BOARD_WS });
+      const ready = { columnId: "complete", verifyStatus: "passed", shipStatus: "unshipped" } as const;
+      useKanban.setState({ byWorkspace: { [BOARD_WS]: { cards: [boardCard("r1", ready), boardCard("r2", ready)], loaded: true } } } as never);
+      useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: true } } }));
+    });
+    const { user } = renderUi(<WorkspaceSidebar env={env} />);
+    await screen.findByText("Release 2 cards…");
+    await user.click(screen.getByRole("button", { name: "More" }));
+    for (const d of NAV_DESTINATIONS) if (d.id !== "ship-batch") expect(one(d.tour).textContent).toContain(d.label);
+    one("ship-batch");
+    expect(one("help").getAttribute("aria-haspopup")).toBe("menu");
     noteAll();
   });
 
@@ -354,6 +377,15 @@ describe("every tour anchor renders, on one element (§4.3, §12.1 (2))", () => 
     tauri().allowUnhandled();
     renderUi(<LibraryModeHost workspaceId={BOARD_WS} cwd="/tmp/ws" visible={false} />);
     expect(one("library-tabs").textContent).toContain("Skills");
+    noteAll();
+  });
+
+  it("the Wall: its box", async () => {
+    tauri().allowUnhandled();
+    act(() => useWorkspaces.setState({ workspaces: [boardWorkspace], activeId: BOARD_WS }));
+    renderUi(<WallBox workspaceId={BOARD_WS} usual="claude" />);
+    await nextFrame();
+    expect(one("wall-box").getAttribute("aria-label")).toBe("Start a chat");
     noteAll();
   });
 

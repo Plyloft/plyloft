@@ -1,13 +1,11 @@
 import { useState } from "react";
-import { hoursLeft, lineOn, lineOpen, lineWords, outOfTime, pausedWords } from "../../lib/cardRun";
+import { lineOn, lineOpen, lineWords, moreHours, outOfTime, pausedWords } from "../../lib/cardRun";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { endLine, resumeLine, stopLine, useCardRun, useNoteLine } from "../../store/cardRunStore";
 import { useKanban } from "../../store/kanbanStore";
 import { goToCenterMode, useUi } from "../../store/uiStore";
 import { CBtn } from "../ux";
 import "../ux/connectRestore.css";
-
-const MORE = 2;
 
 /** The cards of a Create and start: how they are going, Stop and Resume. Its
  *  presses don't wait for another action of Connect's. */
@@ -35,14 +33,15 @@ export function CardRunRow({ ws, state }: { ws: string; state: ConnectState; act
   const on = lineOn(run, now);
   const open = lineOpen(run);
   // Nothing left to start or to follow: paused says nothing any more.
-  const paused = open ? pausedWords(run, now, board?.find((c) => c.id === at)?.title) : null;
+  const stopped = board?.find((c) => c.id === at);
+  const paused = open ? pausedWords(run, now, stopped?.title, stopped?.builder?.ptyId ? at : undefined) : null;
   const more = outOfTime(run) || (run.until != null && now >= run.until);
-  const add = Math.min(MORE, hoursLeft(run));
+  const add = moreHours(run);
   const look = (run.why ? at : undefined) ?? run.cards.find((c) => c.step === "needsYou")?.id;
   return (
     <section className="ux-connect-restore" aria-label="Cards being started">
       <div className="ux-connect-restore-head">
-      <span role="status">{lineWords(run)}{paused && ` · ${paused}`}</span>
+      <span role="status">{lineWords(run, board)}{paused && ` · ${paused}`}</span>
       <div className="ux-connect-restore-actions">
       {look && board?.some((c) => c.id === look) && <CBtn onClick={() => useUi.getState().selectCard(ws, look, true)}>Open the card</CBtn>}
       {!look && <CBtn onClick={() => goToCenterMode(ws, "board")}>Open the Board</CBtn>}

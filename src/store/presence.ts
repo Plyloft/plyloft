@@ -40,7 +40,8 @@ export const LOOK_AGAIN_MS = [15_000, 90_000];
 /** At launch the first look comes this much later, after the launch's own work. */
 export const LAUNCH_WAIT_MS = 5_000;
 
-export type Away = Absence & { rows: AwayRow[]; more: boolean };
+/** `events`: the same, one by one and not put together (the Wall's replay). */
+export type Away = Absence & { rows: AwayRow[]; more: boolean; events: readonly AwayEvent[] };
 export const useWhileAway = create<{ away: Away | null }>(() => ({ away: null }));
 
 let lastUse: number | null = null;
@@ -73,6 +74,16 @@ function save(now: number): void {
   } catch {
     // Not saved: the next launch has no absence to tell of.
   }
+}
+
+let lastInput: number | null = null;
+/** The last key, click, scroll or real mouse move in Plyloft, null: none since
+ *  it came in front. Opening Plyloft or going back to its window is using it
+ *  (`personHere`), but nobody needs to be there for that. */
+export const lastInputAt = (): number | null => lastInput;
+/** What comes after needs an input of its own (`wallLook.ts`). */
+export function forgetInput(): void {
+  lastInput = null;
 }
 
 /** The person used Plyloft now. */
@@ -162,8 +173,9 @@ async function summarize(a: Absence, sessions: Map<string, AwayEvent>): Promise<
   if (cold.length > 0) events.push(...eventsOfCards((await whileAwayCards(cold, a.since).catch(() => null)) ?? [], a));
   if (current !== a) return;
   const known = new Set(open.map((w) => w.id));
-  const rows = awayRows(events.filter((e) => known.has(e.workspaceId)));
-  useWhileAway.setState({ away: rows.length > 0 ? { ...a, rows, more: historyCut(feed?.rows ?? [], feed?.tabTotals, a) } : null });
+  const its = events.filter((e) => known.has(e.workspaceId));
+  const rows = awayRows(its);
+  useWhileAway.setState({ away: rows.length > 0 ? { ...a, rows, events: its, more: historyCut(feed?.rows ?? [], feed?.tabTotals, a) } : null });
 }
 
 let stop: (() => void) | null = null;
@@ -176,16 +188,20 @@ export function startPresence(): void {
     lastUse = null;
   }
   const here = () => personHere();
+  const input = () => {
+    lastInput = Date.now();
+    here();
+  };
   // The webview also says "moved" when the page moves under a still pointer.
   let spot = "";
   const moved = (e: PointerEvent) => {
     const at = `${e.screenX},${e.screenY}`;
-    if (spot !== "" && at !== spot) here();
+    if (spot !== "" && at !== spot) input();
     spot = at;
   };
   const events = ["keydown", "pointerdown", "wheel"] as const;
   // On the way in: a terminal keeps its keys to itself.
-  for (const e of events) window.addEventListener(e, here, { capture: true, passive: true });
+  for (const e of events) window.addEventListener(e, input, { capture: true, passive: true });
   window.addEventListener("pointermove", moved, { capture: true, passive: true });
   window.addEventListener("focus", here);
   const timer = setInterval(() => {
@@ -194,7 +210,7 @@ export function startPresence(): void {
     if (tick == null || now - tick < SLEPT_MS || now < tick) tick = now;
   }, TICK_MS);
   stop = () => {
-    for (const e of events) window.removeEventListener(e, here, { capture: true });
+    for (const e of events) window.removeEventListener(e, input, { capture: true });
     window.removeEventListener("pointermove", moved, { capture: true });
     window.removeEventListener("focus", here);
     clearInterval(timer);
@@ -206,6 +222,7 @@ export function startPresence(): void {
 export function resetPresenceForTests(): void {
   stop?.();
   stop = null;
+  lastInput = null;
   lastUse = null;
   tick = null;
   savedAt = 0;

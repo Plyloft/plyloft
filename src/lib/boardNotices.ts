@@ -32,6 +32,13 @@ export type BoardNoticeEntry = {
 /** A note as its component hands it to the slot: the entry and its body. */
 export type BoardNoteView = BoardNoticeEntry & { body: ReactNode };
 
+/** One answer to a note, in the words of its button. */
+export type NoteChoice = { label: string; onClick: () => void; disabled?: boolean };
+
+/** What a note says and its answers, for a page that draws them its own way
+ *  (the Wall): the Board's `body` is made from the same. */
+export type NoteSaid = { title: string; text: string; choices: readonly NoteChoice[] };
+
 /** The notes in the slot's order; two of one kind keep the order given. */
 export function orderNotices<T extends Pick<BoardNoticeEntry, "kind">>(notes: readonly (T | null | undefined)[]): T[] {
   const present = notes.filter((n): n is T => !!n);

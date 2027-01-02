@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ToastStack, toastText } from "../components/ToastStack";
 import { RecentMessagesSheet } from "../components/RecentMessagesSheet";
 import { pushToast, RECENT_TOASTS, UNDO_TOAST_MS, useToasts } from "../store/toastStore";
+import { DEFAULT_SETTINGS, useSettings } from "../store/settingsStore";
 import { act, renderUi, screen } from "./render";
 
 describe("ToastStack", () => {
@@ -308,5 +309,33 @@ describe("ToastStack", () => {
     renderUi(<ToastStack />);
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  });
+});
+
+describe("on the Wall, over what the page says", () => {
+  const box = (top: number, height: number) => ({ top, bottom: top + height, left: 300, right: 1000, width: 700, height, x: 300, y: top, toJSON: () => ({}) });
+  it.each([["wall-notice"], ["wall-map-top"], ["ux-connect-restore"], ["ux-connect-warning"]])("covers no button of %s, also of one that comes later", (cls) => {
+    vi.useFakeTimers();
+    const was = useSettings.getState().settings;
+    act(() => useSettings.setState({ settings: { ...DEFAULT_SETTINGS, behavior: { ...DEFAULT_SETTINGS.behavior, wall: true } } }));
+    const add = (name: string, top: number, height: number) => {
+      const el = document.body.appendChild(Object.assign(document.createElement("div"), { className: name }));
+      el.getBoundingClientRect = () => box(top, height) as DOMRect;
+      return el;
+    };
+    const els = [add("shell-stage-header", 0, 50)];
+    try {
+      act(() => void pushToast({ kind: "error", title: "Which area is this?" }));
+      renderUi(<ToastStack />);
+      const top = () => parseInt(document.querySelector<HTMLElement>(".toast-stack")!.style.top);
+      expect(top()).toBeLessThan(70);
+      els.push(add(cls, 60, 40));
+      act(() => void vi.advanceTimersByTime(600));
+      expect(top()).toBeGreaterThanOrEqual(100);
+    } finally {
+      els.forEach((e) => e.remove());
+      act(() => useSettings.setState({ settings: was }));
+      vi.useRealTimers();
+    }
   });
 });

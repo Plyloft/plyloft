@@ -1,10 +1,18 @@
 // Tile: a grid pane (shell/claude terminal or agent-run) with header, status pill, expand/close, drop target.
+import { wallSentence, wallStateLine, type WallStateInput } from "./wall";
+import { dropOnChat, wordsToChat } from "../store/wallChatDrop";
+import { WallAskTop } from "./wallPage/WallAsk";
+import { WallChat, WallChatEnded, WallChatLine } from "./wallPage/WallChat";
+import { ChatBar, chatPanelId } from "./wallPage/ChatBar";
+import { teamNameNow, useTeamName } from "../store/teamNames";
+import { useWallSaid } from "../store/wallSaid";
+import { watchChatInFront } from "../store/wallChatFront";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal as TerminalView } from "./Terminal";
 import { isRestartableKind } from "../lib/tileExit";
 import { isWindows } from "../lib/platform";
 import { closeQuestion } from "../lib/tileClose";
-import { handOverFrom, onTileCloseRequest, tileCloseAsks, toggleExpandTile } from "../store/tileActions";
+import { handOverFrom, onTileCloseRequest, showToAsk, tileCloseAsks, toggleExpandTile } from "../store/tileActions";
 import { STARTING, STARTING_MS, tileStatusLine, type TileStatusLine } from "../lib/tileStatusLine";
 import { Icon } from "./ux";
 import "./terminals.css";
@@ -63,6 +71,10 @@ import { ACCOUNT_MENU_LABEL, CONTINUE_ON_HINT, accountIdOf, continueOnChoices } 
 import { continueOnHasConversation } from "../lib/claudeAccountsIpc";
 import type { ConnectTileBadge } from "../lib/connectActivity";
 import type { ClaudeChatReadiness } from "../lib/claudeChatReadiness";
+import { ACCOUNT_LINE } from "../lib/sessionBlock";
+
+import { useParkedSize } from "../hooks/useWallPlace";
+import type { WallPlace } from "../lib/wallPlace";
 
 type Props = {
   tile: TileT;
@@ -85,6 +97,12 @@ type Props = {
   /** 1.179.0: Auto layout's visual place (CSS `order`), so a pair's two
    *  tiles sit side by side; the DOM order, and the terminal, stay. */
   order?: number;
+  /** Of several in front on the Wall, the one the keys act on. */
+  current?: boolean;
+  /** Card 2.2: its place while the Wall is shown; null in Terminals' grid. */
+  place?: WallPlace | null;
+  /** A file, or what changed, lies over it: hidden at its size. */
+  under?: boolean;
 };
 
 /** 1.179.0: a paired tile's marks — the pair's dot, and its name for the
@@ -131,6 +149,13 @@ const STATUS_CLASS: Record<TileStatusLine["tone"], string> = {
   asks: "tile-status tile-status--asks",
 };
 
+const SAID_TONE = { "needs-you": "asks", working: "running", ready: "ready", quiet: "ready" } as const;
+/** As its row on the Wall says it: who waits says for what, the others their
+ *  state (the answer itself is read below). */
+function saidOnWall(said: WallStateInput): TileStatusLine & { shape: WallStateInput["state"] } {
+  return { text: (said.state === "needs-you" && wallSentence(said)) || wallStateLine(said).replace(" · ", " "), tone: SAID_TONE[said.state], live: false, shape: said.state };
+}
+
 /** The status on the header's right: a dot (when the state has one) and words.
  *  1.174.0 E4 (P21): a question also carries its short form ("Asks: trust"),
  *  which a narrow tile (≤ 480 px, `@container tile`) shows instead; the full
@@ -167,7 +192,8 @@ export function TileStatus({ line }: { line: TileStatusLine }) {
   );
 }
 
-export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber, connectBadge, claudeReadiness, onConnect, span, comparePair = null, comparePartnerId = null, order }: Props) {
+export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber, connectBadge, claudeReadiness, onConnect, span, comparePair = null, comparePartnerId = null, order, current, place = null, under = false }: Props) {
+  const body = useParkedSize(place);
   const setPtyId = useTiles((s) => s.setPtyId);
   const closeTile = useTiles((s) => s.closeTile);
   const setExpanded = useTiles((s) => s.setExpanded);
@@ -295,9 +321,17 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
       useTiles.getState().markSetup(tile.workspaceId, tile.id, tile.ptyId, setup);
     }
   }, [tile.kind, tile.workspaceId, tile.id, tile.ptyId, tile.setupPty, setup]);
-  const statusLine: TileStatusLine = !moving && claudeReadiness === "starting" && tile.args?.includes("--resume") && terminalStatusLine.tone === "ready"
+  const ownLine: TileStatusLine = !moving && claudeReadiness === "starting" && tile.args?.includes("--resume") && terminalStatusLine.tone === "ready"
     ? { text: "Opening…", tone: "pending", live: false }
     : terminalStatusLine;
+  // On the Wall the header says what the Wall says of this chat; how a
+  // terminal ended, or that it is moving, only this line knows.
+  const teamName = useTeamName(tile);
+  const called = teamName ?? tile.label;
+  const large = place === "front" && tile.kind !== "shell";
+  useEffect(() => (large ? watchChatInFront(tile.workspaceId, tile.id) : undefined), [large, tile.workspaceId, tile.id]);
+  const wallSays = useWallSaid((s) => (place === "front" ? s.byTile[tile.id] : undefined));
+  const statusLine = wallSays && tile.status === "running" && !moving && ownLine === terminalStatusLine ? saidOnWall(wallSays) : ownLine;
   // 1.172.0 B3 (walk 2026-10-27): "Starting…" ends by time alone
   // (`STARTING_MS`), with no store update to redraw it. The 1 Hz tick stops
   // while the page reads as hidden (a window behind others), so a tile that
@@ -338,8 +372,11 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
     }
     const box = chipRef.current?.getBoundingClientRect();
     if (!box) return;
-    setHasConversation(null);
     setAccountMenu(box);
+    askConversation();
+  };
+  const askConversation = () => {
+    setHasConversation(null);
     const live = !exited && !!tile.ptyId;
     continueOnHasConversation({
       workspaceId: tile.workspaceId,
@@ -352,7 +389,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
       .then(setHasConversation)
       .catch(() => setHasConversation(null));
   };
-  const accountItems: MenuItem[] = accountMenu
+  const accountItems: MenuItem[] = accountMenu || place === "front"
     ? [
         { heading: CONTINUE_ON_HINT },
         ...continueOnChoices(accountRows, tile.account, hasConversation ?? !!tile.cliSessionId, !!continueState?.working).map(
@@ -433,7 +470,12 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
         e.dataTransfer.getData("text/plain");
       if (!path) return;
       e.preventDefault();
+      // Over the chat of the Wall: into its box, not the terminal under it.
+      const overChat = !!node?.querySelector(".wall-chat");
+      if (overChat && tile.kind === "claude") return dropOnChat(tile.id, e.dataTransfer);
       const text = shellQuoteJoin([path]) + " ";
+      // How Codex keeps a file that goes with a message isn't measured.
+      if (overChat) return wordsToChat(tile.id, text);
       const enc = new TextEncoder();
       try {
         await writeToTilePty(tile.id, enc.encode(text));
@@ -507,7 +549,9 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
     };
   }, [tile.kind]);
 
-  const isExpanded = expandedTileId === tile.id;
+  // On the Wall the button gives the Wall back, and Terminals' enlarged tile
+  // waits for Terminals.
+  const isExpanded = place === null && expandedTileId === tile.id;
 
   // Esc collapses the expanded tile (only fire when this tile is the expanded one)
   useEffect(() => {
@@ -548,10 +592,9 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
   const [renameError, setRenameError] = useState<"duplicate" | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
 
-  function beginRename(e: React.MouseEvent) {
-    e.stopPropagation();
+  function beginRename() {
     if (!renameable) return;
-    setDraft(tile.label);
+    setDraft(called);
     setRenameError(null);
     setEditing(true);
   }
@@ -582,14 +625,20 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
   }
 
   function commitRename() {
-    const result = renameTile(tile.workspaceId, tile.id, draft);
+    // "Worker 1" left as it was isn't a name the person gave.
+    if (draft.trim() === called) return cancelRename();
+    // Nor can it be what another chat of its team is called.
+    const others = teamName ? useTiles.getState().byWorkspace[tile.workspaceId]?.tiles ?? [] : [];
+    const taken = others.some((t) => t.id !== tile.id && teamNameNow(t) === draft.trim());
+    const result = taken ? { ok: false as const, reason: "duplicate" as const } : renameTile(tile.workspaceId, tile.id, draft);
     if (result.ok) {
       setEditing(false);
       setRenameError(null);
       // Terminals block P2: the member's name wins over the conversation's
       // title from now on, is kept in the sessions record, and goes to the
       // CLI too (`/rename`, once its input line is empty).
-      if (draft.trim() && draft.trim() !== tile.label && (tile.kind === "claude" || tile.kind === "codex")) {
+      // Also one that is its own title, which its team's name hid.
+      if (draft.trim() && (tile.kind === "claude" || tile.kind === "codex")) {
         useTiles.getState().markUserLabel(tile.id, draft.trim());
         if (tile.ptyId) void terminalTileRename(tile.ptyId, draft.trim(), tile.codexChange?.generation).catch((err) =>
           pushErrorToast("The new name wasn't passed to the session", err),
@@ -616,6 +665,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
     const latest = useTiles.getState().byWorkspace[tile.workspaceId]?.tiles.find((t) => t.id === tile.id) ?? tile;
     if (latest.pendingClose) return;
     if (await tileCloseAsks(latest, effectiveStatus)) {
+      showToAsk(tile.workspaceId, tile.id);
       setCloseConfirmOpen(true);
       return;
     }
@@ -657,51 +707,8 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
       : { label: "New conversation", help: "Plyloft identifies the new conversation after Codex records its first message." }
     : null;
 
-  return (
-    <div
-      ref={dropRef}
-      data-tile-id={tile.id}
-      data-tile-workspace={tile.workspaceId}
-      className={`tile tile-kind-${tile.kind}${tile.pendingClose ? " pending-close" : ""}${isExpanded ? " expanded" : ""}${statusLine.tone === "asks" ? " tile--asks" : ""}${comparePair?.linked ? " tile--pair-linked" : ""}`}
-      data-compare-pair={comparePair?.slot}
-      onMouseEnter={comparePair ? () => comparePair.onHover(comparePair.slot) : undefined}
-      onMouseLeave={comparePair ? () => comparePair.onHover(null) : undefined}
-      // GH #138: the tile's own listener writes a dropped path into the PTY
-      // (external files are the terminal pane's, inside). 1.174.0 E6: a
-      // `codex-chat` tile is a zone that takes nothing and refuses in its own
-      // words (`refusingZoneKind`), not the shell's generic ones.
-      data-drop-zone={tile.kind === "codex-chat" ? "codex-chat" : "tile"}
-      data-drop-accepts={
-        tile.kind === "codex-chat" ? undefined : acceptsAttr(TILE_DROP_KINDS)
-      }
-      data-drop-refusal={tile.kind === "codex-chat" ? "codex-chat" : undefined}
-      style={
-        hidden
-          ? { display: "none" }
-          : span && span > 1
-            ? { ...expandedBorderStyle, gridColumn: `span ${span}`, ...(order !== undefined ? { order } : {}) }
-            : order !== undefined
-              ? { ...expandedBorderStyle, order }
-              : expandedBorderStyle
-      }
-    >
-      <div className="tile-header">
-        <div className="tile-identity">
-          {comparePair && <span className={comparePair.slot === "a" ? "ux-pair-dot ux-pair-dot--a" : "ux-pair-dot ux-pair-dot--b"} aria-hidden="true" />}
-          {connectNumber == null ? (
-            <span
-              className={`tile-kind-icon kind-${tile.kind}`}
-              title={KIND_NAME[tile.kind]}
-              aria-hidden="true"
-            >
-              {KIND_GLYPH[tile.kind]}
-            </span>
-          ) : (
-            <span className="ux-connect-number" title={`${KIND_NAME[tile.kind]} #${connectNumber} · ${tile.label}`}>
-              #{connectNumber}
-            </span>
-          )}
-          {editing && renameable ? (
+  const tabbed = place === "front" && (tile.kind === "claude" || tile.kind === "codex") && !exited;
+  const renameField = editing && renameable ? (
             <>
               <input
                 ref={renameInputRef}
@@ -733,52 +740,9 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
                 <span className="tile-edit-hint">Name taken</span>
               )}
             </>
-          ) : (
-            <>
-              <span
-                className="tile-label"
-                title={`${tile.label} · ${KIND_NAME[tile.kind]} in ${tile.cwd}${interimConversation ? `\n${interimConversation.help}` : ""}${position ? "\nDrag to move, or use the arrow keys" : ""}`}
-                role={position ? "slider" : undefined}
-                tabIndex={position ? 0 : undefined}
-                aria-label={position ? `Position of ${tile.label}` : undefined}
-                aria-valuemin={position ? 1 : undefined}
-                aria-valuemax={position?.count}
-                aria-valuenow={position ? position.index + 1 : undefined}
-              >
-                {tile.label}
-                {interimConversation?.label && <span className="tile-conversation-hint">{interimConversation.label}</span>}
-              </span>
-              {renameable && (
-                <button
-                  type="button"
-                  className="tile-icon-btn tile-on-hover"
-                  onClick={beginRename}
-                  title="Rename"
-                  aria-label="Rename tile"
-                >
-                  <Icon name="rename" size="sm" />
-                </button>
-              )}
-              {/* Challenger round 1 (owner): back to the conversation's own name. */}
-              {(tile.kind === "claude" || tile.kind === "codex") && tile.labelSource === "user" && (
-                <button
-                  type="button"
-                  className="tile-icon-btn tile-on-hover"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    takeAutomaticName();
-                  }}
-                  title="Use the automatic name"
-                  aria-label="Use the automatic name"
-                >
-                  <Icon name="undo" size="sm" />
-                </button>
-              )}
-            </>
-          )}
-        </div>
-        <TileStatus line={statusLine} />
-        <div className="tile-actions">
+  ) : null;
+  const restartButtons = offersRestart ? (
+    <>
           {offersRestart && canContinue(tile) && !tile.tryOf && (
             <>
               {/* QoL 1.168 (block 4, D2): Continue picks the conversation up
@@ -834,6 +798,153 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
               <span className="tile-restart-word">Restart</span>
             </button>
           )}
+    </>
+  ) : null;
+  const reopenHelp = interimConversation?.label === null && (
+          <details className="tile-reopen-help" key={tile.codexChange?.generation}>
+            <summary>{isWindows() ? "Reopen may ask you to choose this chat" : "Check chat with /status → Session"}</summary>
+            <div>
+              {tile.userName ? "Your terminal name is separate from the chat ID. " : ""}
+              Plyloft hasn’t identified this Codex chat yet.
+              {!isWindows() && <> At the empty prompt, type <code>/status</code> and press Enter. If there are tabs, use the right arrow to open Session. Press Esc to return.</>}
+              {" "}You can keep working. If this notice stays, choose the chat from history next time you use Reopen.
+            </div>
+          </details>
+        );
+  const dictation = tile.dictation && (
+            <span
+              className="tile-dictation"
+              role="status"
+              title={
+                tile.dictation === "recording"
+                  ? "Dictating — release Space to transcribe, Esc to cancel"
+                  : "Transcribing with whisper.cpp — Esc to cancel"
+              }
+            >
+              {tile.dictation === "recording" ? (
+                <>
+                  <span className="tile-dictation-dot" aria-hidden="true" />
+                  Listening
+                </>
+              ) : (
+                "Transcribing…"
+              )}
+            </span>
+          );
+
+  return (
+    <div
+      ref={dropRef}
+      data-tile-id={tile.id}
+      data-tile-workspace={tile.workspaceId}
+      aria-current={current || undefined}
+      className={`tile tile-kind-${tile.kind}${tile.pendingClose ? " pending-close" : ""}${isExpanded ? " expanded" : ""}${place ? ` tile--${place}` : ""}${under ? " tile--under" : ""}${statusLine.tone === "asks" ? " tile--asks" : ""}${comparePair?.linked ? " tile--pair-linked" : ""}`}
+      data-compare-pair={comparePair?.slot}
+      onMouseEnter={comparePair ? () => comparePair.onHover(comparePair.slot) : undefined}
+      onMouseLeave={comparePair ? () => comparePair.onHover(null) : undefined}
+      // GH #138: the tile's own listener writes a dropped path into the PTY
+      // (external files are the terminal pane's, inside). 1.174.0 E6: a
+      // `codex-chat` tile is a zone that takes nothing and refuses in its own
+      // words (`refusingZoneKind`), not the shell's generic ones.
+      data-drop-zone={tile.kind === "codex-chat" ? "codex-chat" : "tile"}
+      data-drop-accepts={
+        tile.kind === "codex-chat" ? undefined : acceptsAttr(TILE_DROP_KINDS)
+      }
+      data-drop-refusal={tile.kind === "codex-chat" ? "codex-chat" : undefined}
+      style={
+        place
+          ? { order }
+          : hidden
+          ? { display: "none" }
+          : span && span > 1
+            ? { ...expandedBorderStyle, gridColumn: `span ${span}`, ...(order !== undefined ? { order } : {}) }
+            : order !== undefined
+              ? { ...expandedBorderStyle, order }
+              : expandedBorderStyle
+      }
+    >
+      {place === "front" && (
+        <ChatBar
+          tile={tile}
+          called={called}
+          renaming={renameField}
+          who={accountName ? `${KIND_NAME[tile.kind]} · ${accountName}` : KIND_NAME[tile.kind]}
+          line={statusLine}
+          dictation={dictation || null}
+          ended={restartButtons && <div className="wall-chat-bar-ended">{restartButtons}</div>}
+          accounts={accountName && !tile.orchestrator && accountItems.length > 1 ? { items: accountItems, onOpen: askConversation, words: tileAccountTitle(accountName) } : null}
+          folder={{ tile, session: coordinationSession ?? null, warnings: coordinationWarnings, sessions: coordination.activeSessions, hidden, front: true, comparePartnerId }}
+          connect={{ number: connectNumber, badge: connectBadge, open: onConnect }}
+          partOf={[...(swarm ? [{ label: "Part of a multi-AI run", hint: swarm.goal }] : []), ...(comparePair?.inProject ? [{ label: "Compared", hint: comparePair.name }] : [])]}
+          onRename={renameable && !tile.orchestrator ? beginRename : null}
+          onOwnName={(tile.kind === "claude" || tile.kind === "codex") && !tile.orchestrator && tile.labelSource === "user" ? takeAutomaticName : null}
+          onClose={() => void requestClose(false)}
+        />
+      )}
+      {place === "front" && reopenHelp}
+      {!place && <div className="tile-header">
+        <div className="tile-identity">
+          {comparePair && <span className={comparePair.slot === "a" ? "ux-pair-dot ux-pair-dot--a" : "ux-pair-dot ux-pair-dot--b"} aria-hidden="true" />}
+          {connectNumber == null ? (
+            <span
+              className={`tile-kind-icon kind-${tile.kind}`}
+              title={KIND_NAME[tile.kind]}
+              aria-hidden="true"
+            >
+              {KIND_GLYPH[tile.kind]}
+            </span>
+          ) : (
+            <span className="ux-connect-number" title={`${KIND_NAME[tile.kind]} #${connectNumber} · ${called}`}>
+              #{connectNumber}
+            </span>
+          )}
+          {renameField ?? (
+            <>
+              <span
+                className="tile-label"
+                title={`${called} · ${KIND_NAME[tile.kind]} in ${tile.cwd}${interimConversation ? `\n${interimConversation.help}` : ""}${position ? "\nDrag to move, or use the arrow keys" : ""}`}
+                role={position ? "slider" : undefined}
+                tabIndex={position ? 0 : undefined}
+                aria-label={position ? `Position of ${called}` : undefined}
+                aria-valuemin={position ? 1 : undefined}
+                aria-valuemax={position?.count}
+                aria-valuenow={position ? position.index + 1 : undefined}
+              >
+                {called}
+                {interimConversation?.label && <span className="tile-conversation-hint">{interimConversation.label}</span>}
+              </span>
+              {renameable && !tile.orchestrator && (
+                <button
+                  type="button"
+                  className="tile-icon-btn tile-on-hover"
+                  onClick={(e) => { e.stopPropagation(); beginRename(); }}
+                  title="Rename"
+                  aria-label="Rename tile"
+                >
+                  <Icon name="rename" size="sm" />
+                </button>
+              )}
+              {/* Challenger round 1 (owner): back to the conversation's own name. */}
+              {(tile.kind === "claude" || tile.kind === "codex") && !tile.orchestrator && tile.labelSource === "user" && (
+                <button
+                  type="button"
+                  className="tile-icon-btn tile-on-hover"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    takeAutomaticName();
+                  }}
+                  title="Use the automatic name"
+                  aria-label="Use the automatic name"
+                >
+                  <Icon name="undo" size="sm" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <TileStatus line={statusLine} />
+        <div className="tile-actions">
+          {restartButtons}
           <button
             type="button"
             className="tile-icon-btn tile-on-hover"
@@ -853,22 +964,14 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
             <Icon name="close" size="sm" />
           </button>
         </div>
-        {interimConversation?.label === null && (
-          <details className="tile-reopen-help" key={tile.codexChange?.generation}>
-            <summary>{isWindows() ? "Reopen may ask you to choose this chat" : "Check chat with /status → Session"}</summary>
-            <div>
-              {tile.userName ? "Your terminal name is separate from the chat ID. " : ""}
-              Plyloft hasn’t identified this Codex chat yet.
-              {!isWindows() && <> At the empty prompt, type <code>/status</code> and press Enter. If there are tabs, use the right arrow to open Session. Press Esc to return.</>}
-              {" "}You can keep working. If this notice stays, choose the chat from history next time you use Reopen.
-            </div>
-          </details>
-        )}
+        {reopenHelp}
         <div className="tile-context">
           {connectNumber != null && !accountName && (
             <span className="tile-provider">{KIND_NAME[tile.kind]}</span>
           )}
-          {accountName && (
+          {/* Another account is another consent. */}
+          {accountName && tile.orchestrator && <span className="tile-provider">Claude · {accountName}</span>}
+          {accountName && !tile.orchestrator && (
             <button
               ref={chipRef}
               type="button"
@@ -900,7 +1003,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
             />
           )}
           {/* 1.173.0 (A3): a terminal in a copy says so, and its setup. */}
-          <CopyTileMark tile={tile} />
+          <CopyTileMark tile={tile} short={!!teamName} />
           {comparePair?.inProject && <span className="tile-copy-mark tile-pair-mark">{comparePair.name}</span>}
           {swarm && (
             <span className="tile-chip" title={`Part of a multi-AI run: ${swarm.goal}`}>
@@ -922,26 +1025,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
               comparePartnerId={comparePartnerId}
             />
           )}
-          {tile.dictation && (
-            <span
-              className="tile-dictation"
-              role="status"
-              title={
-                tile.dictation === "recording"
-                  ? "Dictating — release Space to transcribe, Esc to cancel"
-                  : "Transcribing with whisper.cpp — Esc to cancel"
-              }
-            >
-              {tile.dictation === "recording" ? (
-                <>
-                  <span className="tile-dictation-dot" aria-hidden="true" />
-                  Listening
-                </>
-              ) : (
-                "Transcribing…"
-              )}
-            </span>
-          )}
+          {dictation}
           {connectBadge && (
             <button
               type="button"
@@ -957,7 +1041,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
             </button>
           )}
         </div>
-      </div>
+      </div>}
       {tile.kind === "claude" && !exited && (
         <ThemeRestartLine
           ptyId={tile.ptyId}
@@ -973,11 +1057,13 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
         )}
       {/* 1.180.0 (E5): Continue on {name} at work, or why it stopped. */}
       {tile.kind === "claude" && <ContinueOnLine tile={tile} />}
+      {place === "front" && (tile.kind === "claude" || tile.kind === "codex") && (exited ? <WallChatEnded tileId={tile.id} /> : <><WallChatLine env={env} workspaceId={tile.workspaceId} tileId={tile.id} who={tile.kind === "codex" ? "Codex" : "Claude"} /><WallAskTop tileId={tile.id} /></>)}
       {tile.kind === "claude" && !moving && !continueState?.failed && (
         (claudeReadiness === "setup" || (claudeReadiness === "starting" && tile.args?.includes("--resume"))) && (
           <div className="ux-tile-start-failed" role="status" data-ply-claude-opening={claudeReadiness}>
             <span>{claudeReadiness === "setup"
               ? tile.question === "trust" ? "Answer the question in this terminal to open the chat."
+                : tile.question === "account" ? ACCOUNT_LINE
                 : "Finish Claude setup in this terminal to open the chat."
               : "Opening the conversation on the selected Claude account…"}</span>
           </div>
@@ -994,7 +1080,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
       {(tile.kind === "shell" || tile.kind === "claude" || tile.kind === "codex") && (
         <FolderVersionLine workspaceId={tile.workspaceId} where={tile.cwd} />
       )}
-      <div className="tile-body">
+      <div className="tile-body" ref={body.ref} style={body.style} {...(tabbed ? { id: chatPanelId(tile.id), role: "tabpanel", "aria-label": called } : {})}>
         <TileBody
           tileId={tile.id}
           kind={tile.kind}
@@ -1009,6 +1095,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
           tryOf={tile.tryOf}
           account={tile.kind === "claude" && typeof tile.account === "string" ? tile.account : undefined}
         />
+        {place && (tile.kind === "claude" || tile.kind === "codex") && tile.ptyId && !exited && <WallChat key={tile.ptyId} ai={tile.kind} tileId={tile.id} ptyId={tile.ptyId} since={tile.startedAt} front={place === "front"} />}
         {/* E6: over the chat, never in the way (no pointer events). */}
         {refusal && (
           <div className="terminal-drop-hint tile-drop-refusal" aria-hidden="true">
@@ -1021,7 +1108,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
       </div>
       {closeConfirmOpen && (() => {
         // GH #327: what happens and what is kept, in words.
-        const q = closeQuestion(tile.kind, tile.label);
+        const q = closeQuestion(tile.kind, called);
         return (
           <ConfirmDialog
             title={swarm ? "Closing this tile stops the multi-AI run" : q.title}

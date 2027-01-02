@@ -7,6 +7,7 @@
 //
 // The step states come from `lib/setupSteps.ts`, derived from the doctor
 // report, the settings and the workspaces each time Setup opens.
+import { wallOn } from "../lib/settingsShape";
 import { hasPathOverride } from "../lib/diagnostics";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "../store/settingsStore";
@@ -135,6 +136,8 @@ export function SetupOverlay() {
   const setupCase = useSetup((s) => s.setupCase);
   // 1.176.0 R6: Diagnostics' Update/Install start in this step, by its own sheet.
   const askedAiAction = useSetup((s) => s.aiAction);
+  const alone = useSetup((s) => s.alone);
+  const wall = useSettings((s) => wallOn(s.settings));
   const settings = useSettings((s) => s.settings);
   const report = useDoctor((s) => s.report);
   const workspaces = useWorkspaces((s) => s.workspaces);
@@ -331,6 +334,7 @@ export function SetupOverlay() {
 
   // The resume point follows the screen (quit mid-setup reopens here).
   const persistStep = useCallback((id: SetupStepId) => {
+    if (useSetup.getState().alone) return;
     void useSettings
       .getState()
       .update((cur) =>
@@ -508,7 +512,7 @@ export function SetupOverlay() {
   const close = useCallback(
     async (onto?: string) => {
       const at: SetupStepId = shown ?? stepId ?? "welcome";
-      try {
+      if (!useSetup.getState().alone) try {
         await useSettings.getState().update((cur) => ({
           ...cur,
           onboarding: closedOnboarding(cur.onboarding, at, new Date().toISOString()),
@@ -656,7 +660,9 @@ export function SetupOverlay() {
     if (over.length > 0) setPassedOver((p) => [...p.filter((id) => !over.includes(id)), ...over]);
     if (to) go(to);
   };
-  const onward = () => onwardIn(steps);
+  const onward = () => (alone ? void close() : onwardIn(steps));
+  /** Alone, no step comes after this one. */
+  const closing = (p: StepPrimary): StepPrimary => (alone && p.next ? { ...p, label: "Done" } : p);
   // 1.176.4: Continue on Your AI while GitHub's answer about teams is still
   // out waits for it (at most `teamWaitMs`), then goes on as it always did:
   // with Your team when the answer lists one, without it otherwise.
@@ -683,7 +689,7 @@ export function SetupOverlay() {
     return () => clearTimeout(timer);
   }, [teamWaiting, answerPending, shown]);
   const teamContinue = useRef<(() => boolean) | null>(null);
-  const canSkip = current !== null && current.skippable && current.state !== "done";
+  const canSkip = !alone && current !== null && current.skippable && current.state !== "done";
   const skip = () => {
     if (!current) return;
     if (current.id === "github" && facts.workMode !== "team") {
@@ -979,13 +985,13 @@ export function SetupOverlay() {
   } else if (shown === "ai") {
     title = AI_TITLE;
     why = AI_WHY;
-    const continueReason = aiContinueReason({ running: aiRunning !== null, aiReady: facts.aiReady, facts: aiFacts });
+    const continueReason = aiContinueReason({ running: aiRunning !== null, aiReady: facts.aiReady, facts: aiFacts, noSkip: alone });
     body = (
       <>
         <AiToolsStep guided={!fast} onObserved={setAiObserved} autoAction={aiAuto ?? askedAiAction} />
         {teamWaiting && <p className="ux-setup-note">{TEAM_WAIT_LINE}</p>}
         {/* 1.176.4 (e): what skipping leaves undone, as GitHub's step says. */}
-        {facts.aiReady !== true && (
+        {facts.aiReady !== true && !alone && (
           <p className="ux-setup-note">{`If you skip it, ${skipConsequence("ai", null)}`}</p>
         )}
       </>
@@ -999,12 +1005,12 @@ export function SetupOverlay() {
     // footer, which stays in view where the body scrolls (Windows).
     if (!teamWaiting && (facts.aiReady !== true || aiRunning !== null) && continueReason) footNote = continueReason;
     primary = {
-      label: "Continue",
+      label: alone ? "Done" : "Continue",
       disabled: continueDisabled,
       // D-setup 2: disabled = not filled, also when only the sign-in is
       // missing (Sign in is bordered there, so nothing is filled).
       tone: continueDisabled ? "ghost" : "accent",
-      onClick: () => (answerPending ? setTeamWaiting(true) : onward()),
+      onClick: () => (alone ? void close() : answerPending ? setTeamWaiting(true) : onward()),
     };
   } else if (shown === "git") {
     title = GIT_TITLE;
@@ -1012,12 +1018,12 @@ export function SetupOverlay() {
     body = (
       <>
         <GitStep guided={!fast} onPrimary={setStepPrimary} onDone={onward} />
-        {current?.state !== "done" && skipConsequence("git", facts.gitWorks) && (
+        {!alone && current?.state !== "done" && skipConsequence("git", facts.gitWorks) && (
           <p className="ux-setup-note">{`If you skip it, ${skipConsequence("git", facts.gitWorks)}`}</p>
         )}
       </>
     );
-    primary = stepPrimary ?? { label: "Continue", onClick: onward };
+    primary = closing(stepPrimary ?? { label: "Continue", next: true, onClick: onward });
   } else if (shown === "github") {
     title = GITHUB_TITLE;
     why = machineWords(GITHUB_WHY);
@@ -1027,7 +1033,7 @@ export function SetupOverlay() {
         team={facts.workMode === "team"}
         autoConnect={githubAuto}
         gitWorks={facts.gitWorks}
-        gitStepNumber={steps.find((s) => s.id === "git")?.number ?? null}
+        gitStepNumber={alone ? null : (steps.find((s) => s.id === "git")?.number ?? null)}
         rerun={setupCase === "rerun"}
         onPrimary={setStepPrimary}
         onDone={onward}
@@ -1037,7 +1043,7 @@ export function SetupOverlay() {
     // "Open github.com/login/device" is the step's one primary; the footer
     // draws no disabled Connect GitHub beside it. 1.175.0 F1: the same
     // while any of the step's runs goes on (the install, Git's part).
-    primary = ghRunning ? null : (stepPrimary ?? { label: "Continue", onClick: onward });
+    primary = ghRunning ? null : closing(stepPrimary ?? { label: "Continue", next: true, onClick: onward });
   } else if (shown === "team") {
     title = TEAM_TITLE;
     const teamIsJoined = Boolean(settings.team?.teamRepo || probed.teamRepo || probed.hasTeamClone);
@@ -1096,7 +1102,7 @@ export function SetupOverlay() {
     primary = stepPrimary ?? { label: "Looks right", onClick: () => {}, disabled: true };
   }
 
-  return (
+  const all = (
     <div
       ref={surface}
       className="ux-setup"
@@ -1111,13 +1117,13 @@ export function SetupOverlay() {
       <header className="ux-setup-head">
         <div className="ux-setup-heading">
           <h1 id={titleId} className="ux-setup-title">
-            {head.title}
+            {alone ? "Plyloft" : head.title}
           </h1>
-          <p className="ux-setup-sentence">{machineWords(head.sentence)}</p>
+          {!alone && <p className="ux-setup-sentence">{machineWords(head.sentence)}</p>}
         </div>
         <div className="ux-setup-headside">
-          {shown && <span className="ux-setup-stepline">{stepLine(steps, shown)}</span>}
-          <CBtn
+          {shown && !alone && <span className="ux-setup-stepline">{stepLine(steps, shown)}</span>}
+          {!alone && <CBtn
             tone="quiet"
             onClick={guard(() => {
               setLevelChoice(sw.to);
@@ -1128,17 +1134,17 @@ export function SetupOverlay() {
             })}
           >
             {sw.label}
-          </CBtn>
+          </CBtn>}
           {/* OB-15: with something required still missing, the sidebar's
               "Setup isn't finished · Finish" row takes over after this;
               Settings › Account › Setup and ⌘K "Open setup" reopen it. */}
           <CBtn tone="quiet" onClick={guard(() => void close())}>
-            Close setup
+            {alone ? "Close" : "Close setup"}
           </CBtn>
         </div>
       </header>
       {/* SP-7: the count in words beside the bar, not only for a screen reader. */}
-      <div className="ux-setup-progress">
+      {!alone && <div className="ux-setup-progress">
         <ProgressBar
           label="Setup progress"
           value={bar.settled}
@@ -1148,9 +1154,9 @@ export function SetupOverlay() {
         <span className="ux-setup-progress-caption" aria-hidden="true" data-ply-setup-progress="">
           {progressCaption(steps)}
         </span>
-      </div>
+      </div>}
       <div className="ux-setup-body">
-        {!fast && (
+        {!fast && !alone && (
           <div className="ux-setup-nav">
             <StepList
               label="Setup steps"
@@ -1164,7 +1170,7 @@ export function SetupOverlay() {
         <Page
           footer={
             <div className="ux-setup-foot">
-              {back && (
+              {back && !alone && (
                 <CBtn tone="quiet" onClick={back}>
                   Back
                 </CBtn>
@@ -1250,6 +1256,8 @@ export function SetupOverlay() {
       )}
     </div>
   );
+  // One step asked from the Wall looks like the Wall.
+  return alone && wall ? <div className="wall wall-sheet">{all}</div> : all;
 }
 
 /** Spec §7: "Stop the installer?" (or "Stop signing in?") — Stop · Keep going. */

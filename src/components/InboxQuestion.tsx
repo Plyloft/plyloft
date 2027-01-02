@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { answerWords, isAnswered, pressTooSoon } from "../lib/inboxAnswer";
 import { maskSecrets } from "../lib/maskSecrets";
 import type { AskedNow, AskedQuestion, GivenAnswer } from "../lib/inboxQuestionsIpc";
@@ -58,23 +58,36 @@ function focusAfter(id: string): void {
   });
 }
 
-/** Since when this question stands where it is on the page. Measured at each
- *  draw (the Inbox draws once a second) and at the press itself, so whatever
- *  moved it is seen, a row above it included. */
+/** How often a question looks where it is. */
+const LOOK_MS = 250;
+
+/** Since when this question stands where it is on the page (the Inbox's, or the
+ *  Wall's tiles). Measured at each draw, on a beat, when the window changes
+ *  size and at the press itself: what moved it may draw nothing here, and a
+ *  move seen only at the press would cost the person that press. */
 function useStandsStill<T extends HTMLElement>() {
   const ref = useRef<T>(null);
-  const place = useRef<{ top: number; since: number; moved: boolean } | null>(null);
+  const place = useRef<{ at: string; since: number; moved: boolean } | null>(null);
   const moved = useCallback(() => {
     const el = ref.current;
     if (!el) {
       place.current = null;
       return;
     }
-    const page = el.closest(".ux-page-column");
-    const top = Math.round(el.getBoundingClientRect().top - (page?.getBoundingClientRect().top ?? 0));
-    if (place.current?.top !== top) place.current = { top, since: Date.now(), moved: place.current != null };
+    const page = el.closest(".ux-page-column, .wall-board")?.getBoundingClientRect();
+    const its = el.getBoundingClientRect();
+    const at = `${Math.round(its.left - (page?.left ?? 0))} ${Math.round(its.top - (page?.top ?? 0))}`;
+    if (place.current?.at !== at) place.current = { at, since: Date.now(), moved: place.current != null };
   }, []);
   useLayoutEffect(moved);
+  useEffect(() => {
+    const timer = window.setInterval(moved, LOOK_MS);
+    window.addEventListener("resize", moved);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", moved);
+    };
+  }, [moved]);
   const tooSoon = () => {
     moved();
     return pressTooSoon(Math.max(place.current?.since ?? 0, useInboxQuestions.getState().movedAt), Date.now());
@@ -91,22 +104,16 @@ function useStandsStill<T extends HTMLElement>() {
   return { ref, tooSoon, justMoved, changed };
 }
 
-export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }) {
+/** One question being answered, wherever it is drawn: what the person picked so
+ *  far, and what holds a press back. `guard` goes on the element `ref` is on. */
+export function useAnswering(asked: AskedNow, name: string) {
   const { id, questions } = asked;
-  const oneChoice = questions.length === 1 && !questions[0].multiSelect;
   const draft = useInboxQuestions((s) => s.drafts[id]);
   const answers = draft?.answers ?? questions.map(nothing);
   const reviewing = draft?.reviewing ?? false;
   const [busy, setBusy] = useState(false);
   const pressed = useRef(false);
   const { ref, tooSoon, changed } = useStandsStill<HTMLDivElement>();
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    return () => {
-      if (el?.contains(document.activeElement)) focusAfter(id);
-    };
-  }, [id, ref]);
 
   const send = async () => {
     if (pressed.current) return;
@@ -124,12 +131,32 @@ export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }
     }
   };
   const change = (i: number, next: GivenAnswer) => keepDraft(id, answers.map((a, n) => (n === i ? next : a)), false);
+  const guard = (e: MouseEvent) => {
+    // A key (detail 0) goes where the focus is, wherever that moved.
+    if (e.detail === 0 || !tooSoon()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return { ref, answers, reviewing, busy, all: answers.every(isAnswered), changed, change, send, guard };
+}
+
+export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }) {
+  const { id, questions } = asked;
+  const oneChoice = questions.length === 1 && !questions[0].multiSelect;
+  const { ref, answers, reviewing, busy, all, changed, change, send, guard } = useAnswering(asked, name);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el?.contains(document.activeElement)) focusAfter(id);
+    };
+  }, [id, ref]);
+
   const step = (review: boolean) => {
     changed();
     keepDraft(id, answers, review);
     focusOn(ref.current, { preventScroll: true });
   };
-  const all = answers.every(isAnswered);
 
   return (
     <div
@@ -139,12 +166,7 @@ export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }
       role="group"
       aria-label={questionLabel(name)}
       tabIndex={-1}
-      onClickCapture={(e) => {
-        // A key (detail 0) goes where the focus is, wherever that moved.
-        if (e.detail === 0 || !tooSoon()) return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
+      onClickCapture={guard}
     >
       {reviewing ? (
         <dl className="ux-inbox-answers">

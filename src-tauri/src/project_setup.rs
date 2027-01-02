@@ -34,6 +34,7 @@
 //!   and every error text that could echo it goes through [`redact`].
 //! - The walk and the file listing are bounded (50 000 files or 5 s).
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -175,7 +176,8 @@ pub fn redact(text: &str, token: Option<&GhToken>) -> String {
 /// tests: a git with a temporary global config and a stub gh.
 #[derive(Clone)]
 pub struct Tools {
-    /// A git `Command` (production: `platform::git_command`).
+    /// A git `Command` that is given its folder by [`Tools::git_in`] and
+    /// [`network_git`] (production: `platform::git_without_folder`).
     pub git: Arc<dyn Fn() -> Command + Send + Sync>,
     /// gh's program, when it resolved.
     pub gh: Option<String>,
@@ -188,7 +190,7 @@ impl Tools {
     pub fn production() -> Self {
         let env = crate::shell_env::get();
         Self {
-            git: Arc::new(crate::platform::git_command),
+            git: Arc::new(crate::platform::git_without_folder),
             gh: env.gh_path.clone(),
             path: env.path.clone(),
         }
@@ -197,6 +199,7 @@ impl Tools {
     /// `git -C <dir>`.
     pub fn git_in(&self, dir: &Path) -> Command {
         let mut command = (self.git)();
+        crate::copy_git::apply(&mut command, dir);
         command.arg("-C").arg(dir);
         command
     }
@@ -279,7 +282,7 @@ pub fn run(command: &mut Command, timeout: Duration) -> Result<Ran, String> {
 
 fn git_ran(tools: &Tools, dir: &Path, args: &[&str], timeout: Duration) -> Result<Ran, String> {
     let mut command = tools.git_in(dir);
-    command.args(args);
+    command.git_args(args);
     run(&mut command, timeout)
 }
 
@@ -305,11 +308,11 @@ fn git_step(tools: &Tools, dir: &Path, args: &[&str], timeout: Duration) -> Resu
 
 // ── Paths ──────────────────────────────────────────────────────────────
 
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     crate::platform::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let (a, b) = (canonical(a), canonical(b));
     if cfg!(windows) || cfg!(target_os = "macos") {
         // Case-insensitive file systems by default.
@@ -319,7 +322,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn folder_name(path: &Path) -> String {
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
@@ -947,7 +950,7 @@ pub fn outcome_of(
     }
 }
 
-fn find_workspace(workspaces: &[WorkspaceRef], path: &Path) -> Option<WorkspaceRef> {
+pub(crate) fn find_workspace(workspaces: &[WorkspaceRef], path: &Path) -> Option<WorkspaceRef> {
     workspaces
         .iter()
         .find(|w| same_path(Path::new(&w.cwd), path))
@@ -1650,7 +1653,7 @@ pub fn scan_work(tools: &Tools, dir: &Path, limits: &ScanLimits) -> Result<WorkS
         (false, &["--no-optional-locks", "ls-files", "-z", "--others", "--exclude-standard"][..]),
     ] {
         let mut command = tools.git_in(dir);
-        command.args(args);
+        command.git_args(args);
         let mut full = true;
         let complete = stream_paths(command, deadline, |raw| {
             if !seen.insert(raw.to_vec()) {
@@ -2293,6 +2296,7 @@ pub fn github_copy(
         Ok(c) => c,
         Err(words) => return failed(words),
     };
+    crate::copy_git::apply(&mut command, dest);
     command
         .current_dir(dest)
         .args(["repo", "create", &repo, "--private", "--source", ".", "--push"]);
@@ -3081,6 +3085,7 @@ pub fn gh_helper_args(gh: &str) -> Vec<String> {
 /// runs (pre-push, post-commit…) never sees one.
 pub(crate) fn network_git(tools: &Tools, dir: &Path, github: bool, account: Option<&str>) -> Command {
     let mut command = (tools.git)();
+    crate::copy_git::apply(&mut command, dir);
     if github {
         if let Some(gh) = &tools.gh {
             match account {
@@ -3212,9 +3217,11 @@ pub fn first_commit_push(
 
 use tauri::{AppHandle, Manager};
 
+/// The archived ones too: their folder is already in Plyloft, and "Open it"
+/// brings one back.
 fn workspace_refs(app: &AppHandle) -> Vec<WorkspaceRef> {
     app.state::<crate::workspace::WorkspaceStore>()
-        .snapshot()
+        .everything()
         .workspaces
         .into_iter()
         .map(|w| WorkspaceRef {
@@ -3227,7 +3234,7 @@ fn workspace_refs(app: &AppHandle) -> Vec<WorkspaceRef> {
 
 /// The projects folder, expanded (`settings.projects.folder`, else D9's
 /// `~/Projects`).
-fn projects_folder(app: &AppHandle) -> PathBuf {
+pub(crate) fn projects_folder(app: &AppHandle) -> PathBuf {
     let settings = app.state::<crate::settings::SettingsStore>().snapshot();
     crate::team::clone_root(Some(settings.projects.folder_or_default()))
 }
@@ -3236,7 +3243,7 @@ fn home() -> Option<PathBuf> {
     crate::platform::home_dir().map(|h| canonical(&h))
 }
 
-fn inspect_ctx(app: &AppHandle) -> InspectCtx {
+pub(crate) fn inspect_ctx(app: &AppHandle) -> InspectCtx {
     InspectCtx {
         tools: Tools::production(),
         home: home(),
@@ -3256,7 +3263,7 @@ pub(crate) fn require_git() -> Result<(), String> {
 
 /// A parent folder from the frontend (a folder picker's answer), or the
 /// projects folder — created when it is missing (spec §5 step 7).
-fn parent_folder(app: &AppHandle, parent: Option<String>) -> Result<PathBuf, String> {
+pub(crate) fn parent_folder(app: &AppHandle, parent: Option<String>) -> Result<PathBuf, String> {
     match parent.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
         Some(p) => {
             let p = PathBuf::from(p);

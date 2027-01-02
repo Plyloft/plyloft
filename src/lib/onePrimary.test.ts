@@ -56,6 +56,8 @@ const FILLED: { css: string; base: string; modifier: string }[] = [
   { css: ".outcome-btn.primary", base: "outcome-btn", modifier: "primary" },
   // A destructive dialog's one filled --danger button (SHEET.md "ConfirmSheet").
   { css: ".cbtn--danger.ux-danger-fill", base: "ux-danger-fill", modifier: "" },
+  // The Wall's black button (card 1.5), written as `<WallButton look="main">`.
+  { css: ".wall-act--main", base: "wall-act--main", modifier: "" },
 ];
 
 /** `count`: filled primaries shown once; `possible`: error blocks, each with
@@ -70,6 +72,7 @@ const BASELINE: Baseline[] = [
   { file: "components/CardTroubles.tsx", component: "ShipRefusalBlocks", count: 0, possible: 2, reason: "the refused ship's two blocks (LocalBranchBlock, UnpublishedReleaseBlock), each with its own primary way out; each draws only for this card's refusal, so at most one shows (1.175.0 F8, drawn once by the card page)" },
   { file: "components/CardReviewPanel.tsx", component: "CardReviewPanel", count: 2, reason: "the conflict block's Ask the Builder / Retry merge: card-review-btn primary in branches that never show together (the class is a ternary)" },
   { file: "components/CardShipStep.tsx", component: "CardShipStep", count: 0, possible: 2, reason: "the Shipping section's LocalBranchBlock and UnpublishedReleaseBlock, error blocks, each with its own primary way out" },
+  { file: "components/cardSimple/SimpleNow.tsx", component: "SimpleNow", count: 2, reason: "card 3.7: Now's one button and its attached arrow, one shape on the page, as SplitButton is" },
   { file: "components/ChatPanel.tsx", component: "ChatPanel", count: 2, reason: "the terminal offer's primary and the composer's Send (accent once there is text) can show together" },
   { file: "components/CodexSession.tsx", component: "CodexSession", count: 3, reason: "Restart (stopped), the approval's Allow and Send (accent once there is a draft) can show together" },
   { file: "components/DiscussionModal.tsx", component: "DiscussionDetail", count: 0, perRow: 3, reason: "draws DiscussionSectionContent once per section: the action section's primary and each retry leg's Retry land on its rows" },
@@ -101,9 +104,21 @@ const BASELINE: Baseline[] = [
   { file: "components/setup/TeamStep.tsx", component: "JoinPanel", count: 2, possible: 2, reason: "Join's primary and ReplaceSheet's drawn over it: two views in one component; plus Join's two error blocks, each with its own primary way out" },
   { file: "components/setup/TeamStep.tsx", component: "JoinedPanel", count: 2, reason: "TeamProjects' primary and InvitePeople's can show together on the joined team" },
   { file: "components/setup/TeamStep.tsx", component: "TeamStep", count: 5, possible: 3, reason: "Setup's team step draws JoinPanel (2), CreatePanel and JoinedPanel (2): the panels are branches that never show together, but JoinedPanel's two can; plus the panels' error blocks, each with its own primary way out" },
+  { file: "components/wallPage/NewTeam.tsx", component: "NewTeam", count: 6, reason: "draws Page, whose six never show together (below)" },
+  { file: "components/wallPage/useTeamPage.tsx", component: "useTeamPage", count: 2, reason: "the page's one button and the sheet \"Resume this team?\", drawn over it from the ⋯ of a team that is over: two views in one component" },
+  { file: "components/wallPage/NewTeam.tsx", component: "Page", count: 6, reason: "Start is filled only while nothing is asked, and each question has one filled button of its own, one question at a time: branches that never show together (newTeam.test.tsx counts them)" },
+  { file: "components/wallPage/TeamMap.tsx", component: "OneTeam", count: 2, reason: "a card's Open the card is filled only while the team's sentence has no press, and a chat's only while it has one: never together (teamMap.test.tsx counts them)" },
+  { file: "components/wallPage/TeamMap.tsx", component: "TeamMap", count: 2, reason: "draws OneTeam, whose two never show together (above)" },
+  { file: "components/connect/Proposal.tsx", component: "ProposalSheet", count: 2, reason: "Create, or Open the Board once it is over: the two sides of one choice, never together" },
+  { file: "components/wallPage/SettleTask.tsx", component: "SettleTask", count: 2, reason: "One more try, or Close once nothing is left to answer: the two sides of one choice, never together" },
+  { file: "components/wallPage/LineSheets.tsx", component: "LineRulesSheet", count: 2, reason: "one page of it at a time: Wake Claude for reviews, or a rule's Save; its list has none" },
+  { file: "components/wallPage/LineSheets.tsx", component: "useLines", count: 4, reason: "draws one sheet at a time: a new link, a line's rules (above) or what is written on it" },
+  { file: "components/wallPage/LinkedChats.tsx", component: "LinkFromWall", count: 2, reason: "one sheet with two states: Turn on Connect while it is off, Resume links while all are paused" },
+  { file: "components/wallPage/WallFirst.tsx", component: "FolderWays", count: 2, reason: "Open a folder…, and Start in the sheet of an empty project drawn over it: two views in one component" },
+  { file: "components/wallPage/WallFirst.tsx", component: "WallFirst", count: 2, reason: "draws FolderWays, whose second primary is its sheet's (above)" },
   { file: "components/tutorial/GuidePanel.tsx", component: "GuidePanel", count: 0, perRow: 1, reason: "the guide's step rows: only the current step's row draws its Next, drawn inside the .map" },
   { file: "components/settings/ClaudeAccountsSection.tsx", component: "ClaudeAccountsSection", count: 3, reason: "draws AddSheet, RenameSheet or SignInSheet: one sheet open at a time, and the section itself has no filled button" },
-  { file: "components/tutorial/HelpSheets.tsx", component: "HelpSheets", count: 2, reason: "draws WhatsNewSheet or GetHelpSheet: one sheet open at a time" },
+  { file: "components/tutorial/HelpSheets.tsx", component: "HelpSheets", count: 3, reason: "draws WhatsNewSheet, GetHelpSheet or WallNewsSheet: one sheet open at a time (WallNewsSheet only while neither of the others is, and All that’s new closes it first)" },
   { file: "components/ux/ErrorBlock.tsx", component: "ErrorBlock", count: 0, perRow: 1, reason: "its ways out come from a list: only the one marked primary is filled, drawn inside the .map (each call site counts once in a view)" },
 ];
 
@@ -322,6 +337,11 @@ function primaries(source: string, possibleTags: readonly string[] = ERROR_TAGS)
       counted.push([m.index!, end]);
     }
   }
+  // The Wall's button: `look` names "main", or could.
+  for (const m of text.matchAll(/<WallButton\b/g)) {
+    const look = attr(text.slice(m.index!, tagEnd(text, m.index! + m[0].length) + 1), "look");
+    if (look && (/["'`]main["'`]/.test(look) || /^\{\s*[\w$.]+\s*\}$/.test(look))) hit(m.index!, `<WallButton look=${look}>`);
+  }
   for (const f of FILLED) {
     if (f.modifier) continue;
     for (const m of text.matchAll(new RegExp(`(?<![\\w-])${f.base}(?![\\w-])`, "g"))) {
@@ -503,8 +523,8 @@ for (const v of VIEWS) {
 // is feedback, not a fill; NOT_BUTTONS are fills that no one presses, or a
 // toggle's on state. A class some rule makes `cursor: pointer` is pressable,
 // so a fill on it (its `.is-on`) is checked too.
-const FILL = /(?<![\w-])background(?:-color)?\s*:\s*var\(--(claude-accent|accent-[\w-]+|signal-[\w-]+-fg|ok|danger|warn)\)/;
-const READS_AS_BUTTON = /cursor\s*:\s*pointer|(?<![\w-])color\s*:\s*var\(--(page-on-accent|on-accent|on-danger)\b/;
+const FILL = /(?<![\w-])background(?:-color)?\s*:\s*var\(--(claude-accent|accent-[\w-]+|signal-[\w-]+-fg|ok|danger|warn|wall-main)\)/;
+const READS_AS_BUTTON = /cursor\s*:\s*pointer|(?<![\w-])color\s*:\s*var\(--(page-on-accent|on-accent|on-danger|wall-on-main)\b/;
 const NOT_BUTTONS: { file: string; selector: string; reason: string }[] = [
   { file: "App.css", selector: ".agent-run-provider-badge", reason: "a run's provider badge: a label, not pressed" },
   { file: "App.css", selector: ".ws-icon-chip-attn", reason: "the attention count on a project's icon: a badge, not pressed" },

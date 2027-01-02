@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { shipReadyTotalNow } from "./shipReadyHooks";
+import { wallOn } from "../lib/settingsShape";
 import { isSkillCard } from "../lib/skillCards";
 import { tourRunning } from "../lib/tutorial/tutorialEngine";
 import {
@@ -19,7 +20,9 @@ import { useKanban } from "./kanbanStore";
 import { useSettings } from "./settingsStore";
 import { setupIsOpen, useSetup } from "./setupStore";
 import { beforeGuideOpens, holdTourObservationWhile, recheckTour, writeTutorial } from "./tutorialStore";
-import { effectiveCenterMode, openCenterMode, useUi, type CenterMode } from "./uiStore";
+import { openProjects, projectsShown, useProjectsPage } from "./projectsPage";
+import { effectiveCenterMode, openCenterMode, useUi, type CenterMode, keepCardFrom, type CardFrom } from "./uiStore";
+import { inFrontOfTiles, putBackInFront, showWallTiles, type InFront } from "./wallTiles";
 import { useWorkMode } from "./workModeStore";
 import { useWorkspaces } from "./workspaceStore";
 
@@ -42,7 +45,11 @@ type View = {
   mode: CenterMode | null;
   cardId: string | null;
   allSkills: boolean;
+  projects: boolean;
   gridVisible: boolean;
+  /** In front of the Wall's tiles, and where the open card goes back to. */
+  front?: InFront | null;
+  from?: CardFrom;
 };
 
 type QuickRun = {
@@ -89,6 +96,7 @@ function viewNow(): View {
     mode: ws ? effectiveCenterMode(ui.centerMode, ws) : null,
     cardId: ws ? (ui.selectedCardId[ws] ?? null) : null,
     allSkills: ui.allSkillsOpen,
+    projects: projectsShown(),
     gridVisible: ui.gridVisible,
   };
 }
@@ -98,6 +106,7 @@ const sameView = (a: View, b: View) =>
   a.mode === b.mode &&
   a.cardId === b.cardId &&
   a.allSkills === b.allSkills &&
+  a.projects === b.projects &&
   a.gridVisible === b.gridVisible;
 
 /** The card a card's-page mark opens: the newest ordinary card of the active
@@ -142,6 +151,7 @@ function navigate(nav: QuickNav | undefined, origin: View): void {
   // The Board mark from a card's page: the Board itself, not the card.
   if (nav.mode === "board" && useUi.getState().selectedCardId[ws]) useUi.getState().selectCard(ws, null, false);
   openCenterMode(ws, nav.mode);
+  if (nav.mode === "wall") showWallTiles(ws);
 }
 
 function show(run: QuickRun, index: number): void {
@@ -161,11 +171,13 @@ function show(run: QuickRun, index: number): void {
  */
 export function startQuickTour(): void {
   const running = useQuickTour.getState().quick;
-  const origin = running?.origin ?? viewNow();
+  const ws = useWorkspaces.getState().activeId;
+  const origin = running?.origin ?? { ...viewNow(), ...(ws ? { front: inFrontOfTiles(ws), from: useUi.getState().cardFrom[ws] } : {}) };
   const marks = quickMarks({
     card: quickCard(),
     team: useWorkMode.getState().mode !== "solo",
     shipReady: shipReadyTotalNow(),
+    wall: wallOn(useSettings.getState().settings),
   });
   show({ marks, index: 0, origin, left: null, shown: running?.shown ?? 0 }, 0);
   void writeTutorial((cur) => (cur?.path === "quick" ? cur : recordQuickTour(cur))).catch(() => {});
@@ -193,7 +205,10 @@ export function endQuickTour({ restore = true }: { restore?: boolean } = {}): vo
     const ui = useUi.getState();
     ui.selectCard(ws, cardStill(ws, origin.cardId), false);
     if (origin.mode) openCenterMode(ws, origin.mode);
+    putBackInFront(ws, origin.front ?? null);
+    if (cardStill(ws, origin.cardId)) keepCardFrom(ws, origin.from);
     if (origin.allSkills) ui.setAllSkillsOpen(true);
+    if (origin.projects) openProjects();
     // The centre stage hidden at the start is hidden again (each mark's
     // `openCenterMode` shows it).
     if (!origin.gridVisible) ui.setGridVisible(false);
@@ -233,7 +248,7 @@ let lastSection: TipSection | null | undefined;
 function sectionNow(): TipSection | null {
   const ws = useWorkspaces.getState().activeId;
   const ui = useUi.getState();
-  return ws ? sectionOnScreen(effectiveCenterMode(ui.centerMode, ws), ui.allSkillsOpen) : null;
+  return ws && !projectsShown() ? sectionOnScreen(effectiveCenterMode(ui.centerMode, ws), ui.allSkillsOpen) : null;
 }
 
 function lookForTip(): void {
@@ -262,6 +277,7 @@ export function startTourTipsSubscription(): void {
   tipsStarted = true;
   tipStops.push(
     useUi.subscribe(lookForTip),
+    useProjectsPage.subscribe(lookForTip),
     useWorkspaces.subscribe(lookForTip),
     useSettings.subscribe(lookForTip),
     useSetup.subscribe(lookForTip),

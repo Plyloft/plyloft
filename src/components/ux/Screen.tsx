@@ -9,8 +9,9 @@ import { useEscapeFirst } from "./useEscapeFirst";
 import { forMachine, type RunState } from "./Page";
 
 /** `parent`: the screen is a page below this crumb (1.174.0 E3: Terminals ›
- *  Copies) — the last crumb is then a link too, with its › after it. */
-export type Crumb = { label: string; onClick?: () => void; parent?: boolean };
+ *  Copies) — the last crumb is then a link too, with its › after it when a
+ *  title follows. */
+export type Crumb = { label: string; /** Its whole name, where it may be cut short. */ title?: string; onClick?: () => void; parent?: boolean };
 
 /**
  * The top of every screen in the stage: where you are, the title, one place
@@ -43,13 +44,14 @@ export function ScreenHeader({
             return (
               <span key={`${i}-${c.label}`} className="ux-crumb">
                 {!last && c.onClick ? (
-                  <button type="button" className="ux-crumb-link" onClick={c.onClick}>
+                  <button type="button" className="ux-crumb-link" title={c.title} onClick={c.onClick}>
                     {c.label}
                   </button>
                 ) : (
-                  <span aria-current={last ? "page" : undefined}>{c.label}</span>
+                  <span title={c.title} aria-current={last ? "page" : undefined}>{c.label}</span>
                 )}
-                {!last && <Icon name="opens" size="sm" />}
+                {/* Not when nothing comes after it. */}
+                {!last && (i < crumbs.length - 1 || title !== null) && <Icon name="opens" size="sm" />}
               </span>
             );
           })}
@@ -262,7 +264,8 @@ export function Timeline({ events }: { events: TimelineEvent[] }) {
 
 /**
  * A floating panel anchored under its trigger (the workspace switcher, a
- * filter). Esc and a click outside close it.
+ * filter). Esc, a click outside and Tab out of it close it: from outside, Esc
+ * would be the surface's under it.
  */
 export function Popover({
   trigger,
@@ -282,8 +285,9 @@ export function Popover({
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useDismiss(open, root, onClose);
-  // Esc closes the popover before the surface under it, while focus is in it.
-  useEscapeFirst(open, root, onClose);
+  // Esc closes the popover before the surface under it, while focus is in it
+  // or, after a press with the mouse, on nothing.
+  useEscapeFirst(open, root, onClose, true);
   // GH #264: opened under its trigger's left edge it may pass the window's
   // right edge (the card's Blocked by at 900 px); then it opens leftwards,
   // its right edge on the trigger's — unless that would pass the left edge.
@@ -307,7 +311,15 @@ export function Popover({
     .filter(Boolean)
     .join(" ");
   return (
-    <div ref={root} className="ux-popover-anchor">
+    <div ref={root} className="ux-popover-anchor" onKeyDown={(e) => {
+      if (!open || e.key !== "Tab") return;
+      const from = root.current;
+      if (!from?.contains(e.target as Node)) return;
+      // Once the keyboard has moved.
+      setTimeout(() => {
+        if (from.isConnected && !from.contains(document.activeElement)) onClose();
+      }, 0);
+    }}>
       {trigger}
       {open && (
         <div ref={panel} className={cls} role="dialog" aria-label={label}>

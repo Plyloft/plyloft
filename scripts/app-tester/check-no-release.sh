@@ -101,6 +101,18 @@ while IFS= read -r file; do
   case "$file" in src-tauri/src/test_bridge.rs|src-tauri/src/pty_writer.rs) ;; *) bad "the terminal trace is used in $file" ;; esac
 done < <(git grep --untracked -lE "pty_trace\.rs|(pty_writer::|[^_a-z])trace::(wrote|armed)" -- src-tauri/src || true)
 
+# 2e. The home folder given to the test app's terminals: its module and its one
+# use, a terminal tile's start, sit directly under the bridge's own gate.
+for pin in 'src-tauri/src/lib.rs:mod pty_terminal_home;' 'src-tauri/src/pty.rs:crate::pty_terminal_home::put(&mut command, tile_keeps_folder_busy(&intent, try_target.as_ref()));'; do
+  file="${pin%%:*}"; line="${pin#*:}"
+  [ "$(grep -cF "$line" "$file")" = 1 ] || bad "$file: '$line' must be there exactly once"
+  prev="$(grep -B1 -F "$line" "$file" | head -1 | sed 's/^[[:space:]]*//')"
+  [ "$prev" = "$capture_gate" ] || bad "$file: '$line' must sit directly under the test-bridge gate"
+done
+while IFS= read -r file; do
+  case "$file" in src-tauri/src/lib.rs|src-tauri/src/pty.rs|src-tauri/src/pty_terminal_home.rs) ;; *) bad "the terminals' home folder is used in $file" ;; esac
+done < <(git grep --untracked -lE "pty_terminal_home|PLY_TEST_TERMINAL_HOME" -- src src-tauri || true)
+
 # 3. The build constant appears only where it is allowed (the ux-audit harness
 #    defines it false so its browser build of the real src/ loads).
 allowed='^(vite\.config\.ts|vitest\.config\.ts|src/vite-env\.d\.ts|src/main\.tsx|src/components/Terminal\.tsx|src/testBridge/|scripts/ux-audit/vite\.harness\.config\.mjs)'
@@ -108,7 +120,7 @@ while IFS= read -r file; do
   [[ "$file" =~ $allowed ]] || bad "__PLY_TEST_BRIDGE__ used in $file"
 done < <(git grep --untracked -l "__PLY_TEST_BRIDGE__" -- ':!docs' ':!scripts/app-tester' || true)
 
-MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken|PLYLOFT_PRETEND|PLY_TEST_PTY_LOG'
+MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken|PLYLOFT_PRETEND|PLY_TEST_PTY_LOG|PLY_TEST_TERMINAL_HOME'
 # Launch A2: the Sign-in screen's debug-only skip (account.rs) reads this
 # variable only under debug_assertions; a release binary never names it.
 SIGNIN_SKIP_MARKER='PLYLOFT_DEV_SKIP_SIGNIN'

@@ -167,7 +167,7 @@ describe("naming an orchestrator", () => {
       expect(text).toContain("If receive ends with Wait expired, nothing went wrong");
       expect(text).toContain("I will send this message again");
     }
-    expect(taskInstructions.indexOf("Wait expired")).toBeLessThan(taskInstructions.indexOf("If a ply_connect call fails in any other way"));
+    expect(taskInstructions.indexOf("Wait expired")).toBeLessThan(taskInstructions.indexOf("or a ply_connect call fails in any other way"));
     expect(orchestratorInstructions).toContain("Only a message with taskReport is a report on a task");
   });
 

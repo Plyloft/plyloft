@@ -14,7 +14,6 @@ pub(super) struct Endpoint {
     helper: Helper,
 }
 /// The program whose version was read: the helper has to come from it.
-#[cfg(windows)]
 pub(super) struct Checked {
     program: PathBuf,
     /// The terminal's own process is the `node` that starts it.
@@ -22,7 +21,6 @@ pub(super) struct Checked {
     /// To be asked again.
     proof: Option<super::compatibility::Proof>,
 }
-#[cfg(windows)]
 impl Checked {
     pub(super) fn by(proof: super::compatibility::Proof) -> Self {
         let behind = proof.behind_node();
@@ -37,7 +35,7 @@ impl Checked {
 const CHANGED: &str = "Conversation changed. Open a new connected terminal.";
 
 /// The other end has what was written.
-fn confirmed(stream: &Stream, reader: &mut BufReader<Stream>) -> std::io::Result<()> {
+pub(crate) fn confirmed(stream: &Stream, reader: &mut BufReader<Stream>) -> std::io::Result<()> {
     // macOS sets no limit on a channel whose other end is gone, but still
     // gives what that end wrote. Then only what is there is read, without
     // waiting: a CLI may confirm and end at once.
@@ -61,7 +59,6 @@ enum Caller {
     Stranger,
     /// Plyloft's helper in this terminal, from another program than the one
     /// whose version was read.
-    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
     Launcher,
 }
 fn add_config(node: &Peer, args: &mut Vec<String>, bin: &Path, socket: &Path) -> Option<()> {
@@ -145,19 +142,18 @@ impl Endpoint {
             helper,
         })
     }
-    /// `cli`, on Windows: the program that has to have started the helper.
-    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32, #[cfg(windows)] cli: Option<Checked>) {
+    /// `cli`: the program that has to have started the helper. On a Mac only
+    /// for one behind `node`.
+    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32, cli: Option<Checked>) {
         let binding = Binding { hub: hub.clone(), ws: ws.clone(), key: key.clone(), pid };
         let started = std::thread::Builder::new()
             .name("connect".into())
             .spawn(move || {
                 // Here, not where the terminal opens: it can take seconds.
-                #[cfg(windows)]
                 if cli.as_ref().is_some_and(|cli| !cli.holds()) {
                     return binding.by_hand(false);
                 }
                 let who = |stream: &Stream| {
-                    #[cfg(windows)]
                     if cli.as_ref().is_some_and(|cli| {
                         super::caller::is_tiles_from(stream, pid, &self.helper, &cli.program, cli.behind)
                             && (!cli.behind || cli.holds())
@@ -165,7 +161,6 @@ impl Endpoint {
                         return Caller::Its;
                     }
                     let ours = super::caller::is_tiles(stream, pid, &self.helper);
-                    #[cfg(windows)]
                     if ours && cli.is_some() {
                         return Caller::Launcher;
                     }
@@ -482,6 +477,7 @@ impl Binding {
                         }
                     }
                     let (after, review) = room.run_beside(id);
+                    let commits = room.run_commits(&self.key);
                     let mut handed = false;
                     // A task also needs the person's mark and tick at this
                     // very moment, not only when it was queued.
@@ -554,6 +550,9 @@ impl Binding {
                                 body["review"] = json!("Plyloft asks for this review. Only read. Report completed with verdict approve or changes.");
                             }
                             if item.kind == "task" {
+                                if commits {
+                                    body["git"] = json!(crate::builder::CODEX_PACKED_REFS_RULE.trim_start_matches("- "));
+                                }
                                 item.start = start.clone();
                                 body["sender"]["orchestrator"] = json!(true);
                                 if item.resumed {
@@ -990,3 +989,5 @@ impl Binding {
 mod roundtrip;
 #[cfg(all(test, windows))]
 mod tile;
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tile;

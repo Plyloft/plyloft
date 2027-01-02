@@ -4,6 +4,7 @@
 //! atomically replace `<config>/coordination/state.json`. `ply-collab`
 //! contains the mutation-free schema/reader shared with the MCP sidecar.
 
+use crate::copy_git::GitArgs as _;
 use parking_lot::Mutex;
 use ply_collab::{
     coordination_path, recent_handoffs_from_state, validate_state, workspace_status_from_state,
@@ -338,6 +339,10 @@ impl CoordinationRegistry {
         let workspace_id = project
             .project()
             .map(|project| project.workspace_id.clone());
+        // Every session a project starts comes through here.
+        if workspace_id.as_deref().is_some_and(crate::workspace_archive::is_archived) {
+            return Err(crate::workspace_archive::ARCHIVED.into());
+        }
         let id = Uuid::new_v4().to_string();
         let now = now_millis();
         let mut record = SessionRecord {
@@ -943,8 +948,8 @@ fn folder_project(workspace_id: &str, folder: &Path) -> ProjectContext {
 
 /// Killed past `limit`, and by the exit cleanup.
 fn git_capture(git: &str, cwd: &Path, args: &[&str], limit: std::time::Duration) -> Option<String> {
-    let mut command = crate::platform::new_command(git);
-    command.arg("-C").arg(cwd).args(args);
+    let mut command = crate::platform::git_command_by(git, cwd);
+    command.git_args(args);
     crate::worktrees::run_bounded_output_under(&mut command, limit, &folder_read::GITS)
         .ok()
         .and_then(git_answer)
@@ -1123,9 +1128,7 @@ mod tests {
     use std::fs;
 
     fn run_git(cwd: &Path, args: &[&str]) {
-        let output = crate::platform::git_command()
-            .arg("-C")
-            .arg(cwd)
+        let output = crate::platform::git_command(cwd)
             .args(args)
             .output()
             .unwrap();

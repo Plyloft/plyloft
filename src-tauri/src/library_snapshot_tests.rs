@@ -3,10 +3,9 @@ use std::fs;
 use tempfile::TempDir;
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("git runs");

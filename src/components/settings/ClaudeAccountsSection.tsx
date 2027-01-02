@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CBtn,
   Group,
@@ -102,7 +102,15 @@ const keyOf = (row: ClaudeAccountRow) => row.id ?? "main";
  * or its own again, and says how many projects it shares conversations in.
  * The primary's ⋯ opens the Safety copies.
  */
-export function ClaudeAccountsSection() {
+export function ClaudeAccountsSection({
+  title = SECTION_TITLE,
+  others,
+}: {
+  title?: string;
+  /** Card 6.4: every AI's accounts in one group — the rows after Claude's. The
+   *  way to add one is then the group's last row, and the note is behind it. */
+  others?: ReactNode;
+} = {}) {
   const [rows, setRows] = useState<ClaudeAccountRow[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [readAgain, setReadAgain] = useState(0);
@@ -223,8 +231,8 @@ export function ClaudeAccountsSection() {
   }
 
   return (
-    <Section title={SECTION_TITLE} scope="this-mac">
-      <p className="ux-section-note">{introLine(platform())}</p>
+    <Section title={title} scope="this-mac">
+      {!others && <p className="ux-section-note">{introLine(platform())}</p>}
       {rows === null && readError === null && <StatusLine state="running">Looking…</StatusLine>}
       {readError !== null && (
         <>
@@ -243,15 +251,15 @@ export function ClaudeAccountsSection() {
           </div>
         </>
       )}
-      {rows !== null && rows.length > 0 && (
-        <Group label={SECTION_TITLE}>
+      {(others || (rows !== null && rows.length > 0)) && (
+        <Group label={title}>
           {/* Settings search lands on the section by the row of Main, which is always there whatever it is called (findAs). */}
-          {rows.map((account) => (
+          {(rows ?? []).map((account) => (
             <Row
               key={keyOf(account)}
               kind="value"
-              label={account.name}
-              findAs={account.id === null ? SECTION_TITLE : undefined}
+              label={others ? `Claude · ${account.name}` : account.name}
+              findAs={account.id === null ? SECTION_TITLE : others ? account.name : undefined}
               hint={rowDetail(account, main, withSecondaries)}
               chips={rowMarks(account, withSecondaries)}
               action={
@@ -269,10 +277,29 @@ export function ClaudeAccountsSection() {
               <StateWord state={stateDot(account.signedIn)}>{stateWords(account.signedIn)}</StateWord>
             </Row>
           ))}
+          {others}
+          {others && readError === null && (
+            <Row
+              kind="procedure"
+              label="Another Claude account"
+              hint={introLine(platform())}
+              action={
+                <CBtn
+                  disabled={rows === null}
+                  onClick={() => {
+                    setNotice(null);
+                    setOpen({ kind: "add" });
+                  }}
+                >
+                  Add…
+                </CBtn>
+              }
+            />
+          )}
         </Group>
       )}
       {notice && <StatusLine state={notice.state}>{<>{notice.text}</>}</StatusLine>}
-      {readError === null && (
+      {!others && readError === null && (
         <div className="ux-section-note-action">
           <CBtn
             disabled={rows === null}

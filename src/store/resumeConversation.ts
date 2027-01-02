@@ -2,11 +2,13 @@ import { plyloftsTitle } from "../lib/teamRunWords";
 import { terminalResumeCheck, type ShellEnvInfo, type TileTitle } from "../ipc";
 import {
   FOLDER_GONE,
+  ORCHESTRATOR_READ_ONLY,
   OPEN_ELSEWHERE,
   goneMessage,
   type ConversationKind,
 } from "../lib/terminalConversations";
 import { ACCOUNT_REMOVED } from "../lib/claudeAccountNames";
+import { usePaused } from "./pausedStore";
 import { openCodexTile } from "./openCodexTile";
 import { resumeArgs, useTiles } from "./tileStore";
 import { showNewTile, showTile } from "./tileActions";
@@ -36,6 +38,8 @@ export interface ResumeTarget {
   account?: string | null;
   /** `CliTileOpts.plain`. */
   plain?: string;
+  /** `CliTileOpts.beganAt`. */
+  beganAt?: number;
 }
 
 export type ResumeOutcome =
@@ -95,6 +99,7 @@ export async function resumeConversation(
   if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
+  if (check.kind === "orchestrator") return { kind: "failed", message: ORCHESTRATOR_READ_ONLY, gone: true };
   const pty = how.start ? await how.start() : undefined;
   if (pty === null) return { kind: "failed", message: "", stopped: true };
   // Asked for twice while the first tile's terminal is still being prepared:
@@ -107,6 +112,8 @@ export async function resumeConversation(
     if (how.show !== false) showTile(opening.workspaceId, opening.id);
     return { kind: "shown", tileId: opening.id };
   }
+  // Paused on the Wall, it keeps its place whatever way it is resumed.
+  const beganAt = t.beganAt ?? usePaused.getState().byWorkspace[t.workspaceId]?.find((r) => r.kind === t.kind && r.cliSessionId === t.cliSessionId)?.startedAt;
   const opts = {
     args: resumeArgs(t.kind, t.cliSessionId, t.cwd),
     // Its tile takes the next plain name instead ("claude 2"), as when it was new.
@@ -117,6 +124,7 @@ export async function resumeConversation(
     ...(account ? { account } : {}),
     ...(pty ? { pty } : {}),
     ...(t.plain ? { plain: t.plain } : {}),
+    ...(beganAt !== undefined ? { beganAt } : {}),
   };
   const tile =
     t.kind === "claude"

@@ -284,7 +284,8 @@ visible element. The list is exported from the manifest; a Tier 3 test renders
 each owning component and asserts the attribute exists (§12.1), and the
 release walk asserts each anchor is found on screen (D11). First set:
 `nav-board`, `nav-code`, `nav-terminals`, `nav-library`, `nav-inbox`,
-`nav-history`, `nav-all-skills`, `nav-search`, `ship-batch`, `help`,
+`nav-history`, `nav-all-skills`, `nav-search`, `nav-wall` and
+`nav-projects` (only while the Wall is on; no step), `ship-batch`, `help`,
 `board-new-card`, `card-brief`, `card-primary` (the Now box's primary action;
 it already has `data-ply-primary-action-id`), `card-tab-chat`,
 `card-plan-two-ais`, `card-review`, `card-try-it` (the Now box's **Try it**,

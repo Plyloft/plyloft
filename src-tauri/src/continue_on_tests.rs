@@ -41,6 +41,8 @@ struct Fake {
     alone_fails: bool,
     /// The conversation's own names can't be made on this account only.
     alone_fails_on: Option<String>,
+    /// What the record answers to a move.
+    record_fails: Option<String>,
     linked: RefCell<bool>,
     calls: RefCell<Vec<String>>,
 }
@@ -68,6 +70,7 @@ impl Default for Fake {
             bring_home_fails: None,
             alone_fails: false,
             alone_fails_on: None,
+            record_fails: None,
             linked: RefCell::new(false),
             calls: RefCell::new(Vec::new()),
         }
@@ -201,6 +204,10 @@ impl World for Fake {
         *self.linked.borrow_mut() = true;
         Ok(())
     }
+    fn record_move(&self, id: &str, to: Option<&str>) -> Result<(), String> {
+        self.note(format!("record {id} on {}", to.unwrap_or("main")));
+        self.record_fails.clone().map_or(Ok(()), Err)
+    }
 }
 
 fn press(from: Option<&str>, to: Option<&str>) -> ContinueRequest {
@@ -211,6 +218,7 @@ fn press(from: Option<&str>, to: Option<&str>) -> ContinueRequest {
         conversation_id: Some("conv-old".into()),
         from: from.map(str::to_string),
         to: to.map(str::to_string),
+        record: false,
     }
 }
 
@@ -715,6 +723,59 @@ fn back_to_main_from_a_secondary_that_no_longer_reaches_the_conversation_needs_n
 }
 
 #[test]
+fn an_account_that_already_reaches_the_conversation_needs_nothing_from_one_that_does_not() {
+    // Only the Other account has it, and Work's folder is in an odd state.
+    let world = Fake {
+        live: None,
+        transcript: vec![Some("othr0002".into())],
+        transcript_after_link: vec![Some("othr0002".into())],
+        keys: HashMap::from([("work0001".into(), KeyState::Elsewhere)]),
+        ..Fake::default()
+    };
+    let req = ContinueRequest { pty_id: None, ..press(Some("work0001"), Some("othr0002")) };
+    let closed = close(&world, &req).unwrap();
+    link(&world, &after_close(&req, &closed)).unwrap();
+    assert!(world.steps().iter().all(|s| !s.contains("work0001")), "{:?}", world.steps());
+    // From Main, which doesn't have it either.
+    assert!(check(&world, &ContinueRequest { pty_id: None, ..press(None, Some("othr0002")) }).is_ok());
+    // Neither of the two has it: said, whoever else does.
+    for (from, to) in [(Some("work0001"), Some("main")), (None, Some("work0001"))] {
+        let req = ContinueRequest { pty_id: None, ..press(from, to) };
+        assert_eq!(check(&world, &req), Err(NO_CONVERSATION_YET.to_string()));
+    }
+}
+
+#[test]
+fn the_record_is_told_after_the_links_only_where_it_is_asked() {
+    let link_with = |world: &Fake, record: bool| {
+        let req = ContinueRequest { pty_id: None, record, ..press(None, Some("work0001")) };
+        let closed = close(world, &req).unwrap();
+        link_and_record(world, &after_close(&req, &closed))
+    };
+    let recorded = |world: &Fake| world.calls().into_iter().filter(|c| c.starts_with("record")).collect::<Vec<_>>();
+    let closed = || Fake { live: None, ..Fake::default() };
+    let world = closed();
+    link_with(&world, true).unwrap();
+    assert_eq!(recorded(&world), ["record conv-old on work0001"]);
+    assert_eq!(world.calls().last(), recorded(&world).last());
+    let world = closed();
+    link_with(&world, false).unwrap();
+    assert!(recorded(&world).is_empty());
+    // Not shared: nothing to record.
+    let world = Fake { link_fails: Some("work0001".into()), ..closed() };
+    assert!(link_with(&world, true).is_err());
+    assert!(recorded(&world).is_empty());
+    // One that may pass, and one that can't: then not "Try again".
+    let world = Fake { record_fails: Some("busy".into()), ..closed() };
+    assert_eq!(link_with(&world, true), Err("Plyloft couldn’t save where this conversation is now. Try again.".to_string()));
+    let world = Fake { record_fails: Some(crate::terminal_sessions::NEWER_FILE.into()), ..closed() };
+    assert_eq!(
+        link_with(&world, true),
+        Err("A newer Plyloft saved this project’s chats, so this one can’t change account here. Update Plyloft, or choose the account it was on.".to_string())
+    );
+}
+
+#[test]
 fn a_target_that_still_does_not_reach_the_transcript_after_the_links_is_s17() {
     let world = Fake { transcript_after_link: vec![None], ..Fake::default() };
     let req = press(None, Some("work0001"));
@@ -803,6 +864,9 @@ impl World for UnderChild {
     }
     fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
         self.fake.link_alone(secondary, keys, id)
+    }
+    fn record_move(&self, id: &str, to: Option<&str>) -> Result<(), String> {
+        self.fake.record_move(id, to)
     }
 }
 

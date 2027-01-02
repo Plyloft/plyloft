@@ -39,7 +39,7 @@ describe("seen on screen", () => {
     const waiting = () =>
       waitingSessions({ tilesByWorkspace: useTiles.getState().byWorkspace, builders: {}, cardTitle: () => null, now: NOW, tileSeen: useTileSeen.getState().seen });
     const screen = onScreenNow();
-    expect(screen?.expandedTileId).toBe("t2");
+    expect(screen?.tileIds).toEqual(["t2"]);
     act(() => useTileSeen.getState().markSeen(tilesSeenOnScreen(waiting(), screen)));
     expect(waiting().map((s) => s.id)).toEqual(["tile:t1", "tile:t3"]);
 

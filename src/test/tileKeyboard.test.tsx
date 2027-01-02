@@ -17,7 +17,7 @@ import {
 } from "../store/tileActions";
 import { useSettings } from "../store/settingsStore";
 import type { ShellEnvInfo } from "../ipc";
-import { act, renderUi, screen, waitFor } from "./render";
+import { act, renderUi, screen, waitFor, within } from "./render";
 
 // The terminal body: only xterm's input, which is what focus goes to.
 vi.mock("../components/Terminal", () => ({
@@ -189,13 +189,13 @@ describe("tiles by keyboard", () => {
 
   // L2: ⌘⇧W on an idle shell closes it and hands over to the next tile at
   // once, keyboard included.
-  it("⌘⇧W closes the current idle tile and the next one takes over", async () => {
-    setup({ pty_shell_alone: () => true, pty_kill: () => null });
+  it.each(["shell", "claude"] as const)("⌘⇧W closes the current idle tile and the next one takes over (%s)", async (kind) => {
+    setup({ pty_shell_alone: () => true, pty_kill: () => null, session_skill_drift: () => null });
     let a = tiles()[0];
     let b = tiles()[0];
     act(() => {
       a = useTiles.getState().addShellTile(ws.id, ws.cwd);
-      b = useTiles.getState().addShellTile(ws.id, ws.cwd);
+      b = kind === "shell" ? useTiles.getState().addShellTile(ws.id, ws.cwd) : useTiles.getState().addClaudeTile(ws.id, ws.cwd);
       useTiles.getState().setPtyId(a.id, "pty-a");
       useTiles.getState().setPtyId(b.id, "pty-b");
       useUi.getState().setCenterMode(ws.id, "terminals");
@@ -206,7 +206,31 @@ describe("tiles by keyboard", () => {
     await waitFor(() => expect(lastFocusedTileForTests(ws.id)).toBe(b.id));
     expect(screen.queryByRole("dialog")).toBeNull();
     await frames();
-    expect(document.activeElement).toBe(inputOf(b.id));
+    // In a shell one goes on typing; in an AI's chat an Enter would send what is half written.
+    const its = inputOf(b.id);
+    expect(document.activeElement).toBe(kind === "shell" ? its : its.closest("[data-tile-id]")!.querySelector(".tile-header"));
+    expect(lastFocusedTileForTests(ws.id)).toBe(b.id);
+  });
+
+  it("⌘⇧W on a shell that works, confirmed with Enter: the shell that stays has the keyboard on its header", async () => {
+    const r = setup({ pty_shell_alone: () => false, pty_kill: () => null });
+    let a = tiles()[0];
+    let b = tiles()[0];
+    act(() => {
+      a = useTiles.getState().addShellTile(ws.id, ws.cwd);
+      b = useTiles.getState().addShellTile(ws.id, ws.cwd);
+      useTiles.getState().setPtyId(a.id, "pty-a");
+      useTiles.getState().setPtyId(b.id, "pty-b");
+      useUi.getState().setCenterMode(ws.id, "terminals");
+    });
+    act(() => inputOf(a.id).focus());
+    act(() => void requestCloseCurrentTile(ws.id));
+    const sheet = await screen.findByRole("dialog");
+    act(() => within(sheet).getByRole("button", { name: /^(Stop|Close)/ }).focus());
+    await r.user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await frames();
+    expect(document.activeElement).toBe(inputOf(b.id).closest("[data-tile-id]")!.querySelector(".tile-header"));
   });
 
   it("Close all asks once when a session is working", async () => {

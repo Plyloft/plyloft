@@ -14,6 +14,7 @@
 //  6. m4 — another turn's completion does not close the line; a new turn
 //     starting drops a line whose turn's end was never seen.
 //  7. n2 — a refused turn/interrupt write: the line goes, the error shows.
+import { ENTER_HELD } from "../lib/heldEnter";
 import { describe, expect, it } from "vitest";
 import { act, fireEvent, screen, tauri, waitFor } from "./render";
 import {
@@ -157,4 +158,18 @@ describe("the Interrupting… line closes when the turn ends (GH #210)", () => {
     expect(transcriptLines(r.container)).not.toContain("Interrupted.");
     expect(transcriptLines(r.container)).not.toContain("Finished before it could be stopped.");
   });
+});
+
+it("given the keyboard after an Enter with words in it, the composer sends nothing until the person does something there", async () => {
+  const { user } = await renderReadySession();
+  const box = screen.getByPlaceholderText<HTMLTextAreaElement>("Ask Codex…");
+  const sent = () => writes().filter((m) => m.method === "turn/start").length;
+  await user.type(box, "half a message");
+  act(() => box.blur());
+  await user.keyboard("{Enter}");
+  act(() => box.focus());
+  await user.keyboard("{Enter}");
+  expect([screen.queryAllByText(ENTER_HELD).length, sent(), box.value]).toEqual([1, 0, "half a message"]);
+  await user.keyboard("{ArrowLeft}{Enter}");
+  await waitFor(() => expect(sent()).toBe(1));
 });

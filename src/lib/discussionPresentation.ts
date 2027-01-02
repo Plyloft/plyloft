@@ -291,10 +291,11 @@ export function singleVendorLine(record: {
 }
 
 /** OB-14: the discussion's lede before it starts — who takes part here. */
-export function discussionParticipantsLine(only: "claude" | "codex" | null): string {
+/** `claude`: "Claude (Work)" where the card chose its account. */
+export function discussionParticipantsLine(only: "claude" | "codex" | null, claude = "Claude"): string {
   if (!only) {
-    return "Claude and Codex each answer your question on their own and review each other; then one of them writes the answer. Nothing is changed in your code.";
+    return `${claude} and Codex each answer your question on their own and review each other; then one of them writes the answer. Nothing is changed in your code.`;
   }
-  const who = only === "codex" ? "Codex" : "Claude";
+  const who = only === "codex" ? "Codex" : claude;
   return `Two separate ${who} sessions, with different roles, each answer your question on their own and review each other; then ${who} writes the answer. Nothing is changed in your code.`;
 }

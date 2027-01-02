@@ -75,7 +75,7 @@ describe("a ⋯ menu stays in view", () => {
     expect(menu.contains(document.activeElement)).toBe(true);
   });
 
-  // Walk of 1.187.0: "What your sessions use" was opened with one row, three
+  // Walk of 1.187.0: the list of what sessions use was opened with one row, three
   // came, and the list jumped under its arrow, cut to a strip.
   it("stays above when it gets more rows while it is open", async () => {
     const anchor = { left: 970, top: 700, width: 30, height: 20 };

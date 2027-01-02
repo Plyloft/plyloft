@@ -54,7 +54,7 @@ export { ListView, type ListColumn, type ListGroup, type ListSort } from "./List
 export { PublishBar } from "./Publish";
 export { Sheet, SheetChange } from "./Sheet";
 export { Swatches, type Swatch } from "./Swatches";
-export { Captioned, Row, RowValue, FoundRow, useLandingNonce, usePageReading, useRowState, type RowKind } from "./Row";
+export { Captioned, Row, RowBriefContext, RowNote, RowSays, RowValue, FoundRow, useLandingNonce, usePageReading, useRowState, type RowKind } from "./Row";
 export {
   Toggle,
   FilePickButton,
@@ -67,6 +67,7 @@ export {
   type SelectOption,
 } from "./controls";
 export { AvailabilityChips, DuplicateChip } from "./items";
+export { InlineTitle } from "./InlineTitle";
 export { MoreMenu, MenuButton, MenuList, PlanMark, SplitButton, type MenuItem } from "./MoreMenu";
 export { NavList, NavMenuButton, type NavListGroup } from "./Nav";
 export { SearchResults } from "./Results";

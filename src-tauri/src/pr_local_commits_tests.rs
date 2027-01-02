@@ -19,9 +19,8 @@ const CARD_ID: &str = "card-r2";
 const HALF: &str = "Land card: Add a half function";
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(cwd)
         .args(args)
-        .current_dir(cwd)
         .output()
         .expect("spawn git");
     assert!(

@@ -198,7 +198,9 @@ pub fn pipeline_hash(pipeline: &[VerifyKind]) -> String {
     for step in pipeline {
         match step {
             VerifyKind::Script { path } => {
-                hasher.update([0u8]);
+                // Card 6.4: what runs as a command is another thing than a
+                // script of that name: an OK given for one isn't the other's.
+                hasher.update([if crate::verify::is_own_command(path) { 2u8 } else { 0u8 }]);
                 field(&mut hasher, path.trim().as_bytes());
             }
             VerifyKind::SlashCommand { name, args } => {
@@ -327,6 +329,9 @@ pub struct CheckFiles {
     pub mark: String,
     /// Each script is the one in that commit.
     pub as_in_base: bool,
+    /// Card 6.4: the checks that run as commands (`npm test`). There is no
+    /// file to compare: what they do is somewhere in the project.
+    pub commands: Vec<String>,
 }
 
 /// The OK above is for a script's path. In a team the checks run without a
@@ -343,8 +348,13 @@ pub fn check_files(root: &Path, base: Option<&str>, pipeline: &[VerifyKind]) -> 
     };
     let mut hasher = Sha256::new();
     let mut as_in_base = true;
+    let mut commands = Vec::new();
     for step in pipeline {
         let VerifyKind::Script { path } = step else { continue };
+        if crate::verify::runs_as_command(root, path) {
+            commands.push(path.trim().to_owned());
+            continue;
+        }
         let path = path.trim();
         let file = root.join(path);
         let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MOST);
@@ -357,7 +367,7 @@ pub fn check_files(root: &Path, base: Option<&str>, pipeline: &[VerifyKind]) -> 
         hasher.update([0u8]);
     }
     let mark = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    CheckFiles { mark, as_in_base }
+    CheckFiles { mark, as_in_base, commands }
 }
 
 /// A file as a commit has it. None for one outside the repository.
@@ -374,9 +384,8 @@ fn in_commit(root: &Path, commit: &str, path: &str, most: usize) -> Option<Vec<u
     if parts.is_empty() || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    let mut git = crate::platform::git_command();
+    let mut git = crate::platform::git_command(root);
     git.args(["cat-file", "blob", &format!("{commit}:{}", parts.join("/"))])
-        .current_dir(root)
         // No other object in its place, whatever the repository asks.
         .env("GIT_NO_REPLACE_OBJECTS", "1");
     let out = crate::worktrees::run_bounded_output_capped(&mut git, std::time::Duration::from_secs(5), most).ok()?;

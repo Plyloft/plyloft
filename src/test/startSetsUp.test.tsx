@@ -12,7 +12,8 @@ import { useBuilder } from "../store/builderStore";
 import { useKanban } from "../store/kanbanStore";
 import { useUi } from "../store/uiStore";
 import { dismissToast, pushToast, useToasts } from "../store/toastStore";
-import { autoSetUpForStart } from "../lib/autoSetUp";
+import { useSettings } from "../store/settingsStore";
+import { autoSetUpForStart, SET_UP_SAID_MS } from "../lib/autoSetUp";
 import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { renderUi, screen, waitFor, within } from "./render";
 import { tauri } from "./tauri";
@@ -97,6 +98,19 @@ function refusedUntilSetUp(files: string[] = [], refusal = NOT_SET_UP) {
 }
 
 describe("Start build in a repository with no config", () => {
+  it("with the Wall on what it says goes by itself", async () => {
+    const { user } = open(boardCard("c1", { notes: "Do it" }));
+    const { settings } = useSettings.getState();
+    act(() => useSettings.setState({ settings: { ...settings, behavior: { ...settings.behavior, wall: true } } }));
+    // The Wall first asks whether the folder keeps versions.
+    tauri().fixture("folder_versions", "kept");
+    refusedUntilSetUp();
+    await user.click(startButton());
+    await waitFor(() => expect(toasts().textContent).toContain("is set up for builds"));
+    expect(useToasts.getState().toasts[0].ttlMs).toBe(SET_UP_SAID_MS);
+    act(() => useSettings.setState({ settings }));
+  });
+
   it("sets it up with the detected branch, says so, and starts once", async () => {
     const { user, tauri: stub } = open(boardCard("c1", { notes: "Do it" }));
     refusedUntilSetUp();
@@ -113,6 +127,8 @@ describe("Start build in a repository with no config", () => {
     );
     expect(toasts().textContent).not.toContain("Build not started");
     expect(screen.queryByRole("group", { name: /isn't set up yet/ })).toBeNull();
+    // Without the Wall it stays until it is dismissed.
+    expect(useToasts.getState().toasts[0].ttlMs).toBeUndefined();
     // The branch rule reads local refs only: nothing is fetched.
     expect(stub.callsOf("workspace_definition_branches")).toHaveLength(0);
     // The Setup row reads the saved config again.

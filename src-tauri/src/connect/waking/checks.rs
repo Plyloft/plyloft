@@ -66,6 +66,18 @@ fn it_is_off_until_the_person_allows_it_and_within_limits() {
     assert!(r.items[0].received.is_empty());
 }
 
+/// The page says that Plyloft woke its chat, instead of "Up next".
+#[test]
+fn the_window_hears_that_a_chat_was_woken_for_its_task() {
+    let mut r = team();
+    allow(&mut r, 3);
+    let key = give(&mut r, "d", "Fix it");
+    let said = |r: &Room| serde_json::to_value(&r.items[0]).unwrap()["woken"].clone();
+    assert_eq!(said(&r), false);
+    press(&mut r, &key, "d").unwrap();
+    assert_eq!((said(&r), r.items[0].status), (serde_json::json!(true), "sent"));
+}
+
 #[test]
 fn only_a_task_or_a_report_on_one_wakes_and_only_after_a_moment() {
     let mut r = team();

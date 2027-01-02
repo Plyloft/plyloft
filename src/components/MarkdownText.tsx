@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { openWebLink } from "../ipc";
 import { pushToast } from "../store/toastStore";
 import { linkDidNotOpen } from "../lib/linkToast";
@@ -13,9 +13,14 @@ import { linkDidNotOpen } from "../lib/linkToast";
  * bundle; DOMPurify sanitises the HTML before it is set. Until it is ready
  * (or if it cannot load) the text is shown as it was written. A link never
  * navigates the page: the backend hands it to the browser.
+ *
+ * `onDrawn` gets each rendering's element, whose content isn't React's, and
+ * returns what lets go of it (the files a chat of the Wall names).
  */
-export function MarkdownText({ text }: { text: string }) {
+export function MarkdownText({ text, onDrawn }: { text: string; onDrawn?: (el: HTMLElement) => () => void }) {
   const [html, setHtml] = useState<string | null>(null);
+  const drawn = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => (drawn.current ? onDrawn?.(drawn.current) : undefined), [html, onDrawn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +43,7 @@ export function MarkdownText({ text }: { text: string }) {
   if (html == null) return <p className="ux-card-critique">{text}</p>;
   return (
     <div
+      ref={drawn}
       className="ux-card-report"
       data-ply-markdown=""
       onClick={openLink}

@@ -99,6 +99,8 @@ impl Client {
         endpoint.start(hub.clone(), "test".into(), key.into(), client.child.id(),
             #[cfg(windows)]
             crate::connect::caller::process_path(client.child.id()).map(|program| Checked { program, behind: false, proof: None }),
+            #[cfg(target_os = "macos")]
+            None,
         );
         assert_eq!(
             (&unrelated).read(&mut [0; 1]).unwrap(),
@@ -921,8 +923,7 @@ fn disappearing_worktree_stops_the_approved_handoff() {
     let repo = tempfile::tempdir().unwrap();
     let copy = repo.path().join("copy");
     let git = move |args: &[&str]| {
-        let out = crate::platform::git_command()
-            .current_dir(repo.path())
+        let out = crate::platform::git_command(repo.path())
             .args([
                 "-c",
                 "core.hooksPath=/dev/null",
@@ -1069,6 +1070,7 @@ fn a_task_is_received_only_once_the_cli_acknowledged_it() {
         assert_eq!((&body["kind"], &body["request"]), (&json!("task"), &json!(key)));
         assert_eq!(body["sender"]["orchestrator"], true);
         assert!(body["scope"].as_str().unwrap().contains("gives no permission"));
+        assert!(body["git"].is_null(), "not of a team");
         let status = hub.0.lock()["w"].items[0].status;
         assert_eq!(status, if ack { "received" } else { "uncertain" });
     }
@@ -1092,6 +1094,8 @@ fn a_task_of_a_run_is_handed_over_whole_and_nothing_else_until_it_is_looked_at()
     let next = hub.0.lock().get_mut("w").unwrap().assign("a", vec!["d".into()], "the next one").unwrap()[0].0.clone();
     let reply = receive_once(&hub, &thread, |_| (), |_| (), true);
     assert!(reply["text"].as_str().unwrap().contains("synthetic task"));
+    // This Codex commits in its copy: git may say no to a commit that is there.
+    assert!(reply["text"].as_str().unwrap().contains("the commit succeeded if `git log -1` shows it"));
     // The next one waits: this one isn't over.
     let began = std::time::Instant::now();
     let reply = receive_once(&hub, &thread, |_| (), |_| (), true);
@@ -1231,7 +1235,7 @@ fn real_sidecars_assign_report_and_follow_a_task() {
     }
     let work = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
-        let done = crate::platform::git_command().args(args).current_dir(work.path()).output().unwrap();
+        let done = crate::platform::git_command(work.path()).args(args).output().unwrap();
         assert!(done.status.success());
     };
     git(&["init", "-q", "-b", "main"]);

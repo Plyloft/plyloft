@@ -96,6 +96,49 @@ fn when_a_check_may_start() {
     assert!(may_start(short, true, LONGEST, Some(APART), false));
 }
 
+/// What a person is told: never "good" of a reading that isn't.
+#[test]
+fn a_word_for_a_person() {
+    let after = |memory: Memory, now, gb: f64, pressure| {
+        let available = (gb * GB as f64) as u64;
+        let memory = memory.after(s(now), 16 * GB, available, pressure);
+        (memory, memory.word(16 * GB, available, pressure))
+    };
+    let (warning, normal, critical) = (Some(Pressure::Warning), Some(Pressure::Normal), Some(Pressure::Critical));
+    assert_eq!(after(Memory::Enough, 0, 6.0, normal).1, Some(Word::Good));
+    let (first, word) = after(Memory::Enough, 0, 2.8, warning);
+    assert_eq!(word, Some(Word::Little), "one low reading, just after opening");
+    assert_eq!(after(Memory::Enough, 0, 3.6, warning).1, Some(Word::Little), "a check may start, and yet");
+    let (second, _) = after(first, 3, 2.8, warning);
+    let (short, word) = after(second, 6, 2.8, warning);
+    assert_eq!(word, Some(Word::Short));
+    assert_eq!(after(short, 9, 2.8, critical).1, Some(Word::Critical));
+    assert_eq!(after(short, 9, 6.0, normal).1, Some(Word::Short), "it may come back");
+    assert_eq!(Memory::Enough.word(0, 0, None), None, "not known isn't good");
+}
+
+#[test]
+fn near_the_bar_the_word_does_not_come_and_go() {
+    let (good, little) = (Some(Word::Good), Some(Word::Little));
+    let mut told = Told::default();
+    let mut look = |word| told.next(word, false);
+    assert_eq!(look(good), good);
+    assert_eq!(look(little), little, "at once: never good of a reading that isn't");
+    assert_eq!([look(good), look(good), look(little), look(good), look(good)], [little; 5], "two in a row are not enough");
+    assert_eq!(look(good), good);
+    assert_eq!((look(Some(Word::Short)), look(good)), (Some(Word::Short), good), "a shortage has its own hold");
+    assert_eq!((look(little), look(None)), (little, None));
+}
+
+#[test]
+fn just_opened_one_good_look_is_enough() {
+    let (good, little) = (Some(Word::Good), Some(Word::Little));
+    let mut told = Told::default();
+    assert_eq!(told.next(little, false), little);
+    assert_eq!(told.next(good, true), good);
+    assert_eq!((told.next(little, true), told.next(good, false)), (little, little));
+}
+
 #[cfg(any(target_os = "macos", windows))]
 #[test]
 fn this_computer_answers() {

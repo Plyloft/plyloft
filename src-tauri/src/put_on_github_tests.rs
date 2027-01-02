@@ -33,7 +33,7 @@ impl World {
         let ceiling = self.root.parent().unwrap().to_path_buf();
         Tools {
             git: Arc::new(move || {
-                let mut c = crate::platform::git_command();
+                let mut c = crate::platform::git_without_folder();
                 c.env("GIT_CONFIG_GLOBAL", &global)
                     .env("GIT_CONFIG_NOSYSTEM", "1")
                     .env("GIT_CEILING_DIRECTORIES", &ceiling)

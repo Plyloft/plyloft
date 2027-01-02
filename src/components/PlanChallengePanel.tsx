@@ -12,6 +12,9 @@ import {
   type PlanDecision,
 } from "../ipc";
 import { deriveDiscussionPresentation, singleVendorLine } from "../lib/discussionPresentation";
+import { cardPick, namedOn, roleOf } from "../lib/cardAccounts";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { useSettings } from "../store/settingsStore";
 import { useKanban } from "../store/kanbanStore";
 import { pushToast } from "../store/toastStore";
 import { discussionMetTrustQuestion } from "../lib/claudeReviewTrust";
@@ -96,6 +99,10 @@ export function PlanChallengePanel({
   const only = singleInstalled(readiness);
   const blocker = discussionBlocker(readiness);
 
+  // Claude is on the account of the role it has on this card.
+  const claudeRole = roleOf(card, "claude", useSettings((s) => s.settings.behavior.builderVendor));
+  const claudeName = namedOn(useClaudeAccountRows(), card, "claude", claudeRole);
+
   const saved = card.planChallenge ?? null;
   useEffect(() => {
     const next: Record<string, string> = {};
@@ -118,8 +125,8 @@ export function PlanChallengePanel({
             : blocker
             ? blocker
             : only
-            ? `Two separate ${only === "codex" ? "Codex" : "Claude"} sessions, with different roles, each read the brief and review each other; you settle where they disagree, and the Builder starts with your decisions.`
-            : "Claude and Codex each read the brief and review each other; you settle where they disagree, and the Builder starts with your decisions."
+            ? `Two separate ${only === "codex" ? "Codex" : claudeName} sessions, with different roles, each read the brief and review each other; you settle where they disagree, and the Builder starts with your decisions.`
+            : `${claudeName} and Codex each read the brief and review each other; you settle where they disagree, and the Builder starts with your decisions.`
         }
         actions={
           <CBtn tone="quiet" disabled={Boolean(heldReason)} reason={heldReason ?? null} onClick={onChallenge}>
@@ -190,7 +197,7 @@ export function PlanChallengePanel({
         </p>
       )}
       {status !== "completed" && discussionMetTrustQuestion(latest.record) && (
-        <ClaudeReviewTrustStep refused workspaceId={ws} density="dense" />
+        <ClaudeReviewTrustStep refused workspaceId={ws} account={cardPick(card, "claude", claudeRole).account} density="dense" />
       )}
       {synthesis && (
         <div className="ux-card-challenge-synthesis">

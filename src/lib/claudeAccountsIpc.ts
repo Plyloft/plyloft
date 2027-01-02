@@ -100,6 +100,9 @@ export interface ContinueOnRequest {
   conversationId: string | null;
   from: string | null;
   to: string | null;
+  /** At the link, for a conversation nothing opens right away: Terminals'
+   *  record then says where it is now. */
+  record?: boolean;
 }
 
 /** What a check and a close answer. */

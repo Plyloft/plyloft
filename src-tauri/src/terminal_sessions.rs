@@ -27,8 +27,16 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[cfg(target_os = "macos")]
+use crate::codex_started::Whose;
+
+#[cfg_attr(windows, path = "terminal_sessions/codex_writer_windows.rs")]
+#[cfg(any(target_os = "macos", windows))]
 mod codex_writer;
+// Its parts that ask Windows nothing are tested on a Mac too.
+#[cfg(all(test, not(windows)))]
+#[path = "terminal_sessions/codex_writer_windows.rs"]
+mod codex_writer_windows;
+pub mod paused;
 
 pub const FILE_NAME: &str = "terminal_sessions.json";
 pub const VERSION: u32 = 1;
@@ -102,6 +110,23 @@ pub struct SessionRow {
     /// and a resume runs on it. An older Plyloft keeps it as an unknown key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The Wall ([`paused`]): Plyloft stopped with its tile open (`true`), or
+    /// the person closed it since (`false`). `None`: nothing was said. An
+    /// older Plyloft keeps it as an unknown key.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::project_config::lenient_opt")]
+    pub paused: Option<bool>,
+    /// Where its conversation was moved since, closed, and not opened yet
+    /// ([`moved`]): that account, or `"main"`. `account` stays where it ran,
+    /// which [`transferred_copy`] goes by. An older Plyloft keeps it as an
+    /// unknown key, and resumes on `account`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
+    /// What its team called it when the team ended ("Worker 1 · ALPHA.md"),
+    /// for this conversation alone. Shown where the member gave no name, and
+    /// never one of theirs: it isn't typed in the CLI. An older Plyloft keeps
+    /// it as an unknown key.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::project_config::lenient_opt")]
+    pub team_name: Option<String>,
     /// Keys a newer Plyloft wrote: kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -274,6 +299,34 @@ pub(crate) fn every_record(config_dir: &Path) -> Vec<SessionRow> {
     entries.flatten().flat_map(|entry| load(&entry.path().join(FILE_NAME)).file.sessions).collect()
 }
 
+/// A conversation no terminal runs was moved to `account` (`None`: Main) with
+/// Continue on's steps and is not open there yet: its newest row, in whatever
+/// workspace, says so from now on (`moved_to`), since that is the row every way
+/// of opening it again goes by ([`resume_account_in`]).
+pub(crate) fn moved(config_dir: &Path, id: &str, account: Option<&str>) -> Result<(), String> {
+    let guard = store().lock();
+    if guard.quit.contains(config_dir) {
+        return Err(QUIT_RECORDED.into());
+    }
+    let live = guard.live_rows();
+    let its = |r: &SessionRow| r.kind == SessionKind::Claude && r.cli_session_id.as_deref() == Some(id);
+    let entries = std::fs::read_dir(config_dir.join("projects")).map_err(|e| format!("terminal sessions: {e}"))?;
+    let files = entries.flatten().map(|entry| entry.path().join(FILE_NAME));
+    let rows = files.flat_map(|path| load(&path).file.sessions.into_iter().filter(its).map(|r| (path.clone(), r)).collect::<Vec<_>>());
+    let (path, row) = rows.max_by_key(|(_, r)| r.started_at).ok_or("terminal sessions: this conversation has no row")?;
+    if live.contains(&row.id) {
+        return Err("terminal sessions: this conversation is open".into());
+    }
+    update(&path, &live, |rows| {
+        let row = rows.iter_mut().find(|r| r.id == row.id);
+        let changed = row.is_some_and(|r| {
+            let to = (r.account.as_deref() != account).then(|| account.unwrap_or(crate::ai_accounts::MAIN_ID).to_owned());
+            std::mem::replace(&mut r.moved_to, to.clone()) != to
+        });
+        (changed, ())
+    })
+}
+
 /// 1.180.0 (E3): where a conversation resumes, and whether that is truly the
 /// account it last ran on (only then may the window say so, S22).
 #[derive(Debug, Clone, PartialEq)]
@@ -287,8 +340,8 @@ pub(crate) struct ResumeOn {
 /// resumes on, given record rows `rows` (every workspace's,
 /// [`every_record`]) and every Claude folder `all`
 /// ([`CliHomes::claude_all`], Main first):
-/// - its newest row's account (F4: the one it last ran on), when that
-///   account's folder reaches the transcript, directly or through a link;
+/// - its newest row's account (F4: the one it last ran on, or was moved to
+///   since), when that account's folder reaches the transcript, directly or through a link;
 /// - Q3 (owner, 2026-12-03): that account was removed, but Main's folder
 ///   has the transcript: Main;
 /// - that account's folder doesn't reach it: the first folder that does;
@@ -318,7 +371,10 @@ pub(crate) fn resume_account_in(
         let account = holders.first().and_then(|a| (*a).clone());
         return ResumeOn { account, last_ran_on: holders.len() == 1 };
     };
-    let account = last.account.clone();
+    let account = match last.moved_to.as_deref() {
+        Some(to) => Some(to.to_owned()).filter(|to| to != crate::ai_accounts::MAIN_ID),
+        None => last.account.clone(),
+    };
     if crate::ai_accounts::recorded_account_removed(account.as_deref()) {
         return fallback(if homes.claude.as_deref().is_some_and(holds) { None } else { account });
     }
@@ -351,6 +407,8 @@ struct Store {
 }
 
 /// Why a tile that started after the quit was recorded has no row.
+/// The file is a newer Plyloft's: trying again changes nothing.
+pub(crate) const NEWER_FILE: &str = "terminal sessions: this file is a newer Plyloft's; not written";
 const QUIT_RECORDED: &str = "Plyloft is quitting: what was open is already recorded";
 
 const MAX_GRID_WORKSPACES: usize = 256;
@@ -403,6 +461,14 @@ impl CodexSwitch {
             && self.fresh_since.is_none_or(|since| started >= since)
     }
 
+    /// After /new Codex may still hold the conversation it left: that says
+    /// nothing of the new one, which has no file before its first message.
+    /// After /resume it may be the one picked again.
+    fn left(&self, held: &Path) -> bool {
+        let name = held.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        self.fresh_since.is_some() && self.previous.as_deref().is_some_and(|id| name.ends_with(&format!("-{id}.jsonl")))
+    }
+
     // Only the current picker generation can corroborate an otherwise
     // ambiguous return to its previous writer. No timer or name is proof.
     fn accepts_writer(&self, id: &str, started: i64, status: Option<(u32, &str)>) -> bool {
@@ -424,6 +490,44 @@ fn codex_switch_rejects_the_stale_writer_even_after_a_long_wait() {
     switch.fresh_since = None;
     assert!(!switch.accepts("older", 500));
     assert!(switch.accepts("different", 1));
+}
+
+#[test]
+fn the_conversation_left_with_new_is_not_the_one_a_codex_is_in() {
+    let held = Path::new("/s/2027/01/01/rollout-2027-01-01T00-00-00-older.jsonl");
+    let mut switch = CodexSwitch { generation: 1, previous: Some("older".into()), fresh_since: Some(100), pending: false };
+    assert!(switch.left(held), "after /new");
+    assert!(!switch.left(Path::new("/s/2027/01/01/rollout-2027-01-01T00-01-00-new.jsonl")), "another one");
+}
+
+#[test]
+fn the_conversation_left_with_resume_may_be_the_one_picked_again() {
+    let held = Path::new("/s/2027/01/01/rollout-2027-01-01T00-00-00-older.jsonl");
+    let switch = CodexSwitch { generation: 1, previous: Some("older".into()), fresh_since: None, pending: false };
+    assert!(!switch.left(held));
+    assert!(!CodexSwitch::default().left(held));
+}
+
+/// Where Codex says which file it writes, nobody else's is opened.
+#[test]
+fn codex_s_own_file_says_which_conversation_and_the_others_stay_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, other) = (dir.path().join("own.jsonl"), dir.path().join("other.jsonl"));
+    std::fs::write(&own, "").unwrap();
+    std::fs::write(&other, "").unwrap();
+    let real = |p: &Path| Some(Ok(Some(p.canonicalize().unwrap())));
+    let closed = || -> bool { panic!("the others were opened") };
+    assert!(!codex_elsewhere(real(&own), Some("a"), Some(&own), closed), "its own");
+    assert!(codex_elsewhere(real(&other), Some("a"), Some(&own), closed), "after /new or /resume");
+    assert!(codex_elsewhere(real(&other), None, None, closed), "one Plyloft didn't take as its own");
+    assert!(!codex_elsewhere(Some(Ok(None)), None, None, closed), "not begun");
+    // Another launcher, Windows, or no file held: as before.
+    for held in [None, Some(Err(())), Some(Ok(None))] {
+        for says in [true, false] {
+            assert_eq!(codex_elsewhere(held.clone(), Some("a"), Some(&own), || says), says);
+        }
+    }
+    assert!(codex_elsewhere(Some(Err(())), None, None, || true));
 }
 
 #[test]
@@ -481,9 +585,9 @@ pub(crate) fn switch_codex(pty: &str, generation: u32, fresh_since: Option<i64>)
         let now = now_ms();
         let next = SessionRow {
             id: id.clone(), kind: SessionKind::Codex, cwd: row.cwd.clone(), pty_id: Some(pty.into()),
-            started_at: now, ended_at: None, cli_session_id: None, account: None, title: None,
+            started_at: now, ended_at: None, cli_session_id: None, account: None, moved_to: None, team_name: None, title: None,
             title_source: None, passed_name: None, awaiting_name: false, resumed_from: None,
-            open_at_quit: None, extra: Map::new(),
+            open_at_quit: None, paused: None, extra: Map::new(),
         };
         if row.cli_session_id.is_some() || row.title.is_some() {
             if row.cli_session_id.is_some() {
@@ -555,7 +659,7 @@ fn update<T>(
             std::fs::rename(path, &aside)
                 .map_err(|e| format!("terminal sessions: {} doesn't parse and couldn't be set aside: {e}", path.display()))?;
         } else if !writable {
-            return Err("terminal sessions: this file is a newer Plyloft's; not written".into());
+            return Err(NEWER_FILE.into());
         }
         prune(&mut file.sessions, now_ms(), live);
         file.version = VERSION;
@@ -603,6 +707,9 @@ pub fn record_start_on(
         awaiting_name: false,
         open_at_quit: None,
         account,
+        paused: None,
+        moved_to: None,
+        team_name: None,
         extra: Map::new(),
     };
     let id = row.id.clone();
@@ -627,6 +734,7 @@ pub fn record_start_on(
                 row.resumed_from = Some(before.id.clone());
                 row.title = before.title.clone();
                 row.title_source = before.title_source;
+                row.team_name = before.team_name.clone();
                 row.awaiting_name = before.awaiting_name
                     || (before.account != row.account && before.title_source == Some(TitleSource::User)
                         && before.passed_name.is_some() && before.passed_name == before.title);
@@ -802,6 +910,7 @@ pub fn mark_quit(config_dir: &Path) -> usize {
                     row.open_at_quit = None;
                 } else if row.cli_session_id.is_some() || used_codex {
                     row.open_at_quit = Some(at);
+                    row.paused = Some(true);
                     n += 1;
                     // Position belongs to the row. It grants no identity, even
                     // when the member has to pick a conversation from history.
@@ -831,6 +940,7 @@ pub fn mark_quit(config_dir: &Path) -> usize {
             Err(error) => log::warn!("terminal sessions: quit not saved for {}: {error}", path.display()),
         }
     }
+    paused::keep(config_dir, before.as_ref().and_then(|b| b.quit_at), &live);
     if let Some(before) = before {
         carry_offered(config_dir, &before, at, &live, &mut grid);
     }
@@ -844,6 +954,50 @@ pub fn mark_quit(config_dir: &Path) -> usize {
         log::warn!("terminal sessions: quit time not saved: {error}");
     }
     marked
+}
+
+/// The project is archived: its running tiles' rows end as paused, as a quit
+/// writes them, so that their exits write nothing and the chats are there when
+/// it is back. `look` and `budget` as for [`mark_quit_after`]. How many.
+pub(crate) fn put_down(config_dir: &Path, workspace_id: &str, pids: HashMap<String, u32>, homes: CliHomes) -> Result<usize, String> {
+    let path = path_for(config_dir, workspace_id);
+    let ptys: Vec<String> = store().lock().live.iter().filter(|(_, (file, _))| *file == path).map(|(pty, _)| pty.clone()).collect();
+    if ptys.is_empty() {
+        return Ok(0);
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let look = ptys.clone();
+    let spawned = std::thread::Builder::new().name("archive-session-look".into()).spawn(move || {
+        for pty in look {
+            let _ = refresh_title(&pty, pids.get(&pty).copied(), &homes);
+        }
+        let _ = tx.send(());
+    });
+    if spawned.is_ok() {
+        let _ = rx.recv_timeout(QUIT_LOOK_BUDGET);
+    }
+    let mut guard = store().lock();
+    let its: HashMap<String, String> = ptys.iter().filter_map(|pty| Some((guard.live.get(pty)?.1.clone(), pty.clone()))).collect();
+    let live = guard.live_rows();
+    let at = now_ms();
+    let paused = update(&path, &live, |rows| {
+        let mut n = 0;
+        for row in rows.iter_mut().filter(|r| its.contains_key(&r.id) && r.ended_at.is_none()) {
+            row.ended_at = Some(at);
+            let used_codex = row.kind == SessionKind::Codex && (row.title.is_some() || row.pty_id.as_deref().and_then(last_enter).is_some());
+            if !guard.switch_pending(&its[&row.id]) && (row.cli_session_id.is_some() || used_codex) {
+                row.paused = Some(true);
+                n += 1;
+            }
+            row.pty_id = None;
+        }
+        (true, n)
+    })?;
+    for pty in its.values() {
+        guard.live.remove(pty);
+        guard.switches.remove(pty);
+    }
+    Ok(paused)
 }
 
 /// An offer nobody answered is carried over a quit this long after the
@@ -943,22 +1097,27 @@ pub fn reopen_offer_resumable(config_dir: &Path, workspace_id: &str, homes: &Cli
     let all = homes.claude_all();
     offer
         .into_iter()
-        .filter_map(|mut s| {
-            // A missing id is a recovery hint only. The client must use Resume.
-            let Some(id) = s.row.cli_session_id.clone() else { return Some(s) };
-            let cwd = PathBuf::from(&s.row.cwd);
-            let on = match s.row.kind {
-                SessionKind::Claude => resume_account_in(&rows, homes, &all, &cwd, &id),
-                SessionKind::Codex => ResumeOn { account: None, last_ran_on: true },
-            };
-            if !has_conversation(homes, s.row.kind, on.account.as_deref(), &cwd, &id) {
-                return None;
-            }
-            s.resume_account = Some(on.account);
-            s.resume_last_ran_on = Some(on.last_ran_on);
-            Some(s)
-        })
+        .filter(|s| !s.row.cli_session_id.as_deref().is_some_and(|id| crate::orchestrator::closed(config_dir, id)))
+        .filter_map(|s| resumable(s, &rows, &all, homes))
         .collect()
+}
+
+/// `s` with the account it resumes on, or `None` with no conversation to
+/// come back to. `rows`: every workspace's; `all`: every Claude folder.
+fn resumable(mut s: ListedSession, rows: &[SessionRow], all: &[(Option<String>, PathBuf)], homes: &CliHomes) -> Option<ListedSession> {
+    // A missing id is a recovery hint only. The client must use Resume.
+    let Some(id) = s.row.cli_session_id.clone() else { return Some(s) };
+    let cwd = PathBuf::from(&s.row.cwd);
+    let on = match s.row.kind {
+        SessionKind::Claude => resume_account_in(rows, homes, all, &cwd, &id),
+        SessionKind::Codex => ResumeOn { account: None, last_ran_on: true },
+    };
+    if !has_conversation(homes, s.row.kind, on.account.as_deref(), &cwd, &id) {
+        return None;
+    }
+    s.resume_account = Some(on.account);
+    s.resume_last_ran_on = Some(on.last_ran_on);
+    Some(s)
 }
 
 /// Whether conversation `id` from `cwd` has anything to resume: its
@@ -991,10 +1150,15 @@ pub fn reopen_dismiss_rows(config_dir: &Path, workspace_id: &str, only: Option<&
     if guard.quit.contains(config_dir) {
         return Ok(false);
     }
+    let quit_at = read_last_quit(config_dir).and_then(|q| q.quit_at);
     update(&path, &guard.live_rows(), |rows| {
         let mut changed = false;
         let asked = |r: &SessionRow| only.is_none_or(|ids| ids.contains(&r.id));
         for row in rows.iter_mut().filter(|r| r.open_at_quit.is_some() && asked(r)) {
+            // Marked by a Plyloft from before `paused`: only the offer goes.
+            if row.paused.is_none() && row.open_at_quit == quit_at {
+                row.paused = Some(true);
+            }
             row.open_at_quit = None;
             changed = true;
         }
@@ -1069,6 +1233,9 @@ pub struct TileTitle {
     /// header ("Claude · Work").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// [`SessionRow::team_name`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_name: Option<String>,
 }
 
 impl TileTitle {
@@ -1082,6 +1249,7 @@ impl TileTitle {
             conversation_named: false,
             continued: false,
             account: row.account.clone(),
+            team_name: row.team_name.clone(),
         }
     }
 }
@@ -1176,7 +1344,10 @@ fn root_file_fresh(v: &Value, since: Option<i64>) -> bool {
 ///   file whose pid Windows gave to another process never counts), and
 ///   whose process is alive;
 /// - none, or several (a `claude` started inside Claude's own shell): `None`.
-///   Never a pid outside `members`.
+///   Never a pid outside `members`;
+/// - `None` too while `root`'s file is there and can't be read (Claude is
+///   writing it, Windows holds it): the one under it could be a script's
+///   `claude -p` in the same folder.
 ///
 /// Claude's own files: read, never written.
 pub(crate) fn claude_session_pid(sessions: &Path, root: u32, members: &[u32], cwd: &Path, since: Option<i64>) -> Option<u32> {
@@ -1192,8 +1363,14 @@ fn claude_session_pid_with(
     since: Option<i64>,
     members: impl FnOnce() -> Vec<u32>,
 ) -> Option<u32> {
-    if session_file(sessions, root).is_some_and(|v| root_file_fresh(&v, since)) {
-        return Some(root);
+    match std::fs::read(sessions.join(format!("{root}.json"))) {
+        Ok(file) => {
+            if root_file_fresh(&serde_json::from_slice(&file).ok()?, since) {
+                return Some(root);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
     }
     let since = since?;
     let want = crate::codex_sessions::normalized(cwd);
@@ -1277,14 +1454,23 @@ fn codex_claim(homes: &CliHomes, rows: &[SessionRow], row: &SessionRow, live: &H
     }
     let until = waiting.get(1).map(|r| r.started_at).unwrap_or(i64::MAX);
     let claimed: HashSet<&str> = rows.iter().filter_map(|r| r.cli_session_id.as_deref()).collect();
-    // Review round 2 (R2-M1): Plyloft's own Codex card intake runs in the
-    // project folder too; it is never a tile's.
-    let mine: Vec<String> = crate::codex_sessions::rollouts_for_folder(&root, Path::new(&row.cwd), Some(row.started_at))
+    let begun: Vec<(i64, String, PathBuf)> = crate::codex_sessions::rollouts_for_folder(&root, Path::new(&row.cwd), Some(row.started_at))
         .into_iter()
         .filter(|(started, id, _)| *started >= row.started_at && *started < until && !claimed.contains(id.as_str()))
-        .filter(|(_, _, path)| !crate::intake::rollout_is_intake(path))
-        .map(|(_, id, _)| id)
         .collect();
+    // Review round 2 (R2-M1): Plyloft's own Codex card intake runs in the
+    // project folder too; it is never a tile's. Card 3.2a: known by its mark;
+    // while one of Plyloft's own isn't matched yet, nothing that began as it
+    // ran is taken.
+    crate::codex_started::look(root.parent()?);
+    let mut mine: Vec<String> = Vec::new();
+    for (started, id, path) in begun {
+        match whose(&path) {
+            Whose::Plyloft => {}
+            Whose::Other if !unmatched_in(&folder, started, started) => mine.push(id),
+            _ => return None,
+        }
+    }
     match mine.len() {
         0 => {}
         1 => return mine.into_iter().next(),
@@ -1336,7 +1522,7 @@ fn codex_claim(homes: &CliHomes, rows: &[SessionRow], row: &SessionRow, live: &H
         if ended.get(&id).is_some_and(|&end| end >= after) {
             return None;
         }
-        (started < row.started_at && !held.contains(&id) && !crate::intake::rollout_is_intake(&path)).then_some(id)
+        (started < row.started_at && !held.contains(&id) && whose(&path) == Whose::Other && !unmatched_in(&folder, after, by)).then_some(id)
     });
     let first = resumed.next()?;
     resumed.next().is_none().then_some(first)
@@ -1384,7 +1570,8 @@ fn codex_look(path: &Path) -> Option<(Option<i64>, Seen)> {
 }
 
 /// 1.179.0: whether a Codex rollout was written at or after `since` (unix
-/// ms). Its mtime says so where it follows the writes (macOS). On Windows it
+/// ms). Its mtime says so where it follows the writes (macOS), and nothing of
+/// it is read there. On Windows it
 /// can stay at the file's creation while Codex appends (measured), so a
 /// rollout that grew between two looks is dated by its last complete line
 /// instead (`codex_sessions::last_line_at`: its tail only, read once per
@@ -1394,6 +1581,9 @@ fn codex_written_since(path: &Path, since: i64) -> bool {
     let Some((modified, seen)) = codex_look(path) else { return false };
     if modified.is_some_and(|m| m >= since) {
         return true;
+    }
+    if file_time_follows() {
+        return modified.is_none();
     }
     if seen.grew_after.is_none() {
         return false;
@@ -1442,6 +1632,11 @@ pub fn note_input(pty_id: &str, data: &[u8]) {
     if data.contains(&b'\r') && !data.windows(6).any(|w| w == b"\x1b[200~") {
         entered().lock().insert(pty_id.to_string(), now_ms());
     }
+}
+
+/// The folder of the project whose record PTY `pty_id` is in.
+pub(crate) fn project_dir_of(pty_id: &str) -> Option<PathBuf> {
+    store().lock().live.get(pty_id).and_then(|(path, _)| path.parent().map(Path::to_path_buf))
 }
 
 /// When PTY `pty_id` last took an Enter.
@@ -1506,11 +1701,11 @@ pub(crate) fn refresh_with_status(
             }
         }
     } else if row.cli_session_id.is_none() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let observed = pid.zip(homes.codex.as_deref()).and_then(|(pid, home)| {
             codex_writer::probe(pid, home, Path::new(&row.cwd))
         });
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let observed: Option<Option<(String, i64)>> = None;
         adopt = match observed {
             Some(Some((id, started))) if switch.as_ref().map_or(status.is_none(), |s| s.accepts_writer(&id, started, status)) => Some(id),
@@ -1584,6 +1779,8 @@ pub(crate) fn refresh_with_status(
             next.cli_session_id = Some(now_in);
             next.started_at = now;
             next.ended_at = None;
+            // What a team called the conversation before says nothing of this.
+            next.team_name = next.team_name.filter(|_| continued);
             // A name the member gave goes with the tile; 1.181.0: so does any
             // title, into a conversation that goes on with this one.
             if next.title_source != Some(TitleSource::User) && !continued {
@@ -1636,6 +1833,7 @@ pub(crate) fn refresh_with_status(
                         r.cli_session_id.as_deref() == Some(&id)).max_by_key(|r| r.started_at).cloned();
                     if let Some(previous) = previous {
                         rows[i].resumed_from = Some(previous.id);
+                        rows[i].team_name = rows[i].team_name.take().or(previous.team_name);
                         if rows[i].title_source != Some(TitleSource::User) {
                             rows[i].title = previous.title;
                             rows[i].title_source = previous.title_source;
@@ -1703,6 +1901,25 @@ pub(crate) fn rename_at(pty_id: &str, title: &str, generation: u32) -> Result<Op
             row.awaiting_name = true;
         }
         (changed, Some(TileTitle::of(row)))
+    })
+}
+
+/// A team ended: what it called the conversation in this terminal, or the one
+/// with this ID where its chat is closed. Kept beside the title, which stays.
+pub fn name_from_team(config_dir: &Path, workspace_id: &str, pty_id: Option<&str>, conversation: Option<&str>, name: &str) -> Result<bool, String> {
+    let guard = store().lock();
+    let live = pty_id.and_then(|p| guard.live.get(p).cloned());
+    let path = live.as_ref().map_or_else(|| path_for(config_dir, workspace_id), |(path, _)| path.clone());
+    update(&path, &guard.live_rows(), |rows| {
+        let row = match (&live, conversation) {
+            (Some((_, id)), _) => rows.iter_mut().find(|r| r.id == *id),
+            (None, Some(talk)) => rows.iter_mut().filter(|r| r.cli_session_id.as_deref() == Some(talk)).max_by_key(|r| r.started_at),
+            _ => None,
+        };
+        let (Some(row), Some(name)) = (row, clean_title(name)) else { return (false, false) };
+        let changed = row.team_name.as_ref() != Some(&name);
+        row.team_name = Some(name);
+        (changed, true)
     })
 }
 
@@ -2138,6 +2355,8 @@ pub enum ResumeCheck {
     /// 1.179.0: the Claude account it last ran on was removed from Plyloft
     /// (its folder with it): it is not resumed on another account.
     AccountRemoved,
+    /// 1.193.0: an orchestrator's that was turned off: only read.
+    Orchestrator,
 }
 
 #[cfg(unix)]
@@ -2253,7 +2472,8 @@ fn transcript_from(homes: &CliHomes, kind: SessionKind, account: Option<&str>, c
 /// 1.179.0: `account` is the Claude account the conversation last ran on
 /// (`None`: Main), where it is looked for; a removed one says so first.
 pub fn resume_check(homes: &CliHomes, kind: SessionKind, id: &str, cwd: &Path, account: Option<&str>) -> ResumeCheck {
-    let account = if kind == SessionKind::Claude { account } else { None };
+    // The orchestrator's consent names Main by its id.
+    let account = account.filter(|a| kind == SessionKind::Claude && *a != crate::ai_accounts::MAIN_ID);
     let live: Vec<(PathBuf, String, String)> = {
         let guard = store().lock();
         guard.live.iter().map(|(pty, (path, row))| (path.clone(), row.clone(), pty.clone())).collect()
@@ -2299,6 +2519,9 @@ pub enum Gone {
     /// 1.179.0: its Claude account was removed from Plyloft ("Its account
     /// was removed from Plyloft."): not resumed on another one.
     Account,
+    /// 1.193.0: an orchestrator's that was turned off: it is there to be
+    /// read, not resumed.
+    Orchestrator,
 }
 
 /// A row as History › Sessions shows it: the record's row, its workspace,
@@ -2390,7 +2613,10 @@ pub fn history_all(config_dir: &Path, workspace_ids: &[String], homes: &CliHomes
                     };
                     // One stat, of the file just found.
                     last_write_at = found.as_deref().and_then(mtime_ms);
-                    found.is_none().then_some(Gone::Conversation)
+                    match found {
+                        None => Some(Gone::Conversation),
+                        Some(_) => crate::orchestrator::closed(config_dir, id).then_some(Gone::Orchestrator),
+                    }
                 }
             };
             let resumable = row.cli_session_id.is_some() && gone.is_none();
@@ -2398,7 +2624,7 @@ pub fn history_all(config_dir: &Path, workspace_ids: &[String], homes: &CliHomes
             // Walk of blocks A+B: a row with a conversation but no stored
             // title (one recorded before its title was found) is named as
             // Resume… names it — from the CLI's files, at most one short line.
-            if session.row.title.is_none() && gone.is_none() {
+            if session.row.title.is_none() && matches!(gone, None | Some(Gone::Orchestrator)) {
                 if let Some(id) = session.row.cli_session_id.clone() {
                     if let Some((title, source)) =
                         read_title(homes, session.row.kind, resume_on.as_deref(), &id).as_ref().and_then(listable)
@@ -2479,7 +2705,17 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
     // the tile may be in it (Codex `/new` or `/resume`, which the record
     // doesn't follow; a Claude `/clear` with no per-process file to say so),
     // or it is somebody else's. Either way not this tile's for sure.
-    let newer_elsewhere = match (row.kind, id.as_deref(), file.as_deref()) {
+    // The system says which file Codex itself has open; the other
+    // conversations are looked at only where that isn't known.
+    #[cfg(any(target_os = "macos", windows))]
+    let held = pid.zip(homes.codex.as_deref()).filter(|_| row.kind == SessionKind::Codex).and_then(|(pid, home)| codex_writer::held(pid, home))
+        .map(|held| match held {
+            Ok(Some(file)) if id.is_none() && store().lock().switches.get(pty_id).is_some_and(|s| s.left(&file)) => Ok(None),
+            held => held,
+        });
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let held: Option<Result<Option<PathBuf>, ()>> = None;
+    let look = || match (row.kind, id.as_deref(), file.as_deref()) {
         (SessionKind::Codex, Some(own), Some(own_file)) => {
             let ended = ended_codex_claims(&rows);
             homes.codex.as_deref().is_some_and(|home| codex_written_elsewhere(home, &row, own, own_file, &ended))
@@ -2494,6 +2730,7 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
         }
         _ => false,
     };
+    let newer_elsewhere = codex_elsewhere(held, id.as_deref(), file.as_deref(), look);
     let plans_dir = match row.kind {
         SessionKind::Claude => homes.claude_for(account).map(|c| c.join("plans")),
         SessionKind::Codex => None,
@@ -2503,6 +2740,58 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
         return None;
     }
     Some(LiveConversation { kind: row.kind, id, title: view.title, file, pid_names_it, newer_elsewhere, plans_dir, spawned_ms: spawned_at(pty_id) })
+}
+
+/// The transcripts the Codex of a session Plyloft started itself holds open.
+#[cfg(target_os = "macos")]
+pub(crate) fn codex_files_of(root: u32, home: &Path) -> Vec<PathBuf> {
+    codex_writer::held_in_session(root, home)
+}
+
+/// Whose the Codex rollout `path` is, by the marks of the sessions Plyloft
+/// started itself. On Windows also by the planning's own words in it, as
+/// before the marks: nothing there says which file a planning writes.
+fn whose(path: &Path) -> Whose {
+    let marked = crate::codex_started::whose(path, |at| codex_written_since(path, at + 1));
+    if marked == Whose::Other && !file_time_follows() && crate::intake::rollout_is_intake(path) {
+        return Whose::Plyloft;
+    }
+    marked
+}
+
+/// Whether one of Plyloft's own, not matched to its rollout, ran in `folder`
+/// then. On Windows its words tell it apart ([`whose`]).
+fn unmatched_in(folder: &Path, from: i64, to: i64) -> bool {
+    file_time_follows() && crate::codex_started::unnamed(folder, from, to)
+}
+
+/// Whether a file's time follows what is written to it: on Windows a Codex
+/// transcript's can stay at its creation while Codex appends (measured).
+#[cfg(not(test))]
+fn file_time_follows() -> bool {
+    !cfg!(windows)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The platform whose rules this test runs.
+    pub(crate) static FILE_TIME_FOLLOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(!cfg!(windows)) };
+}
+
+#[cfg(test)]
+fn file_time_follows() -> bool {
+    FILE_TIME_FOLLOWS.with(std::cell::Cell::get)
+}
+
+/// The conversation of a file a terminal's Codex has open, by its own first
+/// line: one of that folder, never Plyloft's own intake.
+#[cfg(any(target_os = "macos", windows))]
+fn named_by(path: &Path, cwd: &Path) -> Option<(String, i64)> {
+    let (id, started) = crate::codex_sessions::session_of(path, cwd)?;
+    let own = uuid::Uuid::parse_str(&id).ok()?.to_string() == id
+        && path.file_name()?.to_str()?.ends_with(&format!("-{id}.jsonl"))
+        && !crate::intake::rollout_is_intake(path);
+    own.then_some((id, started))
 }
 
 /// The CLI conversation ids every running tile is in, in every workspace.
@@ -2532,9 +2821,9 @@ fn codex_unclaimed_since(codex: &Path, row: &SessionRow) -> bool {
         .into_iter()
         .filter(|path| codex_written_since(path, row.started_at))
         .collect();
+    crate::codex_started::look(codex);
     written.into_iter().any(|path| {
-        crate::codex_sessions::session_of(&path, cwd).is_some_and(|(id, _)| !claimed.contains(&id))
-            && !crate::intake::rollout_is_intake(&path)
+        crate::codex_sessions::session_of(&path, cwd).is_some_and(|(id, _)| !claimed.contains(&id)) && whose(&path) != Whose::Plyloft
     })
 }
 
@@ -2551,21 +2840,34 @@ fn ended_codex_claims(rows: &[SessionRow]) -> HashMap<String, i64> {
     ended
 }
 
+/// Whether a tile may be in another conversation than its own (`own`, at
+/// `own_file`), by the file its Codex holds open. `look` opens the others.
+fn codex_elsewhere(held: Option<Result<Option<PathBuf>, ()>>, own: Option<&str>, own_file: Option<&Path>, look: impl FnOnce() -> bool) -> bool {
+    match (held, own) {
+        (Some(Ok(Some(now_in))), Some(_)) => own_file.and_then(|f| f.canonicalize().ok()).is_none_or(|f| f != now_in),
+        (Some(Ok(Some(_))), None) => true,
+        // Codex writes nothing before the first message.
+        (Some(Ok(None)), None) => false,
+        _ => look(),
+    }
+}
+
 /// M2: an unclaimed interactive Codex rollout in the tile's folder, written
 /// since the tile started, that either started after the tile's own (and
 /// after the tile: `/new`, a `codex` run outside) or was written later than
 /// the tile's own (`/resume` of an older one).
 ///
 /// 1.179.0: a rollout another tile of this record claimed and that tile has
-/// since closed (`ended`) is set aside while its last line is dated no
-/// later than that tile ended and no later than this tile's own last line.
+/// since closed (`ended`) is set aside while it was last written no later
+/// than that tile ended and no later than this tile's own.
 /// Otherwise a second Codex tile opened and closed in the same folder left
-/// the first "can't tell" for good. A line after the other tile closed
-/// (this tile resumed it), or after this tile's own last one (the other
-/// tile's claim was wrong and this tile is in it), or a time that can't be
-/// read, still counts: then it may be this tile's. These times come from
-/// the lines, not the file: a Codex rollout's mtime doesn't advance on
-/// Windows as turns are appended (the mtimes below are left as they were).
+/// the first "can't tell" for good. Written after the other tile closed
+/// (this tile resumed it), or after this tile's own (the other tile's claim
+/// was wrong and this tile is in it), or at a time that can't be read, it
+/// still counts: then it may be this tile's. On a Mac the files' dates say
+/// when (card 3.2a: of another conversation nothing past its first line is
+/// read). On Windows a Codex rollout's mtime doesn't advance as turns are
+/// appended, so there the last lines' own times do.
 fn codex_written_elsewhere(
     codex: &Path,
     row: &SessionRow,
@@ -2576,9 +2878,12 @@ fn codex_written_elsewhere(
     let cwd = Path::new(&row.cwd);
     let own_started = crate::codex_sessions::session_of(own_file, cwd).map_or(i64::MIN, |(_, s)| s);
     let own_written = mtime_ms(own_file).unwrap_or(i64::MIN);
+    let last_written = |path: &Path| if file_time_follows() { mtime_ms(path) } else { crate::codex_sessions::last_line_at(path) };
     let own_last: std::cell::OnceCell<Option<i64>> = std::cell::OnceCell::new();
     let claimed = live_cli_ids();
-    crate::codex_sessions::rollout_paths(&codex.join("sessions")).into_iter().any(|path| {
+    let paths = crate::codex_sessions::rollout_paths(&codex.join("sessions"));
+    crate::codex_started::look(codex);
+    paths.into_iter().any(|path| {
         if path == own_file {
             return false;
         }
@@ -2594,8 +2899,8 @@ fn codex_written_elsewhere(
             return false;
         }
         if let Some(&at) = ended.get(&id) {
-            let last = crate::codex_sessions::last_line_at(&path);
-            let own_at = *own_last.get_or_init(|| crate::codex_sessions::last_line_at(own_file));
+            let last = last_written(&path);
+            let own_at = *own_last.get_or_init(|| last_written(own_file));
             if let (Some(last), Some(own_at)) = (last, own_at) {
                 if last <= at && last <= own_at {
                     return false;
@@ -2606,16 +2911,13 @@ fn codex_written_elsewhere(
         // so "written later than the tile's own" is also read from the lines
         // (the Mac keeps the file times, which follow the writes there).
         let later = written > own_written
-            || (cfg!(windows)
-                && match (
-                    crate::codex_sessions::last_line_at(&path),
-                    *own_last.get_or_init(|| crate::codex_sessions::last_line_at(own_file)),
-                ) {
+            || (!file_time_follows()
+                && match (last_written(&path), *own_last.get_or_init(|| last_written(own_file))) {
                     (Some(last), Some(own_at)) => last > own_at,
                     // A time that can't be read: it may be the later one.
                     _ => true,
                 });
-        ((started > own_started && started >= row.started_at) || later) && !crate::intake::rollout_is_intake(&path)
+        ((started > own_started && started >= row.started_at) || later) && whose(&path) != Whose::Plyloft
     })
 }
 
@@ -2656,4 +2958,6 @@ pub fn reset_for_tests() {
     *store().lock() = Store::default();
     entered().lock().clear();
     spawned().lock().clear();
+    crate::codex_started::reset_for_tests();
+    FILE_TIME_FOLLOWS.with(|f| f.set(!cfg!(windows)));
 }

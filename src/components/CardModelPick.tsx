@@ -32,6 +32,10 @@ import {
   type RoleModelFact,
 } from "../lib/cardModels";
 import { pushErrorToast } from "../lib/errorToast";
+import { cardPick, chosenAccountWords } from "../lib/cardAccounts";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { AccountSelect, choosesAccount } from "./AccountChoice";
+import { saveCardAccount } from "./CardAccountAsk";
 
 /**
  * 1.168.1 (E2/E3): a role's model on the card page — the model the role
@@ -54,7 +58,12 @@ const EFFORT_HEAD = [
 ];
 
 /** When the next one picks the model up, in words. */
-export function appliesFromWords(role: AgentRole): string {
+export function appliesFromWords(role: AgentRole, accounts = false): string {
+  if (accounts) {
+    return role === "builder"
+      ? "For this card only, from its next new Builder session. One already running keeps its model and its account, and Resume stays on the account it ran on."
+      : "For this card only, from its next review. A review already running keeps its model and its account.";
+  }
   return role === "builder"
     ? "For this card only, from its next Builder session. A session already running keeps its model."
     : "For this card only, from its next review. A review already running keeps its model.";
@@ -89,7 +98,8 @@ export function CardModelPick({
     }, 0);
   };
   const vendor = fact.vendor;
-  const words = modelFactWords(fact);
+  const account = chosenAccountWords(useClaudeAccountRows(), card, vendor, role);
+  const words = `${modelFactWords(fact)}${account ? ` · ${account}` : ""}`;
   const label = `${ROLE_WORD[role]} model (${VENDOR_WORD[vendor]})`;
   if (readOnly) {
     return (
@@ -155,6 +165,9 @@ function CardModelMenu({
       return false;
     }
   };
+  const rows = useClaudeAccountRows();
+  const on = cardPick(card, vendor, role);
+  const several = choosesAccount(rows, on);
   const committed = fieldChoice(own, vendor, role, "model");
   const [draft, setDraft] = useState(committed);
   const seen = useRef(committed);
@@ -247,17 +260,24 @@ function CardModelMenu({
         label={`${ROLE_WORD[role]} effort (${VENDOR_WORD[vendor]}) for this card`}
         onChange={(v) => void save(withCardModelPart(own, vendor, role, "reasoning", v))}
       />
+      {several && (
+        <label className="ux-card-model-account">
+          <span>Account</span>
+          <AccountSelect label={`Account of the ${ROLE_WORD[role]} for this card`} rows={rows} pick={on}
+            onChange={(id) => void saveCardAccount(card, vendor, role, id)} />
+        </label>
+      )}
       {notOnModel && <p className="ux-card-model-line">{notOnModel}</p>}
       <p className="ux-card-model-line">
         {fact.fromBuildBoth
           ? `Runs on ${fact.next}, chosen when Build with both started. A choice here replaces it.`
           : cardModelLine(own, ws, app, vendor, role, catalog)}
       </p>
-      <p className="ux-card-model-line">{appliesFromWords(role)}</p>
+      <p className="ux-card-model-line">{appliesFromWords(role, several)}</p>
       <CBtn
         tone="quiet"
         size="sm"
-        disabled={!cardSetsRole(own, vendor, role)}
+        disabled={!cardSetsRole(own, vendor, role) && !on.account}
         onClick={() => {
           // The button disables once nothing is left to clear: focus stays in
           // the menu (on the field), so the next Esc closes the menu only.
@@ -265,7 +285,8 @@ function CardModelMenu({
           latest.current = "";
           setDraft("");
           focusField();
-          void save(withoutCardRole(own, vendor, role));
+          if (cardSetsRole(own, vendor, role)) void save(withoutCardRole(own, vendor, role));
+          if (on.account) void saveCardAccount(card, vendor, role, null);
         }}
       >
         {USE_WORKSPACE_LABEL}

@@ -155,9 +155,8 @@ pub fn fetch_due(repo: &Path, target: &str, every: Duration) -> bool {
 /// writes nothing a person sees. `None` when git can't tell (a git older
 /// than 2.38, a timeout).
 pub fn dry_merge_conflicts(repo: &Path, ours: &str, theirs: &str) -> Option<bool> {
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(repo);
     cmd.args(["merge-tree", "--write-tree", "--no-messages", "--name-only", ours, theirs])
-        .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0");
     let out = crate::worktrees::run_bounded_output(&mut cmd, DRY_MERGE_TIMEOUT).ok()?;
     match out.status.code() {

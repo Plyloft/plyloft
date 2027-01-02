@@ -1,0 +1,158 @@
+/* The page of a team (approved pictures, 31 December 2026): one column, one
+   sentence, one filled button, its tasks. Colours and sizes are
+   ../wall/wall.css's. */
+.wall-team {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 720px);
+  justify-content: center;
+  justify-items: start;
+  align-content: start;
+  padding: clamp(24px, 9vh, 72px) var(--wall-pad) 48px;
+  background: var(--wall-tile);
+}
+.wall-team-top {
+  display: flex;
+  align-items: center;
+  gap: var(--wall-pad);
+  width: 100%;
+  min-height: var(--wall-act-h);
+  color: var(--wall-soft);
+}
+.wall-team-top > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Quiet words line up with the text above and below them. */
+.wall-team-top > .wall-act {
+  margin-right: -13px;
+}
+.wall-team > .wall-act--quiet {
+  margin: var(--wall-pad) 0 0 -13px;
+}
+.wall-team > h2.wall-team-head {
+  margin: 6px 0 0;
+  font-size: 26px;
+  font-weight: var(--wall-strong);
+  line-height: 34px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.wall-team-sub,
+.wall-team-trouble {
+  margin: 6px 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.wall-team-sub {
+  color: var(--wall-soft);
+}
+.wall-team-trouble {
+  margin-top: var(--wall-pad);
+}
+.wall-team-asks {
+  width: 100%;
+  margin-top: var(--wall-pad);
+}
+.wall-team > .wall-act--main {
+  margin-top: 22px;
+  min-height: 36px;
+  padding-inline: var(--wall-pad);
+  font-weight: var(--wall-strong);
+}
+.wall-team-rows {
+  width: 100%;
+  margin: 48px 0 0;
+  padding: 0;
+  border-bottom: 1px solid var(--wall-line);
+  list-style: none;
+}
+.wall-team-rows > li {
+  border-top: 1px solid var(--wall-line);
+}
+.wall-team-rows .wall-row {
+  display: grid;
+  grid-template-columns: var(--wall-mark) minmax(0, 2fr) minmax(0, 3fr);
+  gap: 0 12px;
+  min-height: 56px;
+  padding: 18px 0;
+}
+.wall-team-rows .wall-row-text > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.wall-team-rows .wall-row-value {
+  margin: 0;
+  color: var(--wall-soft);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wall-team-details {
+  width: 100%;
+}
+.wall-team-details h3.wall-team-title {
+  margin: 28px 0 var(--wall-gap);
+  font-size: var(--wall-text);
+  font-weight: var(--wall-strong);
+}
+.wall-team-details p.wall-team-text {
+  margin: 0;
+  color: var(--wall-soft);
+}
+.wall-team-list {
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--wall-line);
+  list-style: none;
+}
+.wall-team-line {
+  display: flex;
+  align-items: center;
+  gap: var(--wall-gap);
+  padding: 10px 0;
+}
+.wall-team-line + .wall-team-line {
+  border-top: 1px solid var(--wall-line);
+}
+.wall-team-line-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wall-team-line-more {
+  color: var(--wall-soft);
+}
+.wall-team-notices {
+  display: grid;
+  gap: var(--wall-gap);
+}
+.wall-team-notices:not(:empty) {
+  margin-top: 28px;
+}
+.wall-team-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wall-gap);
+  margin-top: 28px;
+}
+@media (max-width: 720px) {
+  .wall-team-rows .wall-row {
+    grid-template-columns: var(--wall-mark) minmax(0, 1fr);
+  }
+  .wall-team-rows .wall-row-value {
+    grid-column: 2;
+  }
+}

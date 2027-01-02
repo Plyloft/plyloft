@@ -1257,6 +1257,12 @@ pub struct BuilderReview {
     /// reviews before it, and left out of the file then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// The Claude account it ran on, or stopped on: an `ai_accounts` id, or
+    /// `main`. `None` for a review by Codex, one that had not reached its
+    /// account yet, and one from before it; left out of the file then. On
+    /// this computer only, like the card's own choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1657,6 +1663,13 @@ pub struct KanbanCard {
     /// Additive `#[serde(default)]`, no schema bump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<crate::settings::WorkspaceModels>,
+    /// The account chosen for this card's Builder or Reviewer, by AI
+    /// (`card_accounts`). Set only through `set_card_account`; on this
+    /// computer only, never on GitHub. Absent on every card before it, and
+    /// then not written; an older Plyloft drops it on its next write of the
+    /// card. A value that can't be read is none.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::settings::lenient_opt")]
+    pub accounts: Option<crate::card_accounts::CardAccounts>,
     /// 1.169.0 (A3): each "Retry on…" of a round — which round, the model it
     /// had and the one it was retried on — oldest first, bounded
     /// (`MODEL_RETRIES_MAX`). The card's own `models` never change for it.
@@ -1729,6 +1742,13 @@ pub struct KanbanCard {
     /// no schema bump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_copy: Option<crate::kept_copy::KeptCopy>,
+    /// What its ship says of its submodules (`copy_git::ship`): *Ship anyway*
+    /// on ones Plyloft couldn't tell about, who, when and which, and commits
+    /// others may not get. Written by the backend alone;
+    /// local only, never synced. Absent on every other card, and then not
+    /// written. Additive `#[serde(default)]`, no schema bump.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodules_unread: Option<crate::copy_git::ship::SubmodulesUnread>,
     /// N19: the shipped card this card follows up (`Follow up` on a shipped
     /// card made it): the card page says "Follows up <title>". Written by the
     /// backend alone (`KanbanStore::create_follow_up`); local only, never
@@ -2003,6 +2023,7 @@ impl KanbanCard {
             builder_vendor_pref: None,
             builder_permissions: None,
             models: None,
+            accounts: None,
             model_retries: Vec::new(),
             worktree_setup: None,
             checks_hold: None,
@@ -2011,6 +2032,7 @@ impl KanbanCard {
             line_comments: Vec::new(),
             branch_cleanup: None,
             kept_copy: None,
+            submodules_unread: None,
             follows_up: None,
             followed_up_by: Vec::new(),
             pr_review: None,
@@ -3427,6 +3449,26 @@ impl KanbanStore {
         Ok(cards)
     }
 
+    /// The Wall: a board as [`Self::load`] would give it, for a project
+    /// nobody opened, with nothing written: no migration or settled card
+    /// saved back, no unreadable file set aside, no backup opened. Not cached
+    /// either, so the first real `load` still does all of that and says it.
+    /// `None`: this board can't be read as it is.
+    pub fn peek(&self, workspace_id: &str) -> Option<Vec<KanbanCard>> {
+        if let Some(cards) = self.cache.lock().get(workspace_id) {
+            return Some(cards.clone());
+        }
+        let bytes = match fs::read(self.workspace_path(workspace_id)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let file = serde_json::from_slice::<KanbanFile>(&bytes).ok().filter(|f| f.version <= KANBAN_SCHEMA_VERSION)?;
+        let (mut cards, _) = migrate_board(file, workspace_id)?;
+        settle_after_restart(&mut cards, workspace_id);
+        Some(cards)
+    }
+
     /// Persist a full set of cards for a workspace, atomically.
     ///
     /// v1.33.0: no longer an IPC target — the whole-board `kanban_save`
@@ -3562,7 +3604,7 @@ impl KanbanStore {
         // Bounded git log scan on the target branch: `<sha>\t<subject>` per
         // line. A missing target branch (a fresh repo, a bad config) is not
         // an error — we just skip the workspace.
-        let log_out = match crate::platform::git_command()
+        let log_out = match crate::platform::git_command(repo_root)
             .args([
                 "log",
                 "-n",
@@ -3570,7 +3612,6 @@ impl KanbanStore {
                 "--format=%H%x09%s",
                 target_branch,
             ])
-            .current_dir(repo_root)
             .output()
         {
             Ok(o) if o.status.success() => {
@@ -5077,6 +5118,23 @@ impl KanbanStore {
         updated.ok_or_else(|| "set_card_models did not capture card".to_string())
     }
 
+    /// The account of the card's Builder or Reviewer (`None`: where new
+    /// chats start). Not an edit of the card, as its models.
+    pub fn set_card_account(
+        &self,
+        workspace_id: &str,
+        card_id: &str,
+        vendor: &str,
+        role: crate::settings::AgentRole,
+        account: Option<String>,
+    ) -> Result<KanbanCard, String> {
+        self.mutate_card_stamped(workspace_id, card_id, false, |card| {
+            card.accounts = crate::card_accounts::CardAccounts::with(card.accounts.take(), vendor, role, account.clone());
+            Ok(())
+        })?;
+        self.get_card(workspace_id, card_id)
+    }
+
     /// SL-4: record what the setup of the card's worktree did (or clear it
     /// with `None`). Atomic like every board write; `updated_at` is left
     /// alone — the backend preparing a worktree is not an edit of the card.
@@ -6135,6 +6193,7 @@ mod tests {
             builder_vendor_pref: None,
             builder_permissions: None,
             models: None,
+            accounts: None,
             model_retries: Vec::new(),
             worktree_setup: None,
             checks_hold: None,
@@ -6143,6 +6202,7 @@ mod tests {
             line_comments: Vec::new(),
             branch_cleanup: None,
             kept_copy: None,
+            submodules_unread: None,
             follows_up: None,
             followed_up_by: Vec::new(),
             pr_review: None,
@@ -11691,9 +11751,8 @@ mod tests {
     /// git's `init.defaultBranch` setting.
     fn init_git_repo_with_commits(dir: &std::path::Path, subjects: &[&str]) {
         let run = |args: &[&str]| {
-            let out = crate::platform::git_command()
+            let out = crate::platform::git_command(dir)
                 .args(args)
-                .current_dir(dir)
                 .env("GIT_AUTHOR_NAME", "test")
                 .env("GIT_AUTHOR_EMAIL", "test@example.com")
                 .env("GIT_COMMITTER_NAME", "test")
@@ -11794,9 +11853,8 @@ mod tests {
             )
             .unwrap();
         let newest = |subject: &str| {
-            let out = crate::platform::git_command()
+            let out = crate::platform::git_command(repo_tmp.path())
                 .args(["log", "-n", "1", "--format=%H", "--grep", &format!("^{subject}$"), "main"])
-                .current_dir(repo_tmp.path())
                 .output()
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()

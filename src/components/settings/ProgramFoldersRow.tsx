@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Group, Row, RowValue, TextField } from "../ux";
-import { CheckNotice, useNoticeFocus } from "./CheckedField";
+import { Group, Row, TextField, RowSays } from "../ux";
+import { CheckNotice, focusAfterPress, useNoticeFocus } from "./CheckedField";
+import { useSteady } from "../../hooks/useSteady";
 import { noteRowInUse } from "../../lib/rowInUse";
 import type { MacSettings } from "./useMacSettings";
 import { field } from "./fields";
@@ -8,6 +9,7 @@ import { isWindows } from "../../lib/platform";
 import { confirmChoice } from "../../store/confirmStore";
 import {
   findsLine,
+  findsLineWarns,
   PROGRAM_FOLDERS_HINT_MAC,
   PROGRAM_FOLDERS_HINT_WINDOWS,
   foldersNotice,
@@ -48,7 +50,7 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
     setDraft(committed);
   }
   const inputId = useId();
-  const focusField = () => window.setTimeout(() => document.getElementById(inputId)?.focus(), 0);
+  const focusField = () => focusAfterPress(inputId, noticeId);
   // The saved value's reading, and a typed one that waits for a press.
   const [saved, setSaved] = useState<ProgramFoldersVerdict | null>(null);
   const [pending, setPending] = useState<ProgramFoldersVerdict | null>(null);
@@ -75,14 +77,15 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
     };
   }, [committed]);
 
-  const store = async (value: string) => {
+  /** `pressed`: with a button of the notice or of the question. */
+  const store = async (value: string, pressed = true) => {
     // Walk 4: the toast this save raises keeps off this row and its notice.
     noteRowInUse(inputId);
     turn.current++;
     waiting.current = null;
     setPending(null);
     const ok = await mac.set(pathField, value);
-    focusField();
+    if (pressed) focusField();
     if (!ok) return;
     const now = String(mac.latest(pathField) ?? "");
     seen.current = now;
@@ -129,7 +132,7 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
       return;
     }
     if (!typed.trim()) {
-      await store("");
+      await store("", false);
       return;
     }
     // Already waiting for a press about this very value.
@@ -143,7 +146,7 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
       if (my !== turn.current) return;
       const decision = saveDecision(v);
       if (decision.kind === "save") {
-        await store(decision.value);
+        await store(decision.value, false);
         return;
       }
       waiting.current = typed;
@@ -199,7 +202,9 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
     }
   };
 
-  const notice = pending ? foldersNotice(pending, true) : saved ? foldersNotice(saved, false) : null;
+  // Leaving the field raises it or takes it away: the row under it stays where
+  // the mouse is pressing.
+  const notice = useSteady(pending ? foldersNotice(pending, true) : saved ? foldersNotice(saved, false) : null);
   // 1.176.1 walk: Tab and a "Fix" landing reach the notice's first offer.
   const noticeId = useNoticeFocus(inputId, notice !== null, pending !== null || savedNow);
   // 1.176.1 walk 2: one statement of the problem — the notice's, when it
@@ -209,7 +214,7 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
   return (
     <>
       <Group>
-        <Row kind="text" label="Program folders" hint={isWindows() ? PROGRAM_FOLDERS_HINT_WINDOWS : PROGRAM_FOLDERS_HINT_MAC}>
+        <Row kind="text" label="Program folders" noticeBelow={notice !== null} hint={isWindows() ? PROGRAM_FOLDERS_HINT_WINDOWS : PROGRAM_FOLDERS_HINT_MAC}>
           <TextField
             id={inputId}
             value={draft}
@@ -226,11 +231,9 @@ export function ProgramFoldersRow({ mac }: { mac: MacSettings }) {
             onCommit={(v) => void setFolders(v)}
             onCancel={draft === committed && !pending ? undefined : () => press({ id: "keep", label: "" })}
           />
-          {value && (
-            <RowValue>
-              <span className="ux-row-value-lines">{value}</span>
-            </RowValue>
-          )}
+          <RowSays text={value} warn={failed !== null || (!!saved && findsLineWarns(saved))}>
+            <span className="ux-row-value-lines">{value}</span>
+          </RowSays>
         </Row>
       </Group>
       {notice && <CheckNotice id={noticeId} notice={notice} onPress={press} />}

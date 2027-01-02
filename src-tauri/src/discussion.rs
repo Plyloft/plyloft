@@ -832,10 +832,30 @@ fn leg_model(
     card_id: Option<&str>,
     provider: Provider,
 ) -> crate::settings::ModelChoice {
-    let vendor = match provider {
+    let vendor = leg_vendor(provider);
+    let role = leg_role(app, workspace_id, card_id, provider);
+    // 1.168.1 (E2): a card's own choice first.
+    match card_id {
+        Some(card_id) => crate::settings::model_for_card_id(app, workspace_id, card_id, vendor, role),
+        None => crate::settings::model_for_workspace(app, workspace_id, vendor, role),
+    }
+}
+
+fn leg_vendor(provider: Provider) -> &'static str {
+    match provider {
         Provider::Codex => "codex",
         _ => "claude",
-    };
+    }
+}
+
+/// The role a leg's AI has on the card: its model and its account are that
+/// role's.
+fn leg_role(
+    app: &tauri::AppHandle,
+    workspace_id: &str,
+    card_id: Option<&str>,
+    provider: Provider,
+) -> crate::settings::AgentRole {
     let builder_vendor = card_id
         .and_then(|card_id| {
             app.try_state::<crate::kanban::KanbanStore>()
@@ -860,16 +880,18 @@ fn leg_model(
                 })
                 .unwrap_or_else(|| "claude".to_string())
         });
-    let role = if vendor == builder_vendor {
+    if leg_vendor(provider) == builder_vendor {
         crate::settings::AgentRole::Builder
     } else {
         crate::settings::AgentRole::Challenger
-    };
-    // 1.168.1 (E2): a card's own choice first.
-    match card_id {
-        Some(card_id) => crate::settings::model_for_card_id(app, workspace_id, card_id, vendor, role),
-        None => crate::settings::model_for_workspace(app, workspace_id, vendor, role),
     }
+}
+
+/// Where a leg starts: the account the card chose for its role, which must
+/// be ready, else where new sessions start.
+fn leg_account(app: &tauri::AppHandle, workspace_id: &str, card_id: Option<&str>, provider: Provider) -> Result<Option<String>, String> {
+    let role = leg_role(app, workspace_id, card_id, provider);
+    crate::card_accounts::for_session(app, workspace_id, card_id, provider, role)
 }
 
 /// Phase 5B's backend execution seam. Phase 5D adds the public IPC and UI;
@@ -1656,13 +1678,15 @@ fn prepare_independent_analyses(
     // still prove itself, exactly as before.
     let claude_installed = crate::builder::vendor_installed(&env, "claude");
     let codex_installed = crate::builder::vendor_installed(&env, "codex");
+    // Proved on the account its legs start on.
     let claude = if claude_installed || !codex_installed {
-        Some(eligible_participant(&capabilities, &pty, Provider::Claude, &env)?)
+        let account = leg_account(app, workspace_id, card_id, Provider::Claude)?;
+        Some(eligible_participant(&capabilities, &pty, Provider::Claude, &env, account.as_deref())?)
     } else {
         None
     };
     let codex = if codex_installed || !claude_installed {
-        Some(eligible_participant(&capabilities, &pty, Provider::Codex, &env)?)
+        Some(eligible_participant(&capabilities, &pty, Provider::Codex, &env, None)?)
     } else {
         None
     };
@@ -1747,6 +1771,7 @@ fn eligible_participant(
     pty: &crate::pty::PtyRegistry,
     provider: Provider,
     env: &crate::shell_env::ShellEnv,
+    account: Option<&str>,
 ) -> Result<DiscussionParticipant, String> {
     let view = crate::review_capabilities::ensure_current(
         capabilities,
@@ -1754,6 +1779,7 @@ fn eligible_participant(
         provider,
         env,
         crate::review_capabilities::REVIEW_PROBE_WAIT,
+        account,
     )?;
     Ok(DiscussionParticipant {
         provider,
@@ -1881,6 +1907,22 @@ where
         return Ok(());
     }
 
+    // Nothing of a discussion is resumed later: each leg starts anew.
+    let account = match leg_account(app, &record.workspace_id, record.card_id.as_deref(), leg.provider) {
+        Ok(account) => account,
+        Err(error) => {
+            registry.transition(
+                discussion_id,
+                DiscussionTransition::FailLeg {
+                    kind,
+                    error,
+                    unavailable: None,
+                },
+                now_millis(),
+            )?;
+            return Ok(());
+        }
+    };
     let isolated = registry.worktree_path(discussion_id, kind);
     let managed_root = registry.worktree_root(discussion_id);
     // A plain tree for Claude, which then inherits the session root's trust.
@@ -1957,9 +1999,7 @@ where
         Vec::new(),
         {
             let mut intent = discussion_spawn_intent(&record, leg, kind, worktree.path());
-            // 1.179.0: a Claude leg starts on the account new sessions
-            // start on now (nothing of a discussion is resumed later).
-            intent.account = crate::ai_accounts::for_new_session(app, leg.provider);
+            intent.account = account;
             intent
         },
         record.budgets.provider_timeout_seconds,

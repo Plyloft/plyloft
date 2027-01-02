@@ -106,6 +106,8 @@ export interface Item {
   report?: { task: string; state: "completed" | "blocked" | "declined" } | null;
   reviews: { by: string; origin?: "agent" | "member"; approve: boolean; text: string }[];
   received: string[];
+  /** Plyloft woke its chat for it. */
+  woken?: boolean;
   notices?: Record<string, "sent" | "unavailable">;
   created: number;
   deadline?: number;
@@ -157,7 +159,7 @@ export type SlotState = "toOpen" | "opening" | "toMessage" | "messaging" | "on" 
 /** Why a place waits (`held`) or is empty (`gone`). `noAnswer`, `closed`,
  *  `ended` and `left` come from the backend. */
 export type SlotWhy = "trust" | "signIn" | "permission" | "question" | "settingUp" | "setupFailed" | "noCopy" | "disk" |
-  "trial" | "text" | "sentence" | "busy" | "unclear" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
+  "trial" | "text" | "sentence" | "busy" | "unclear" | "failed" | "noTools" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
 /** The place of one chat in the team, also while no chat is in it. */
 export interface RunSlot {
   slot: string;
@@ -170,6 +172,10 @@ export interface RunSlot {
   /** What the person chose. Null or absent: as they set it in that AI. */
   model?: string | null;
   effort?: string | null;
+  /** Where its chat ran last as the team knows it, or what the person chose. */
+  account?: string | null;
+  /** While paused: the conversation Resume opens again. */
+  conversation?: string | null;
   place: RunPlace;
   state: SlotState;
   why: SlotWhy | null;
@@ -182,6 +188,8 @@ export interface RunSlot {
   closed?: boolean;
   /** Set by the window: it goes on in a terminal without a tile. */
   hidden?: boolean;
+  /** Set by the window: what the person calls its chat. */
+  called?: string;
 }
 /** The one step the window may claim now. */
 export interface RunTodo {
@@ -196,6 +204,8 @@ export interface RunTodo {
   pty: string | null;
   /** For `reopen`: the conversation in Terminals' own record. */
   conversation: string | null;
+  /** For `open`: a conversation opens where Terminals’ record has it. */
+  account?: string | null;
 }
 /** What Plyloft does with one task, before the orchestrator hears of it. */
 export interface RunAfter {
@@ -203,7 +213,8 @@ export interface RunAfter {
   slot: string;
   /** Fix rounds used. */
   round: number;
-  /** `asksChecks`: the task changed the checks, `checksOk` answers. */
+  /** `asksChecks`: the task changed the checks, or they are commands of the
+   *  project (`commands`). `checksOk` answers. */
   stage: "working" | "reported" | "asksChecks" | "checking" | "reviewing" | "fixing" | "done";
   /** The fix or the review it waits for. */
   now: string | null;
@@ -213,9 +224,33 @@ export interface RunAfter {
   /** Names of the steps that weren't run. */
   notRun: string[];
   checksOk: boolean | null;
+  /** What it waits for an OK to run ("npm test"). None where the task changed
+   *  the check files. */
+  commands?: string[];
   review: "approve" | "changes" | "notDone" | null;
   resumed: boolean;
   told: boolean;
+  /** Fix rounds the person gave it past the limit. */
+  more?: number;
+  /** The person took it as it is: over, never approved. */
+  taken?: boolean;
+}
+/** A task that stopped with something still wrong, and what the person can
+ *  answer. `mark` goes back with the answer: it is about exactly this. */
+export interface RunBlock {
+  task: string;
+  slot: string;
+  what: "findings" | "checksFailed";
+  round: number;
+  rounds: number;
+  commit: string | null;
+  /** That commit came after the one that was looked at. */
+  moved?: boolean;
+  /** What was found, whole. Null: no longer known, or `tooLong`. */
+  found: string | null;
+  tooLong?: boolean;
+  can: ("again" | "take")[];
+  mark: string;
 }
 export type RunWhy = "person" | "time" | "used" | "usageLimit" | "failures" | "pausedAll" | "lead" | "quit";
 export interface RunLook {
@@ -226,7 +261,9 @@ export interface RunLook {
 /** One consent of the person for a team that works to the end. */
 export interface TeamRun {
   id: string;
-  state: "on" | "paused";
+  /** `finished`: it was ready for the person when Plyloft was closed, and no
+   *  chat of it is open since. `ready` is true then, as it was. */
+  state: "on" | "paused" | "finished";
   why: RunWhy | null;
   goal: string;
   startedAt: number;
@@ -243,6 +280,10 @@ export interface TeamRun {
   /** Over. With nothing in `look`: "Ready for you". */
   ready: boolean;
   look: RunLook[];
+  /** Empty while it is paused. */
+  blocks?: RunBlock[];
+  /** The proposals of the chat that plans, by ID: also while it isn’t here. */
+  proposals?: string[];
   /** Chats still in a turn while it is paused. */
   finishing: string[];
   /** Paused with no wake or no time left: Resume needs `more`. */
@@ -254,7 +295,11 @@ export interface TeamRun {
 export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "line" | "copy" | "rest" }
 /** One chat as the person chose it. No model: as they set it in that AI,
  *  and nothing is passed to it. */
-export interface RunPick { provider: Provider; model?: string; effort?: string }
+/** `account`: an id of that AI's accounts (Claude's Main is `"main"`). Absent:
+ *  the one its new chats start on. */
+export interface RunPick { provider: Provider; model?: string; effort?: string; account?: string }
+/** At Resume. `fresh`: its conversation can't be had, so it starts a new one. */
+export interface ResumePick extends RunPick { fresh?: boolean }
 /** What the person's sheet says, whole. */
 export interface RunConsent {
   goal: string;
@@ -265,6 +310,12 @@ export interface RunConsent {
   limits: RunLimits;
   checks: boolean;
   trials?: RunTrials;
+  /** The goal has a task for each chat that works, by number: "Worker 2" is
+   *  what the planner sees of the second. */
+  numbered?: true;
+  /** The page with Start said that Codex commits in its copy without asking
+   *  (`readOn`). Without it Codex asks. */
+  codexCommits?: true;
 }
 export type CardStep = "waiting" | "starting" | "working" | "ready" | "needsYou" | "merged";
 /** Cards the person read and ticked, started a few at a time. */
@@ -392,7 +443,7 @@ export type RunAction =
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */
   /** `trials`: ticked with this press, in place of the ones of that program. */
-  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials; /** By place: another model for one that isn't there any more. */ chosen?: Record<string, RunPick> }
+  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials; /** By place: another model or account for one that can't be used. */ chosen?: Record<string, ResumePick> }
   | { op: "startCards"; consent: { proposal: string; ids: string[]; atOnce: number; afterMerge: boolean; hours: number } }
   /** `starting` is refused when it was already taken. */
   | { op: "cardStep"; id: string; step: CardStep }

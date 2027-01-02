@@ -1118,6 +1118,11 @@ describe("C15: Prepare new proposals with ideas still waiting", () => {
     expect(screen.queryByRole("dialog", { name: "Next round" })).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(r.tauri.callsOf("ni_round_start")).toHaveLength(0);
+    // Tab out of it closes it, and the keyboard stays where it went.
+    await r.user.click(trigger);
+    await r.user.tab();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Next round" })).toBeNull());
+    expect(document.activeElement).not.toBe(trigger);
     // Polish, Codex proposing: for this round only.
     await r.user.click(trigger);
     const again = screen.getByRole("dialog", { name: "Next round" });

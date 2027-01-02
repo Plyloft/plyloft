@@ -258,6 +258,8 @@ function inTurn<T>(key: string, step: () => Promise<T>): Promise<T> {
  */
 export async function continueOn(tile: Tile, to: ContinueSide, rows: readonly ClaudeAccountRow[]): Promise<string | null> {
   if (tile.kind !== "claude" || running.has(tile.id)) return null;
+  // Another account is another consent (`orchestrator/launch.rs` refuses it too).
+  if (tile.orchestrator) return null;
   running.add(tile.id);
   try {
     // Read again when its turn comes: the other press may have changed it.
@@ -503,6 +505,41 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   // 6. Keep the way back until the destination chat opens.
   watchLaunch(newId, from, to, closed.conversationId);
   return newId;
+}
+
+/** 1.193.0: the same steps for a conversation no tile shows, a chat of a
+ *  paused team: checks, the first-time sheet, the safety copy and the links.
+ *  Nothing is opened, and Terminals' record says where it is from then on:
+ *  Resume team, Reopen all and Resume… all go by it. True: `to` reaches it.
+ *  `record` false: it is a build's, which its card records instead.
+ *  False: the person said no. A string: why not, and it is still where it was. */
+export async function moveClosedConversation(
+  at: { workspaceId: string; cwd: string; conversationId: string; from: string | null },
+  to: ContinueSide,
+  rows: readonly ClaudeAccountRow[],
+  record = true,
+): Promise<boolean | string> {
+  const request: ContinueOnRequest = { ...at, ptyId: null, from: accountIdOf(at.from), to: to.account };
+  return inTurn(`${at.workspaceId}\u0000${at.cwd}`, async () => {
+    const fallback = notSharedWords(to.name);
+    try {
+      const checked = await withLimit("check", CHECK_LIMIT_MS, continueOnCheck(request));
+      const secondaries = involvedSecondaries(rows, checked.from, to.account, useClaudeAccounts.getState().explainedHere);
+      if (showsFirstTimeSheet({ firstTime: checked.firstTime, alone: checked.alone === true, secondaries })) {
+        if (useConfirmSheet.getState().hosts === 0) return fallback;
+        const secondary = to.account === MAIN_ACCOUNT_ID ? sideOf(rows, checked.from).name : to.name;
+        const words = firstTimeSheet(to.name, accountName(rows, null) ?? "Main", secondary, checked.alone === true);
+        if (!(await confirmSheet({ ...words, asIs: true }))) return false;
+        markContinueOnExplained(secondaries.filter((s) => !s.explained).map((s) => s.id));
+      }
+      const closed = await withLimit("close", CLOSE_LIMIT_MS, continueOnClose(request));
+      if (closed.stopped) return closed.stopped;
+      await withLimit("link", LINK_LIMIT_MS, continueOnLink({ ...request, conversationId: closed.conversationId, from: closed.from, ...(record ? { record } : {}) }));
+      return true;
+    } catch (e) {
+      return refusalWords(e, fallback);
+    }
+  });
 }
 
 /** S18 on the tile (as `watchLaunch` says it); a toast when the tile is

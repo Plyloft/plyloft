@@ -492,13 +492,14 @@ fn delete_branch_at_tip(
     if let Some(why) = busy() {
         return Verdict::Held(why);
     }
+    crate::copy_git::forget::branch_not_trashed(repo, branch);
     match checkout_holding(repo, &branch_ref) {
         Ok(None) => {}
         Ok(Some(at)) => return Verdict::Held(format!("it is checked out at {}", at.display())),
         Err(e) => return Verdict::Held(format!("couldn't tell where it is checked out ({})", e.trim())),
     }
     before_delete();
-    match run_git(repo, &["update-ref", "-d", &branch_ref, tip]) {
+    match run_git(repo, &["update-ref", "--no-deref", "-d", &branch_ref, tip]) {
         Ok(_) => Verdict::Deleted,
         Err(e) => match crate::worktrees::branch_tip(repo, branch) {
             None => Verdict::Gone,
@@ -551,17 +552,15 @@ pub fn sweep_copy_record(
 fn moved(repo: &Path, now_at: &str, recorded: &str) -> Verdict {
     // A recorded tip this Mac never fetched (a pull request's head pushed
     // from elsewhere): the local branch lacks those commits — behind.
-    let known = crate::platform::git_command()
+    let known = crate::platform::git_command(repo)
         .args(["cat-file", "-e", &format!("{recorded}^{{commit}}")])
-        .current_dir(repo)
         .output()
         .is_ok_and(|o| o.status.success());
     if !known {
         return Verdict::Behind;
     }
-    let behind = crate::platform::git_command()
+    let behind = crate::platform::git_command(repo)
         .args(["merge-base", "--is-ancestor", now_at, recorded])
-        .current_dir(repo)
         .output()
         .is_ok_and(|o| o.status.success());
     if behind {

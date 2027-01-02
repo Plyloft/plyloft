@@ -111,7 +111,7 @@ assert.deepEqual(involvedSecondaries([main, work, max], "acct0002", "acct0001", 
 // S5–S8, the sentence STRINGS-1180 §4 adds and S57's wording (1.180.1).
 assert.deepEqual(firstTimeSheet("Work", "Main", "Work"), {
   title: "Continue this conversation on Work?",
-  body: "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
+  body: "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription. Claude may ask you to confirm: choose “Copy to …”.",
   hint:
     "For this, Main and Work share the conversations of the projects you use Work in: they are kept in Main's folder. Sign-ins stay separate, and Plyloft never reads or copies a login. While you work on Work, Claude writes this project's memory and plans in Main's folder, as it would on Main. Plyloft keeps a safety copy before each switch.",
   confirmLabel: "Continue on Work",
@@ -181,7 +181,7 @@ assert.deepEqual(nowOnToast("Work"), {
 });
 assert.deepEqual(accountSelectedToast("Work"), {
   title: "Work selected",
-  body: "Opening the conversation on your Claude account Work. Complete any setup Claude asks for in its terminal before continuing.",
+  body: "Opening the conversation on your Claude account Work. If Claude asks something in its terminal, answer it before continuing.",
 });
 assert.equal(notClosedWords("Main"), "Plyloft couldn't close the session on Main, so nothing changed. It is still running here.");
 assert.equal(notSharedWords("Work"), "Plyloft couldn't share this project's conversations with Work. Nothing was moved.");

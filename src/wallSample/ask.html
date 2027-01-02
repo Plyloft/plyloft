@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Dev only: "Ask another AI" in a chat of the Wall, with two invented AIs and
+     no backend. `npm run dev`, then
+     http://localhost:1420/src/wallSample/ask.html?theme=dark&do=menu (button, show,
+     refused, waits, sent, back, plan). `vite build` never ships it. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ask another AI</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // A window that is not on screen draws no frame: played, so a picture of
+      // it has the terminal's text.
+      window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);
+      window.cancelAnimationFrame = clearTimeout;
+      delete window.IntersectionObserver;
+      window.errors = [];
+      addEventListener("error", (e) => errors.push(String(e.message || e.target?.src)), true);
+      addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
+    </script>
+    <script type="module" src="./ask.tsx"></script>
+  </body>
+</html>

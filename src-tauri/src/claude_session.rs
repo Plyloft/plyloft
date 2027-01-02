@@ -40,6 +40,7 @@
 //!   then follow the project's trust, not this folder's — one more reason
 //!   the sessions' trees are plain.
 
+use crate::copy_git::GitArgs as _;
 use std::path::{Path, PathBuf};
 
 /// The flag that names a session, and so its transcript.
@@ -308,8 +309,8 @@ fn own_local_settings(folder: &Path) -> LocalSettings {
     }
     // Where `folder` is in its repository, as git spells it (`""` at the top).
     let git = |args: &[&str]| {
-        let mut cmd = crate::platform::git_command();
-        cmd.args(args).current_dir(folder).env("GIT_TERMINAL_PROMPT", "0");
+        let mut cmd = crate::platform::git_command(folder);
+        cmd.git_args(args).env("GIT_TERMINAL_PROMPT", "0");
         crate::worktrees::run_bounded_output(&mut cmd, std::time::Duration::from_secs(5)).ok()
     };
     let prefix = git(&["rev-parse", "--show-prefix"])
@@ -565,8 +566,7 @@ pub(crate) fn known_session_roots() -> Vec<PathBuf> {
 /// worktrees`. Each one lives only while its session runs (a
 /// `DetachedReadWorktree` removes itself), and nothing persisted names
 /// one, so what is left there at launch is a leftover of a run that never
-/// finished; it is removed, and the repository's own record of it goes with
-/// its next `git worktree prune` (every new read worktree runs one). An
+/// finished; it is removed, with the repository's own record of it. An
 /// entry touched in the last hour is kept: an older Plyloft still running
 /// beside this one may be reading it. The root goes once it is empty.
 pub(crate) fn retire_legacy_worktrees(config_dir: &Path, kind: &str) {
@@ -610,6 +610,9 @@ fn remove_entries_older_than(dir: &Path, kind: &str, age: std::time::Duration) {
             continue;
         }
         let path = entry.path();
+        // A plain tree's link is a file beside it.
+        let link = if path.is_dir() { path.join(".git") } else { path.clone() };
+        let record = record_of(&link);
         let removed = if path.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -617,6 +620,9 @@ fn remove_entries_older_than(dir: &Path, kind: &str, age: std::time::Duration) {
         };
         if let Err(error) = removed {
             log::warn!("remove leftover {kind} folder {}: {error}", path.display());
+        }
+        if let Some(record) = record {
+            crate::copy_git::forget::record(&record, &link);
         }
     }
     let _ = std::fs::remove_dir(dir);
@@ -636,17 +642,17 @@ pub(crate) struct OrphanReadTrees {
     /// The trees, moved aside (`.retiring-<name>`) so a run of this launch
     /// reusing the name never meets them.
     moved: Vec<PathBuf>,
-    /// The repositories' git dirs of the trees (`<repo>/.git`), to prune.
-    git_dirs: Vec<PathBuf>,
+    /// The repositories' records of the trees (`<repo>/.git/worktrees/<name>`),
+    /// each with the link that named it.
+    records: Vec<(PathBuf, PathBuf)>,
 }
 
 /// `gitdir: <repo>/.git/worktrees/<name>` in a tree's `.git` file or a
-/// plain tree's `<name>-git` link: the repository's own git dir.
-fn common_git_dir_of(link: &Path) -> Option<PathBuf> {
+/// plain tree's `<name>-git` link: the repository's record of the tree.
+fn record_of(link: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(link).ok()?;
     let gitdir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-    let parent = gitdir.parent()?;
-    (parent.file_name()? == "worktrees").then(|| parent.parent().map(Path::to_path_buf)).flatten()
+    (gitdir.parent()?.file_name()? == "worktrees").then_some(gitdir)
 }
 
 /// The trees under `root` (a kind's read-tree root) to retire; see
@@ -675,10 +681,8 @@ pub(crate) fn take_orphan_read_trees(
         for tree in &trees {
             let link = PathBuf::from(format!("{}-git", tree.to_string_lossy()));
             for file in [tree.join(".git"), link.clone()] {
-                if let Some(dir) = common_git_dir_of(&file) {
-                    if !out.git_dirs.contains(&dir) {
-                        out.git_dirs.push(dir);
-                    }
+                if let Some(record) = record_of(&file) {
+                    out.records.push((record, file));
                 }
             }
             if link.is_file() {
@@ -698,35 +702,26 @@ pub(crate) fn take_orphan_read_trees(
 
 impl OrphanReadTrees {
     pub(crate) fn is_empty(&self) -> bool {
-        self.moved.is_empty() && self.git_dirs.is_empty()
+        self.moved.is_empty() && self.records.is_empty()
     }
 
-    /// Removes the trees and prunes the repositories' records of them.
+    /// Removes the trees and the repositories' records of them.
     pub(crate) fn retire(self) {
-        self.retire_with(|dir, args| crate::git::capture(dir, args));
-    }
-
-    /// [`Self::retire`] with the git it runs (a test's own).
-    pub(crate) fn retire_with(self, git: impl Fn(&Path, &[&str]) -> Result<String, String>) {
         for tree in &self.moved {
             if let Err(e) = std::fs::remove_dir_all(tree) {
                 // Windows locked files: left for a later launch's sweep.
                 log::warn!("{}: remove the orphan read tree {}: {e}", self.kind, tree.display());
             }
         }
-        for dir in &self.git_dirs {
-            if dir.is_dir() {
-                if let Err(e) = git(dir, &["worktree", "prune"]) {
-                    log::info!("{}: git worktree prune in {}: {e}", self.kind, dir.display());
-                }
-            }
+        for (record, link) in &self.records {
+            crate::copy_git::forget::record(record, link);
         }
         if !self.moved.is_empty() {
             log::info!("{}: retired {} orphan read tree(s) at launch", self.kind, self.moved.len());
         }
     }
 
-    /// Off the launch path (each is a prune or two); a test retires them
+    /// Off the launch path; a test retires them
     /// itself.
     pub(crate) fn retire_in_background(self) {
         if self.is_empty() || cfg!(test) {
@@ -1165,8 +1160,11 @@ pub(crate) fn asks_for_folder_trust(screen: &str) -> bool {
     }
     let before = &flat[..confirm];
     // Claude Code 2.1.358 (walk 2026-12-25): "Trust this repository? … Yes, I
-    // trust this repository".
-    let Some(question) = before.rfind("quicksafetycheck").max(before.rfind("trustthisrepository?")) else {
+    // trust this repository"; in a folder that is no repository — Plyloft's
+    // own session folders — "Trust this folder? … Yes, I trust this folder"
+    // (walk 2026-12-31).
+    let titles = ["quicksafetycheck", "trustthisrepository?", "trustthisfolder?"];
+    let Some(question) = titles.iter().filter_map(|title| before.rfind(title)).max() else {
         return false;
     };
     let options = &before[question..];
@@ -1436,6 +1434,10 @@ pub(crate) const USAGE_LIMIT: &str = "Claude's usage limit is reached. Try again
 // P-D2 Mac walk: in words, not the settings key (`permissions.defaultMode`).
 pub(crate) const BYPASS_QUESTION: &str = "Claude asks you to accept Bypass Permissions mode before it starts, because your Claude settings start it in that mode. Plyloft never answers that question for you: accept it once in a Claude tile, or choose another mode in Claude's settings, then try again.";
 
+/// A conversation opened on an account it wasn't started on
+/// (`builder::account_question_pending`).
+pub(crate) const ACCOUNT_QUESTION: &str = "Claude asks before it continues on another account. Plyloft never answers that question for you: open the conversation in a Claude tile and answer it there, or start a new one.";
+
 /// The result line's subtype for an unattended writer session stopped by
 /// the startup net (`pty::SessionWatch`): its text quotes a screen Plyloft
 /// doesn't know, so no reader classifies it ([`unclassifiable`]).
@@ -1506,6 +1508,9 @@ pub(crate) fn blocking_screen(screen: &str, started: bool) -> Option<&'static st
     // the mode's name and both ways out ("No, exit" / "Yes, I accept").
     if flat.contains("bypasspermissionsmode") && flat.contains("yes,iaccept") && flat.contains("no,exit") {
         return Some(BYPASS_QUESTION);
+    }
+    if crate::builder::account_question_pending(latest_frame(screen).as_bytes()) {
+        return Some(ACCOUNT_QUESTION);
     }
     None
 }
@@ -1910,6 +1915,20 @@ mod tests {
         assert!(!asks_for_folder_trust(&format!("{dialog}\u{1b}[2J╭ Welcome to Claude Code")));
     }
 
+    /// Claude Code 2.1.358 in a folder that is no repository (walk
+    /// 2026-12-31): a card's discussion and a review stayed "answering".
+    #[test]
+    fn the_question_of_a_folder_that_is_no_repository_is_read() {
+        let rows = "Trust this folder?\r\n\r\n│ /Users/o/Library/App/claude-sessions/chats/a/card-1\r\n\r\nFiles here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions\r\n\r\n❯ No, exit\r\n  Yes, I trust this folder\r\n\r\nenter to confirm · esc to cancel\r\n";
+        assert!(asks_for_folder_trust(&format!("\u{1b}[2J\u{1b}[H{rows}")));
+        // An answer that quotes it, the composer below; and words after it.
+        assert!(!asks_for_folder_trust(&format!("⏺ It shows:\r\n{rows}────────────\r\n❯ \r\n────────────\r\n  ⏵⏵ auto mode on")));
+        assert!(!asks_for_folder_trust(&format!("⏺ It shows:\r\n{rows}Choose the second one.")));
+        assert!(!asks_for_folder_trust("Trust this folder? enter to confirm · esc to cancel"));
+        // Codex's screen of the same title is not Claude's.
+        assert!(!asks_for_folder_trust("Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Quit\n enter to confirm · esc to cancel"));
+    }
+
     /// Challenger P2-1 on PR #374: a prompt that quotes the whole dialog —
     /// footer and all — is echoed with the prompt box and status line drawn
     /// after it, so it is not the dialog; nor is a footer before the question.
@@ -2087,7 +2106,7 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -2633,10 +2652,10 @@ mod tests {
         assert_eq!(git(&["worktree", "list"]).lines().count(), 5);
         let taken = take_orphan_read_trees(&proposals, "proposals", None);
         assert!(!proposals.join("u1").exists(), "moved aside at once");
-        taken.retire_with(|dir, args| crate::pinned_read::git_capture_with(GIT, dir, args));
+        taken.retire();
         let named: std::collections::HashSet<String> = ["d1".to_string()].into();
         take_orphan_read_trees(&discussions, "discussions", Some(&named))
-            .retire_with(|dir, args| crate::pinned_read::git_capture_with(GIT, dir, args));
+            .retire();
         let left: Vec<_> = std::fs::read_dir(&proposals).unwrap().flatten().collect();
         assert!(left.is_empty(), "no tree, link or moved-aside folder left: {left:?}");
         assert!(!discussions.join("d1").exists() && !discussions.join("d1").join("analysis-a-git").exists());

@@ -10,6 +10,7 @@ import { dayWords } from "../lib/cardPage";
 import { rangeLabel, unsentComments } from "../lib/lineComments";
 import { sendLineComments, waitUntil } from "../lib/lineCommentSend";
 import { CBtn, Details } from "./ux";
+import { noCorrection } from "../lib/noCorrection";
 
 /** `deliverWhenIdle`'s key: one line-comment message per card at a time. */
 const LINE_COMMENTS_KEY = "line-comments";
@@ -55,6 +56,7 @@ export function LineCommentComposer({
     <div className="card-review-composer" data-ply-line-composer="">
       <p className="card-review-comment-where">{label}</p>
       <textarea
+        {...noCorrection}
         className="card-review-comment-input"
         aria-label="Comment for the Builder"
         placeholder="What should the Builder change here?"
@@ -284,6 +286,7 @@ function LineCommentItem({
       ) : (
         <>
           <textarea
+            {...noCorrection}
             className="card-review-comment-input"
             aria-label="Edit the comment"
             value={editing}

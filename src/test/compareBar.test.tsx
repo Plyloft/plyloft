@@ -480,6 +480,18 @@ describe("the relay bar", () => {
     el.remove();
   });
 
+  it("one left open doesn't take the keyboard when the bar comes back", async () => {
+    setup();
+    await screen.findByText(/answered 1 min ago/);
+    act(() => void window.dispatchEvent(new CustomEvent(COMPARE_PASS_EVENT, { detail: { workspaceId: WS } })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText("Add a note of your own (optional)")));
+    (document.activeElement as HTMLElement).blur();
+    // The bar goes with the Wall or the Copies, and comes back.
+    renderUi(<CompareBar workspaceId={WS} />);
+    expect(screen.getAllByPlaceholderText("Add a note of your own (optional)")).toHaveLength(2);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("says a closed tile is closed and undoes the pair", async () => {
     const t = setup();
     expect(await screen.findByText(/answered/)).toBeTruthy();

@@ -149,6 +149,6 @@ describe("Ship with follow-up beside the findings (CP-14)", () => {
     });
     await user.click(await screen.findByRole("button", { name: LABEL }));
     await waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
-    expect(onFailure.mock.calls[0]).toEqual(["pr-only", expect.anything(), "card-a", true]);
+    expect(onFailure.mock.calls[0]).toEqual(["pr-only", expect.anything(), "card-a", true, true]);
   });
 });

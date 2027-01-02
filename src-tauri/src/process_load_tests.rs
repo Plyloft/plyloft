@@ -16,6 +16,8 @@ struct Fake {
     services: HashSet<u32>,
     marks: HashMap<u32, Told>,
     asked: RefCell<Vec<u32>>,
+    runs: HashMap<u32, Doing>,
+    asked_runs: RefCell<Vec<u32>>,
 }
 
 impl Processes for Fake {
@@ -43,6 +45,10 @@ impl Processes for Fake {
     fn service(&self, pid: u32) -> bool {
         self.services.contains(&pid)
     }
+    fn runs(&self, pid: u32) -> Option<Doing> {
+        self.asked_runs.borrow_mut().push(pid);
+        self.runs.get(&pid).copied()
+    }
     fn mark(&self, pid: u32) -> Told {
         self.asked.borrow_mut().push(pid);
         self.marks.get(&pid).copied().unwrap_or(Told::Unmarked)
@@ -57,11 +63,12 @@ struct Scene {
     /// Plyloft's own part and the unplaced one, at the last look.
     apart: (Look, Look),
     before: Option<HashSet<u32>>,
+    watched: bool,
 }
 
 impl Scene {
     fn new() -> Self {
-        let mut s = Self { fake: Fake::default(), tree: Tree::default(), strays: Strays::default(), apart: Default::default(), before: None };
+        let mut s = Self { fake: Fake::default(), tree: Tree::default(), strays: Strays::default(), apart: Default::default(), before: None, watched: false };
         s.put(10, 1, 10, 10, "plyloft", 1, 0, 0);
         s.put(100, 10, 100, 100, "claude", 5, S, 0);
         s
@@ -85,7 +92,7 @@ impl Scene {
     }
     fn look(&mut self) -> Option<Look> {
         let table = Table::of(self.fake.list());
-        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S, most: 50 * S };
+        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S, most: 50 * S, watched: self.watched };
         let mut claimed = HashSet::new();
         self.strays.sort(&around);
         let marked = self.strays.marked(session_mark::of("it"));
@@ -111,6 +118,32 @@ fn the_first_look_counts_nothing_and_the_next_only_what_is_new() {
     assert_eq!(look.memory, 300);
     let python = look.programs.iter().find(|p| p.name == "Python").unwrap();
     assert_eq!((python.work, python.memory), (3 * S, 100));
+}
+
+/// Arguments are asked only of a language's program that computes, and not
+/// for ever.
+#[test]
+fn what_a_session_does_is_said_by_what_computes() {
+    let mut s = Scene::new();
+    for (pid, name) in [(101, "node"), (102, "rustc"), (103, "node"), (104, "node"), (105, "mystery")] {
+        s.put(pid, 100, 100, 100, name, 6, 0, 0);
+    }
+    s.fake.runs.insert(101, Doing::Testing);
+    assert_eq!(s.look().unwrap().doing, []);
+    s.used(101, S, 0);
+    assert_eq!((s.look().unwrap().doing, s.fake.asked_runs.borrow().len()), (vec![], 0), "nobody reads the figures");
+    s.watched = true;
+    for _ in 0..5 {
+        for pid in [101, 102, 104, 105] {
+            s.used(pid, S, 0);
+        }
+        s.used(103, S / 100, 0);
+        let mut doing = s.look().unwrap().doing;
+        doing.sort();
+        assert_eq!(doing, [(Doing::Building, S), (Doing::Testing, S)]);
+    }
+    let asked = |pid| s.fake.asked_runs.borrow().iter().filter(|p| **p == pid).count();
+    assert_eq!((asked(101), asked(102), asked(103), asked(104), asked(105)), (1, 0, 0, usize::from(ASKS), 0));
 }
 
 #[test]
@@ -449,7 +482,7 @@ fn real_short_lived_and_detached_processes_are_counted() {
     let mut tree = Tree::default();
     let mut look = |before: Option<&HashSet<u32>>, tree: &mut Tree| {
         let table = Table::of(system.list());
-        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX };
+        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX, watched: false };
         let look = tree.look(root, &[], &around, &mut HashSet::new());
         (look, table.pids())
     };
@@ -509,7 +542,7 @@ fn a_real_server_left_behind_is_known_by_its_mark() {
     let (mut tree, mut strays) = (Tree::default(), Strays::default());
     let left = loop {
         let table = Table::of(system.list());
-        let around = Around { system: &system, table: &table, before: None, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX };
+        let around = Around { system: &system, table: &table, before: None, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX, watched: false };
         strays.sort(&around);
         let marked = strays.marked(session_mark::of(&id));
         let above_one = marked.iter().any(|pid| table.children.contains_key(pid));

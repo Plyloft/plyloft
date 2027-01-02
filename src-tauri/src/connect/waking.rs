@@ -283,7 +283,7 @@ impl Room {
     /// Every chat something waits for, the longest wait first, one item each.
     /// Whether its prompt is free is for the window to see, so one that isn't
     /// never stands for the others.
-    fn wake_next(&self, t: i64) -> Vec<Next> {
+    pub(super) fn wake_next(&self, t: i64) -> Vec<Next> {
         let mut all: Vec<Next> = vec![];
         for item in self.items.iter().rev() {
             let Some((lead, to)) = self.waits_for(item, t) else { continue };

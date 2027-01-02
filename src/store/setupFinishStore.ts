@@ -9,6 +9,8 @@ import {
   requiredItems,
   setupFactsFrom,
   setupWorkspaceCount,
+  wallFinishRow,
+  type WallFinishView,
   type FinishRowView,
   type RequiredId,
   type RequiredItemView,
@@ -16,6 +18,7 @@ import {
   type SetupStepView,
 } from "../lib/setupSteps";
 import { useDoctor } from "./doctorStore";
+import { wallOn } from "../lib/settingsShape";
 import { useSettings } from "./settingsStore";
 import { useSetup } from "./setupStore";
 import { useWorkMode } from "./workModeStore";
@@ -154,6 +157,8 @@ export interface SetupRequiredView {
   items: RequiredItemView[];
   /** The Finish row, when it is drawn (null while Setup is open). */
   finish: FinishRowView | null;
+  /** With the Wall on, in its place. */
+  wallFinish: WallFinishView | null;
 }
 
 /** The required set as the stores say it now. Pure over the stores; the
@@ -191,12 +196,15 @@ export function useSetupRequired(): SetupRequiredView {
     programFolders,
     aiProgramFolders: programFolders ? aiCause : undefined,
   };
+  const items = requiredItems(facts, words);
+  const wall = wallOn(settings);
   return {
     facts,
     steps: deriveSteps(facts, skipped),
     missing: missingRequired(facts),
-    items: requiredItems(facts, words),
-    finish: finishRow(facts, skipped, setupOpen, words, settings.onboarding?.currentStep),
+    items,
+    finish: wall ? null : finishRow(facts, skipped, setupOpen, words, settings.onboarding?.currentStep),
+    wallFinish: wall ? wallFinishRow(facts, items, setupOpen) : null,
   };
 }
 

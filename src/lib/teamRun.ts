@@ -66,6 +66,22 @@ export function seenOf(tile: Pick<Tile, "status" | "pendingClose" | "startFailed
 export const slotIn = (state: ConnectState, run: string, slot: string): RunSlot | null =>
   state.run?.id === run ? state.run.slots.find((s) => s.slot === slot) ?? null : null;
 
+type Named = { ptyId: string | null; wantedPty?: string | null; label: string; labelSource?: "auto" | "user" };
+/** What the person called the chats of these terminals. A title made from what
+ *  was said in one is not a name. */
+export const namesGiven = (tiles: readonly Named[]): [pty: string, name: string][] =>
+  tiles.flatMap((t) => {
+    const pty = t.ptyId ?? t.wantedPty;
+    return pty && t.labelSource === "user" && t.label.trim() ? [[pty, t.label.trim()] as [string, string]] : [];
+  });
+/** With those names on the team's places, for whoever says them. */
+export function withNames(state: ConnectState, names: readonly (readonly [string, string])[]): ConnectState {
+  if (!state.run || !names.length) return state;
+  const of = new Map(names);
+  const ptyOf = (s: RunSlot) => s.pty ?? state.nodes.find((p) => p.id === s.chat)?.pty ?? "";
+  return { ...state, run: { ...state.run, slots: state.run.slots.map((s) => { const called = of.get(ptyOf(s)); return called ? { ...s, called } : s; }) } };
+}
+
 /** With the places whose terminal has no tile marked, for every list. */
 export function withHidden(state: ConnectState, hidden: readonly string[]): ConnectState {
   if (!state.run || !hidden.length) return state;

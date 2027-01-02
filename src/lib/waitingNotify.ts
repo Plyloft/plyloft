@@ -31,6 +31,7 @@
  * Pure: the tracker is a value, so `waitingNotify.test.ts` runs under node.
  */
 import type { Readiness } from "./tileHeaderStatus.ts";
+import type { TurnOver } from "./turnOver.ts";
 import { askedTitle, finishedTitle, ptyTurnEpisode } from "./needsYou.ts";
 
 /** A session that finishes turn after turn is told about at most once in
@@ -57,6 +58,7 @@ export type TurnTileInput = {
   startedAt: number;
   readiness?: Readiness;
   submittedAt?: number;
+  turnOver?: TurnOver;
   sessionIdleSince?: number;
   sessionApprovalPending?: boolean;
   sessionTurnStartedAt?: number;

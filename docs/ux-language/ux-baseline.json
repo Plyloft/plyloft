@@ -13,6 +13,7 @@
     "src/lib/repositoryPage.ts": 4,
     "src/lib/settingsFields.ts": 1,
     "src/lib/settingsIndex.ts": 2,
+    "src/lib/wallSettings.ts": 2,
     "src/lib/teamLibraryRecovery.ts": 1,
     "src/lib/tutorial/manifest.ts": 1
   },

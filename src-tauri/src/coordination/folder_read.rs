@@ -6,6 +6,7 @@
 //! A Claude or Codex tile has it read ahead ([`Ahead`]) in its own check,
 //! which the window doesn't wait on. A shell tile has no check: only the limit.
 
+use crate::copy_git::GitArgs as _;
 use super::{folder_project, git_answer, git_project, project_folder, ProjectContext, SpawnProject};
 use crate::worktrees::{run_bounded_output_under, BoundedFailure, FetchRegistry};
 use std::collections::HashMap;
@@ -56,8 +57,8 @@ fn read_with(workspace_id: &str, cwd: &Path, git: Option<String>, limit: Option<
         let _ = tell.send(Said::Folder(folder.clone()));
         let late = std::cell::Cell::new(false);
         let ask = |args: &[&str]| {
-            let mut command = crate::platform::new_command(git.as_deref()?);
-            command.arg("-C").arg(&folder).args(args);
+            let mut command = crate::platform::git_command_by(git.as_deref()?, &folder);
+            command.git_args(args);
             // Out of time already: not started only to be killed.
             if late.get() || left().is_zero() {
                 late.set(true);

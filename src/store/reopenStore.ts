@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { terminalReopenDismiss, terminalReopenOffers, type TerminalSession } from "../ipc";
+import { closePaused } from "./pausedStore";
 import { tilesInGridOrder, useTiles } from "./tileStore";
 
 /**
@@ -125,7 +126,11 @@ function clearStarted(tiles: Pick<TilesState, "byWorkspace">): void {
     for (const [row] of settled) rows.delete(row);
     if (rows.size === 0) opening.delete(workspaceId);
     const gone = settled.filter(([, id]) => !all.has(id) || all.get(id)?.ptyId != null).map(([row]) => row);
-    if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
+    if (gone.length === 0) continue;
+    void terminalReopenDismiss(workspaceId, gone).catch(() => {});
+    // Its chat went on here, maybe in a conversation the record didn't know,
+    // or was closed: not a paused one either.
+    void closePaused(workspaceId, gone).catch(() => {});
   }
 }
 

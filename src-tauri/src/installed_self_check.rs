@@ -2160,9 +2160,17 @@ mod tests {
         let outcome = include_str!("../../src/components/OutcomeScreen.tsx");
         let ship = include_str!("../../src/components/CardShipStep.tsx");
 
+        // 1.193.0: through `SimpleNow`, which draws the Wall's own top of the
+        // page, or that host as it is when the card has no tile.
+        let now = include_str!("../../src/components/cardSimple/SimpleNow.tsx");
         assert!(
-            card.contains("<CardStateHeader"),
+            card.matches("<SimpleNow").count() == 1 && now.contains("if (!tile) return <CardStateHeader ref={ref} {...now} />;"),
             "the card lifecycle must render the shared state/action host"
+        );
+        assert_eq!(
+            now.matches("data-ply-primary-action-id").count(),
+            1,
+            "the Wall's top of the page must expose exactly one primary-action control"
         );
         // 1.175.0 F8: an error that leads Now relabels the same control
         // (`{ ...primaryData, … "data-ply-primary-action-id": lead.id }`):

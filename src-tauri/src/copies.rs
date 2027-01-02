@@ -578,7 +578,7 @@ fn take_back(cwd: &Path, path: &Path, branch: &str) {
     if let Some(p) = path.to_str() {
         let _ = crate::git::capture(cwd, &["worktree", "remove", "--force", p]);
     }
-    let _ = crate::git::capture(cwd, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(cwd, path);
     let _ = crate::git::capture(cwd, &["branch", "-D", branch]);
 }
 
@@ -689,6 +689,16 @@ pub struct CopyView {
     /// A3: commits on the copy's branch since its base that exist nowhere
     /// else (on no remote) — what *Throw away* asks about.
     pub saved: usize,
+    /// Files with changes no commit has, untracked ones included: *Throw
+    /// away* asks about them too. Not what git ignores (`.env`), which the
+    /// Trash keeps with the rest. None: git couldn't say.
+    pub unsaved: Option<usize>,
+}
+
+/// The files of `path`'s checkout that no commit has as they are now.
+pub fn unsaved_files(path: &Path) -> Option<usize> {
+    let now = changed_files(path, "HEAD");
+    (!now.unreadable).then_some(now.count)
 }
 
 /// The commits of `path`'s checkout since `base` that no remote has.
@@ -738,7 +748,8 @@ pub fn list(
                     };
                     let terminals = if present { terminals_in(&path) } else { 0 };
                     let saved = if present { saved_commits(&path, &copy.base_commit) } else { 0 };
-                    Some(CopyView { copy, changed, terminals, present, restorable: false, saved })
+                    let unsaved = if present { unsaved_files(&path) } else { Some(0) };
+                    Some(CopyView { copy, changed, terminals, present, restorable: false, saved, unsaved })
                 }
                 CopyState::Trashed => {
                     let restorable = copy.trash_entry.as_deref().is_some_and(|e| Path::new(e).is_dir())
@@ -750,6 +761,7 @@ pub fn list(
                         present: false,
                         restorable: true,
                         saved: 0,
+                        unsaved: Some(0),
                     })
                 }
                 CopyState::Other(_) => None,
@@ -1010,10 +1022,11 @@ pub fn save_changes(path: &Path, message: &str) -> Result<bool, String> {
     if status.trim().is_empty() {
         return Ok(false);
     }
+    crate::copy_git::own_branch(path)?;
     let put_back = || {
         let _ = crate::git::capture_configured_bounded(path, &[], &["reset", "-q"], SAVE_TIMEOUT);
     };
-    if let Err(e) = crate::git::capture_configured_bounded(path, &[], &["add", "-A"], SAVE_TIMEOUT) {
+    if let Err(e) = crate::copy_git::add_all(path, None, SAVE_TIMEOUT) {
         put_back();
         return Err(format!("{SAVE_FAILED} {e}"));
     }
@@ -1412,7 +1425,7 @@ pub fn ensure_copy<R: tauri::Runtime>(
         spawn_setup(app, workspace_id, dir, cwd, settings, entry.clone(), in_flight);
     }
     let present = Path::new(&entry.path).is_dir();
-    Ok(CopyView { copy: entry, changed: ChangedFiles::default(), terminals: 0, present, restorable: false, saved: 0 })
+    Ok(CopyView { copy: entry, changed: ChangedFiles::default(), terminals: 0, present, restorable: false, saved: 0, unsaved: Some(0) })
 }
 
 /// Run a staged setup on a thread of its own (`prepare`), holding its

@@ -13,6 +13,11 @@ export function notificationsAllowed(): boolean {
   return cached === "allowed";
 }
 
+/** macOS was never asked. Windows always answers otherwise. */
+export function notificationsNotAsked(): boolean {
+  return cached === "not-asked";
+}
+
 export function setNotificationAccessCache(access: NotificationAccess | null): void {
   cached = access;
 }

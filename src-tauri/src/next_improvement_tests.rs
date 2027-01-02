@@ -8,9 +8,8 @@ use std::path::Path;
 use tempfile::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();
@@ -71,9 +70,8 @@ impl Fixture {
     }
 
     fn on_origin(&self, path: &str) -> Option<String> {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(self.path("origin.git"))
             .args(["show", &format!("main:{path}")])
-            .current_dir(self.path("origin.git"))
             .output()
             .unwrap();
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())

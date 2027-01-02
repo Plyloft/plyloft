@@ -9,6 +9,8 @@ import {
   BRIEF_SETUP_CHANGE_LABEL,
   BRIEF_SETUP_CHANGE_TITLE,
 } from "../lib/briefSetup";
+import { useSteady } from "../hooks/useSteady";
+import { noCorrection } from "../lib/noCorrection";
 
 /**
  * 1.172.0 (C1; CP-12, CF B4): under What you want on a card not built yet —
@@ -86,9 +88,10 @@ export function BriefPlan({
   const [editing, setEditing] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const headingId = useId();
+  const open = useSteady(editing);
   useEffect(() => {
-    if (editing) field.current?.focus();
-  }, [editing]);
+    if (open) field.current?.focus();
+  }, [open]);
   useEffect(() => {
     if (locked || readOnly) setEditing(false);
   }, [locked, readOnly]);
@@ -104,7 +107,7 @@ export function BriefPlan({
             · edited by you
           </span>
         )}
-        {canEdit && !editing && (
+        {canEdit && !open && (
           <>
             <span className="ux-card-field-note" aria-hidden="true">
               ·
@@ -115,9 +118,11 @@ export function BriefPlan({
           </>
         )}
       </div>
-      {editing ? (
+      {open ? (
         <textarea
+          {...noCorrection}
           ref={field}
+          onFocus={() => setEditing(true)}
           className="ux-card-textarea ux-card-textarea--mono"
           aria-labelledby={headingId}
           rows={8}
@@ -165,6 +170,7 @@ export function BriefMoreDetail({
         {BRIEF_MORE_DETAIL_LABEL}
       </h3>
       <textarea
+        {...noCorrection}
         className="ux-card-textarea"
         aria-labelledby={headingId}
         rows={3}

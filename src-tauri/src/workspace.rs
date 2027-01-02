@@ -262,6 +262,23 @@ pub struct Workspace {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub area_notice_dismissed: bool,
+    /// The person archived this project then (ms): it is in no list, says
+    /// nothing and does nothing by itself (`workspace_archive`), while its
+    /// folder, chats, cards and copies stay where they are. In the same array
+    /// as the others on purpose: a Plyloft from before it reads the project as
+    /// an open one, and nothing is lost. Left out of the file while open.
+    #[serde(rename = "archivedAt", default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
+    /// Where the person put this project on Projects (the Wall), from 0, and
+    /// when. Absent: it goes with the others. Personal to this computer.
+    #[serde(rename = "projectsPlace", default, skip_serializing_if = "Option::is_none")]
+    pub projects_place: Option<ProjectsPlace>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectsPlace {
+    pub place: u32,
+    pub at: i64,
 }
 
 /// G1: the ways a workspace's Ship it can be set to ship (`Workspace::ship_via`).
@@ -460,6 +477,11 @@ pub struct WorkspacesFile {
     pub active_workspace_id: Option<String>,
 }
 
+/// The project opened last.
+fn latest(open: &[Workspace]) -> Option<String> {
+    open.iter().max_by_key(|w| w.last_opened_at).map(|w| w.id.clone())
+}
+
 pub struct WorkspaceStore {
     pub config_dir: PathBuf,
     state: Mutex<WorkspacesFile>,
@@ -494,6 +516,7 @@ impl WorkspaceStore {
         fs::create_dir_all(&config_dir).map_err(|e| format!("create_dir_all: {e}"))?;
         let (state, trouble) = Self::load(&config_dir.join(WORKSPACES_FILE))?;
         remember_review_slugs(&state);
+        crate::workspace_archive::at_launch(&state);
         Ok(Self {
             config_dir,
             state: Mutex::new(state),
@@ -722,8 +745,71 @@ impl WorkspaceStore {
         crate::atomic::write_atomic_json(&self.config_dir.join(WORKSPACES_FILE), &file)
     }
 
+    /// The open projects. An archived one isn't here, so whatever goes through
+    /// the projects, or looks one up, leaves it alone. Who would take a missing
+    /// one for a deleted one asks [`Self::everything`].
     pub fn snapshot(&self) -> WorkspacesFile {
+        let mut file = self.everything();
+        let mut active_left = false;
+        file.workspaces.retain(|w| {
+            active_left |= w.archived_at.is_some() && file.active_workspace_id.as_ref() == Some(&w.id);
+            w.archived_at.is_none()
+        });
+        if active_left {
+            file.active_workspace_id = latest(&file.workspaces);
+        }
+        file
+    }
+
+    /// Every project, the archived ones too.
+    pub fn everything(&self) -> WorkspacesFile {
         self.state.lock().clone()
+    }
+
+    /// The archived ones, the last one archived first.
+    pub fn archived(&self) -> Vec<Workspace> {
+        let mut its: Vec<_> = self.everything().workspaces.into_iter().filter(|w| w.archived_at.is_some()).collect();
+        its.sort_by_key(|w| std::cmp::Reverse(w.archived_at));
+        its
+    }
+
+    /// Puts projects where the person moved them on Projects, or (`None`) back
+    /// with the others: all in one write. One deleted meanwhile is left out.
+    /// Refused when it can't be saved: they stay as they were, here too.
+    pub fn set_projects_places(&self, places: &std::collections::BTreeMap<String, Option<ProjectsPlace>>) -> Result<(), String> {
+        let put = |places: &std::collections::BTreeMap<String, Option<ProjectsPlace>>| {
+            let mut before = std::collections::BTreeMap::new();
+            for ws in &mut self.state.lock().workspaces {
+                if let Some(its) = places.get(&ws.id).filter(|its| **its != ws.projects_place) {
+                    before.insert(ws.id.clone(), std::mem::replace(&mut ws.projects_place, *its));
+                }
+            }
+            before
+        };
+        let before = put(places);
+        if before.is_empty() {
+            return Ok(());
+        }
+        self.save_atomic().inspect_err(|_| {
+            put(&before);
+        })
+    }
+
+    /// Archives the project, or brings it back as it was. Refused when it
+    /// can't be saved: it stays as it is, here too.
+    pub fn set_archived(&self, id: &str, at: Option<i64>) -> Result<(), String> {
+        let before = {
+            let mut state = self.state.lock();
+            let ws = state.workspaces.iter_mut().find(|w| w.id == id).ok_or("workspace not found")?;
+            std::mem::replace(&mut ws.archived_at, at)
+        };
+        if let Err(error) = self.save_atomic() {
+            if let Some(ws) = self.state.lock().workspaces.iter_mut().find(|w| w.id == id) {
+                ws.archived_at = before;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn create(&self, name: String, cwd: String) -> Result<Workspace, String> {
@@ -809,6 +895,8 @@ impl WorkspaceStore {
             merge_methods: Default::default(),
             default_area: None,
             area_notice_dismissed: false,
+            archived_at: None,
+            projects_place: None,
         };
         {
             let mut state = self.state.lock();
@@ -840,7 +928,7 @@ impl WorkspaceStore {
             let mut state = self.state.lock();
             state.workspaces.retain(|w| w.id != id);
             if state.active_workspace_id.as_deref() == Some(id) {
-                state.active_workspace_id = state.workspaces.first().map(|w| w.id.clone());
+                state.active_workspace_id = state.workspaces.iter().find(|w| w.archived_at.is_none()).map(|w| w.id.clone());
             }
         }
         self.save_atomic()?;
@@ -857,7 +945,7 @@ impl WorkspaceStore {
     pub fn set_active(&self, id: &str) -> Result<(), String> {
         {
             let mut state = self.state.lock();
-            if !state.workspaces.iter().any(|w| w.id == id) {
+            if !state.workspaces.iter().any(|w| w.id == id && w.archived_at.is_none()) {
                 return Err("workspace not found".into());
             }
             state.active_workspace_id = Some(id.to_string());
@@ -892,6 +980,10 @@ impl WorkspaceStore {
                 .map(|w| w.id.clone())
         };
         if let Some(id) = existing_id {
+            // Asked for by the person: archived, it is back.
+            if self.archived().iter().any(|w| w.id == id) {
+                crate::workspace_archive::bring_back(self, &id)?;
+            }
             self.set_active(&id)?;
             let state = self.state.lock();
             let ws = state
@@ -975,6 +1067,8 @@ impl WorkspaceStore {
             merge_methods: Default::default(),
             default_area: None,
             area_notice_dismissed: false,
+            archived_at: None,
+            projects_place: None,
             };
             state.workspaces.push(ws.clone());
             if state.active_workspace_id.is_none() {
@@ -1983,6 +2077,8 @@ mod tests {
             merge_methods: Default::default(),
             default_area: None,
             area_notice_dismissed: false,
+            archived_at: None,
+            projects_place: None,
         };
         let json = serde_json::to_string(&ws).unwrap();
         assert!(json.contains("\"accentColor\":\"#7c3aed\""));
@@ -2006,6 +2102,35 @@ mod tests {
         let ws: Workspace = serde_json::from_str(json).unwrap();
         assert_eq!(ws.github_owner_repo, None);
         assert_eq!(ws.kanban_sync_mode, KanbanSyncMode::Local);
+    }
+
+    #[test]
+    fn a_list_from_before_the_projects_places_loads_and_a_moved_one_is_kept() {
+        // Tier 2 schema-migration: no `projectsPlace` in the file.
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = |id: &str| serde_json::json!({ "id": id, "name": id, "cwd": format!("/tmp/{id}"), "createdAt": 1, "lastOpenedAt": 1 });
+        std::fs::write(
+            tmp.path().join(WORKSPACES_FILE),
+            serde_json::json!({ "version": 1, "workspaces": [ws("a"), ws("b")], "activeWorkspaceId": "a" }).to_string(),
+        )
+        .unwrap();
+        let store = WorkspaceStore::new(tmp.path().to_path_buf()).unwrap();
+        let of = |store: &WorkspaceStore| store.snapshot().workspaces.iter().map(|w| (w.id.clone(), w.projects_place)).collect::<Vec<_>>();
+        assert_eq!(of(&store), [("a".into(), None), ("b".into(), None)]);
+        let on_disk = || std::fs::read_to_string(tmp.path().join(WORKSPACES_FILE)).unwrap();
+
+        let here = ProjectsPlace { place: 0, at: 7 };
+        let change = |its: Option<ProjectsPlace>| [("b".to_string(), its), ("gone".to_string(), its)].into();
+        store.set_projects_places(&change(Some(here))).unwrap();
+        assert!(on_disk().contains("projectsPlace"));
+        let again = WorkspaceStore::new(tmp.path().to_path_buf()).unwrap();
+        assert_eq!(of(&again), [("a".into(), None), ("b".into(), Some(here))]);
+        // Archived and brought back, it is where it was.
+        again.set_archived("b", Some(9)).unwrap();
+        again.set_archived("b", None).unwrap();
+        assert_eq!(of(&again)[1].1, Some(here));
+        again.set_projects_places(&change(None)).unwrap();
+        assert!(!on_disk().contains("projectsPlace"));
     }
 
     #[test]

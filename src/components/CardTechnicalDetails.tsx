@@ -18,6 +18,8 @@ import { rawError } from "../lib/cardPage";
 import { sessionPermissionsWords } from "../lib/builderPermissions";
 import { shipTargetOf } from "../lib/deliveryStage";
 import { usedModelWords } from "../lib/cardModels";
+import { reviewAccountName } from "../lib/cardAccounts";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 
 export const OPEN_WORKTREE_TERMINAL_LABEL = "Open a terminal in the card's copy";
 
@@ -43,6 +45,7 @@ export function CardTechnicalDetails({
    *  itself, said here only. */
   reviewNote?: string | null;
 }) {
+  const reviewAccount = reviewAccountName(useClaudeAccountRows(), card.builder?.review);
   const base = card.worktreeBase ? describeWorktreeBase(card.worktreeBase) : null;
   const snapshots = card.builder ? uniqueSnapshots(card.builder.snapshots) : [];
   const path = card.worktreePath ?? null;
@@ -134,6 +137,7 @@ export function CardTechnicalDetails({
   if (card.builder) rows.push({ label: "Builder model", value: <code className="ux-card-mono">{usedModelWords(card.builder.model)}</code> });
   if (card.builder?.review && card.builder.review.status !== "skipped") {
     rows.push({ label: "Reviewer model", value: <code className="ux-card-mono">{usedModelWords(card.builder.review.model)}</code> });
+    if (reviewAccount) rows.push({ label: "Reviewer account", value: reviewAccount });
   }
   if (reviewNote) rows.push({ label: "The review", value: <span data-ply-owed-verdict-note="">{reviewNote}</span> });
   const chosen = card.builder ? sessionPermissionsWords(card.builder.permissions, card.builder.vendor) : null;

@@ -155,9 +155,8 @@ export function askedOnCard(detail: string | null, asks: string, question: strin
   return `${lead}: “${question}”`;
 }
 
-/** The question the AI's screen asks, or null when it can't be read surely. */
-export function screenQuestion(vendor: string, screen: readonly string[]): string | null {
-  if (vendor !== "claude" && vendor !== "codex") return null;
+/** The rows with a question's choices in view, and where the first one is. */
+function choicesInView(vendor: "claude" | "codex", screen: readonly string[]): { rows: string[]; first: number } | null {
   const tail = settledTail(screen, 20).join("\n");
   // On a narrow tile the words the decision matcher reads wrap: the menu
   // itself is enough then, as the tile's "a menu is open" reads it.
@@ -168,7 +167,72 @@ export function screenQuestion(vendor: string, screen: readonly string[]): strin
   while (marked >= 0 && !inner(rows[marked]).startsWith(chevron)) marked--;
   let first = marked;
   while (first >= 0 && first >= marked - FIRST_CHOICE_ABOVE && !FIRST_CHOICE.test(inner(rows[first]))) first--;
-  if (first < 0 || !FIRST_CHOICE.test(inner(rows[first]))) return null;
+  return first < 0 || !FIRST_CHOICE.test(inner(rows[first])) ? null : { rows, first };
+}
+
+/** The question the AI's screen asks, or null when it can't be read surely. */
+export function screenQuestion(vendor: string, screen: readonly string[]): string | null {
+  if (vendor !== "claude" && vendor !== "codex") return null;
+  const at = choicesInView(vendor, screen);
+  if (!at) return null;
+  const { rows, first } = at;
   const text = vendor === "codex" ? codexQuestion(rows, first) : claudeQuestion(rows, first);
   return text ? plainQuestion(text) : null;
+}
+
+export type Permission = { does: "run" | "change" | "create" | "overwrite"; what: string };
+const CLAUDE_PERMISSION = /^do you want to (?:proceed|(make this edit to|create|overwrite) (.+))\?$/i;
+const SOLID = /^\s*[╭┌]?[─━]{8,}/;
+/** What Claude draws over and under a command, or a change to a file. */
+const DASHED = /^\s*[╌╍┄┅]{8,}\s*$/;
+
+/** What the AI on this screen asks to run or to write: only when that is
+ *  exactly one row, as it is written. A second row can be the rest of it or
+ *  what the AI says of it, and only colour tells them apart. "own": a question
+ *  of the AI's own, no permission. Null: can't be told. */
+export function permissionAsked(vendor: string, screen: readonly string[]): Permission | "own" | null {
+  if (vendor === "claude") return claudePermission(settledTail(screen, 80));
+  const at = vendor === "codex" ? choicesInView("codex", screen) : null;
+  return at && whole("run", /^would you like to run [^?]*\? · \$ (.+)$/is.exec(codexQuestion(at.rows, at.first) ?? "")?.[1]);
+}
+
+/** The first choices right under the question, and nothing after them but the
+ *  person's box: one further up is over. A draft leaves none marked, and the
+ *  marked one can be without its number. */
+function asksNow(below: readonly string[]): boolean {
+  const end = below.findIndex((r) => SOLID.test(r));
+  const choices = (end < 0 ? below : below.slice(0, end)).map(inner).filter(Boolean);
+  if (!/^(?:❯\s*)?(?:1\.\s*)?Yes\b/.test(choices[0] ?? "") || !choices.some((r) => /^(?:❯\s*)?(?:\d\.\s*)?No\b/.test(r)) || choices.some((r) => /^[⏺●]/.test(r))) return false;
+  const box = end < 0 ? [] : below.slice(end + 1).filter((r) => inner(r) !== "");
+  return box.length === 0 || /^\s*❯/.test(box[0]);
+}
+
+function claudePermission(rows: readonly string[]): Permission | "own" | null {
+  let end = rows.length - 1;
+  while (end >= 0 && !CLAUDE_PERMISSION.test(inner(rows[end]))) end--;
+  let top = end - 1;
+  while (top >= 0 && !SOLID.test(rows[top])) top--;
+  if (end < 0 || top < 0 || !asksNow(rows.slice(end + 1))) return null;
+  const head = rows.slice(top + 1, end);
+  if (head.some((r) => TOPIC.test(inner(r)))) return "own";
+  const [, verb, name] = CLAUDE_PERMISSION.exec(inner(rows[end]))!;
+  const title = head.findIndex((r) => inner(r) !== "");
+  const dashes = head.flatMap((r, i) => (DASHED.test(r) ? [i] : []));
+  if (name) {
+    // The question has the file's bare name: its folder is under the title.
+    const [path, ...more] = untilBlank(head, title + 1, dashes[0] ?? head.length).split("\n");
+    if (title < 0 || more.length || !path || (path !== name && !path.endsWith(`/${name}`) && !path.endsWith(`\\${name}`))) return null;
+    return whole(/^make/i.test(verb) ? "change" : (verb.toLowerCase() as "create" | "overwrite"), path);
+  }
+  if (title < 0 || !/^\S+ command(?:$|\s+·|\s{2,})/i.test(inner(head[title]))) return null;
+  // Between its two rules it is the command and nothing else. Without them
+  // it is under an empty row, and must be all there is.
+  if (dashes.length !== 2 && (dashes.length > 0 || inner(head[title + 1] ?? "") !== "")) return null;
+  const its = (dashes.length ? head.slice(dashes[0] + 1, dashes[1]) : head.slice(title + 1)).map(inner).filter(Boolean);
+  return its.length === 1 ? whole("run", its[0]) : null;
+}
+
+/** Nothing in it cut, masked or on a second row (`maskedText` gives one line). */
+function whole(does: Permission["does"], what: string | undefined): Permission | null {
+  return what && !what.includes("…") && maskedText(what) === what ? { does, what } : null;
 }

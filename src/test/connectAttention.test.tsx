@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectRows, currentConnectRows, useConnectAttention, CONNECT_DELAY } from "../store/connectAttention";
+import { cardLineRow, connectReminders, withoutSaidLine, connectRows, currentConnectRows, useConnectAttention, CONNECT_DELAY } from "../store/connectAttention";
 import { attentionCounts, waitingWords } from "../lib/needsYou";
 import { useSettings } from "../store/settingsStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { createWaitingNotifier } from "../store/waitingNotifier";
 import { gatedNotify } from "../store/notifyGate";
-import type { Item } from "../lib/connectIpc";
+import type { Item, TeamRun } from "../lib/connectIpc";
 
 vi.mock("../store/notifyGate", () => ({ gatedNotify: vi.fn() }));
 
@@ -60,6 +60,17 @@ describe("Connect attention", () => {
     }
     useSettings.setState({settings:s});
   });
+});
+
+it("a team that was over before Plyloft was closed keeps its row, and is not announced again", () => {
+  const slot = { slot: "s", provider: "Claude", part: "lead", state: "on", chat: "a", pty: "p" };
+  const run = { id: "r", state: "on", why: null, ready: true, look: [], after: [], slots: [slot], checks: true } as unknown as TeamRun;
+  const of = (r: TeamRun) => connectRows("lab", [], peers, 0, new Set(), [], [], undefined, r);
+  const shut = { ...run, state: "finished", slots: [{ ...slot, state: "toOpen", chat: null, pty: null }] } as TeamRun;
+  expect(of(shut).map((x) => x.connect.label)).toEqual(of(run).map((x) => x.connect.label));
+  expect(of(shut)).toHaveLength(1);
+  const away = (r: TeamRun) => connectReminders()(of(r), CONNECT_DELAY + 1, null).size;
+  expect([away(run), away(shut)]).toEqual([1, 0]);
 });
 
 it("routes another workspace's sidebar exchange to Connect without expanding or typing into a tile", async () => {
@@ -138,4 +149,13 @@ it("counts a decision newer than the paused sidebar clock, once, and removes it 
     sidebar.unmount();
     publish("lab", []);
   }
+});
+
+it("the cards of a Create and start say their own words, send no reminder of an exchange, and count once with their card", () => {
+  const line = cardLineRow("lab", { words: "Cards: 2 to start", paused: "Paused: the time is over", card: "k" }, 1);
+  expect(waitingWords(line)).toEqual({ title: "Cards: 2 to start", detail: "Paused: the time is over" });
+  expect(connectReminders()([line], 1 + CONNECT_DELAY, null).size).toBe(0);
+  const event = { kind: "verify_failed", group: "needs_you", workspaceId: "lab", cardId: "k", seenEligible: true };
+  expect(withoutSaidLine([line], [], { events: [event] } as never)).toEqual([]);
+  expect(withoutSaidLine([line], [], { events: [{ ...event, cardId: "other" }] } as never)).toEqual([line]);
 });

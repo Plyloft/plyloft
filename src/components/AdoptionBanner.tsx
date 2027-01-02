@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { projectShareable } from "../lib/uxScope";
 import {
   kanbanGithubPushLocal,
@@ -17,6 +17,7 @@ import {
 import {
   adoptionBanner,
   createdIssuesToast,
+  ELSEWHERE_KEEP,
   ELSEWHERE_USE,
   creatingIssuesToast,
   LatestOnly,
@@ -26,6 +27,7 @@ import {
   recordStatus,
   statusFor,
   type AdoptionStatus,
+  type BannerView,
   type StatusBook,
 } from "../lib/adoption";
 import { useKanban } from "../store/kanbanStore";
@@ -58,7 +60,7 @@ import {
 import { WORK_WITH_A_TEAM } from "../lib/settingsNav";
 import { useUi } from "../store/uiStore";
 import { CBtn } from "./ux";
-import { adoptionKind, adoptionSummary, type BoardNoteView } from "../lib/boardNotices";
+import { adoptionKind, adoptionSummary, type BoardNoteView, type NoteChoice, type NoteSaid } from "../lib/boardNotices";
 import { sharesAreasLine } from "../lib/areasPage";
 import { definitionReadKey, pageReadFoundNothing } from "../lib/definitionRefresh";
 import { useDefinitionReads } from "../store/definitionReadStore";
@@ -79,7 +81,8 @@ import { pushErrorToast } from "../lib/errorToast";
  *  status is kept with the workspace it was read for and only the newest
  *  request's answer lands, so a component reused for another workspace never
  *  returns the previous one's status. */
-export function useAdoptionStatus(workspaceId: string | null, solo = false) {
+/** `look`: only to say there is a question (the Wall); the read keeps nothing. */
+export function useAdoptionStatus(workspaceId: string | null, solo = false, look = false) {
   const [book, setBook] = useState<StatusBook>({});
   // C10 round 1: a read that failed has landed too (nothing more will come
   // until the next reload), so a caller waiting on it stops waiting.
@@ -104,7 +107,7 @@ export function useAdoptionStatus(workspaceId: string | null, solo = false) {
         return rest;
       });
     if (afterChange) setChanging((prev) => ({ ...prev, [workspaceId]: true }));
-    workspaceAdoptionStatus(workspaceId, solo)
+    workspaceAdoptionStatus(workspaceId, solo, look)
       .then((status) => {
         // C1 round 2: this very read kept a removed setup for a member who
         // can't push — the backend says so once, whichever hook asked.
@@ -123,7 +126,7 @@ export function useAdoptionStatus(workspaceId: string | null, solo = false) {
           landed();
         }
       });
-  }, [workspaceId, solo]);
+  }, [workspaceId, solo, look]);
   const reload = useCallback(() => read(false), [read]);
 
   useEffect(() => {
@@ -169,8 +172,9 @@ export function useAdoptionStatus(workspaceId: string | null, solo = false) {
  *  here — not shared yet, not solo, a GitHub repository, and the notice
  *  above the Board not waiting for another answer (E6's rule). Reads the
  *  adoption status only while nothing is shared. */
-export function useSetupShareable(workspaceId: string, notShared: boolean) {
-  const solo = useSolo();
+export function useSetupShareable(workspaceId: string, notShared: boolean, alsoAlone = false) {
+  // `alsoAlone` (card 6.4): the Wall's Settings offer it to everybody.
+  const solo = useSolo() && !alsoAlone;
   const { status, reload, settled } = useAdoptionStatus(notShared ? workspaceId : null, solo);
   // Round 1: until the status lands, whether Share is offered isn't known;
   // callers hold the words that depend on it rather than say the wrong one.
@@ -474,15 +478,24 @@ export function AdoptionBanner({
   return <>{useAdoptionNotice(workspaceId, solo)?.body ?? null}</>;
 }
 
+/** `asks`: what it is about; `seen`: to draw with it, where that is recorded. */
+export type AdoptionNote = BoardNoteView & NoteSaid & { asks: BannerView["kind"]; seen: ReactNode };
+
 /**
  * 1.174.0 (A4): the banner as a note for the Board's one slot
  * (BoardNotices) — its automatic steps run whether or not the note is the
  * one shown. A failed board switch is broken; the rest is a setup to decide.
  * Every button bordered: the Board's one filled button is New card
  * (mockups/board.html §1, §8).
+ *
+ * `onWall`: the Wall shows the same note and the same answers. It starts none
+ * of the automatic steps, except the ones a *Move* pressed there asks for, and
+ * its read keeps nothing (`look`).
  */
-export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteView | null {
-  const { status, reload } = useAdoptionStatus(workspaceId, solo);
+export function useAdoptionNotice(workspaceId: string, solo = false, onWall = false): AdoptionNote | null {
+  const { status, reload } = useAdoptionStatus(workspaceId, solo, onWall);
+  // *Move* pressed here, its steps not begun yet.
+  const moved = useRef<string | null>(null);
   const licensed = useTeamAllowed();
   const refreshWorkspaces = useWorkspaces((s) => s.refresh);
   const [busy, setBusy] = useState(false);
@@ -533,6 +546,12 @@ export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteV
     // `status` is this workspace's (useAdoptionStatus), never another's.
     if (!status || solo) return;
     const action = status.action;
+    if (onWall) {
+      // The offer still standing: a read from before the press.
+      if (moved.current !== workspaceId || action.kind === "offerBoard") return;
+      moved.current = null;
+      if (action.kind !== "switchBoard" && action.kind !== "migrateCards") return;
+    }
     if (
       action.kind === "migrateCards" &&
       status.boardRepo &&
@@ -570,7 +589,7 @@ export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteV
     ) {
       void runSwitch(status.boardRepo);
     }
-  }, [status, workspaceId, runSwitch, reload, solo]);
+  }, [status, workspaceId, runSwitch, reload, solo, onWall]);
 
   // T1: an offer to move the board reads as joining when the repository's
   // own definition already says GitHub Issues — this Mac is the one behind.
@@ -623,12 +642,13 @@ export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteV
    *  migration), which runs as it always has. "Keep it" records it, and the
    *  offer is not made again. A board the repository's definition says is
    *  Local is never offered here (R14); Settings › Board moves it. */
-  async function answerOffer(moved: boolean) {
+  async function answerOffer(move: boolean) {
     setBusy(true);
     try {
-      await workspaceAdoptionBoardChoice(workspaceId, moved);
+      await workspaceAdoptionBoardChoice(workspaceId, move);
+      if (move) moved.current = workspaceId;
     } catch (e) {
-      pushErrorToast(moved ? "Couldn't move the board" : "Couldn't remember that", e);
+      pushErrorToast(move ? "Couldn't move the board" : "Couldn't remember that", e);
     } finally {
       setBusy(false);
       reload();
@@ -706,8 +726,59 @@ export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteV
     }
   }
 
+  // Every one bordered, the safe one first where there is one (A4 scene 8, C1
+  // scene 1.6).
+  const choices = ((): (NoteChoice & { id: string })[] => {
+    const one = (id: string, label: string, onClick: () => void) => ({ id, label, onClick, disabled: busy });
+    switch (view.kind) {
+      case "retry":
+        return status?.boardRepo
+          ? [one("retry", busy ? "Switching…" : "Retry", () => {
+              setBusy(true);
+              void runSwitch(status.boardRepo!).finally(() => setBusy(false));
+            })]
+          : [];
+      case "offer":
+        return [
+          one("keep", machineWords(view.keep ?? "Keep it on this Mac"), () => void answerOffer(false)),
+          one("move", busy ? "Moving…" : (view.move ?? ""), () => void answerOffer(true)),
+        ];
+      case "elsewhere":
+        return [
+          one("keep", machineWords(view.keep ?? ELSEWHERE_KEEP), () => void answerElsewhere(false)),
+          ...(view.uses ?? [{ label: view.move ?? ELSEWHERE_USE }]).map((use) =>
+            one(`use:${use.branch ?? ""}`, pressed === `use:${use.branch ?? ""}` ? "Setting up…" : use.label, () => void answerElsewhere(true, use.branch ?? null)),
+          ),
+        ];
+      case "branchGone":
+        return view.move ? [one("move", busy ? "Moving…" : view.move, () => void moveOrChoose(view.moveTo))] : [];
+      case "declined":
+        return [one("again", busy ? "Proposing…" : (view.move ?? PROPOSE_AGAIN), () => void proposeAgain())];
+      case "removed":
+        return [
+          one("keep", machineWords(view.keep ?? KEEP_ON_THIS_MAC), () => void answerRemoved(false)),
+          one("again", pressed === "again" ? "Sharing…" : (view.move ?? SHARE_AGAIN), () => void answerRemoved(true)),
+        ];
+      case "held":
+        return view.team
+          ? [{ id: "team", label: view.team, onClick: () => useUi.getState().openSettingsSection("setup", { row: WORK_WITH_A_TEAM }) }]
+          : [];
+      case "question":
+        return [
+          one("share", busy ? "Sharing…" : "Share", () => void share()),
+          one("decline", machineWords("Not on this Mac"), () => void decline()),
+        ];
+    }
+  })();
+  const seen = view.kind === "declined" ? <DeclinedSeen workspaceId={workspaceId} /> : null;
+
   return {
     ...note,
+    asks: view.kind,
+    title: machineWords(view.title),
+    text: machineWords(view.body),
+    choices,
+    seen,
     body: (
     <div
       className={`adoption-banner adoption-banner--${view.kind}`}
@@ -727,87 +798,14 @@ export function useAdoptionNotice(workspaceId: string, solo = false): BoardNoteV
         <strong>{machineWords(view.title)}</strong>
         <span>{machineWords(view.body)}</span>
       </div>
-      {view.kind === "retry" && status?.boardRepo && (
+      {choices.length > 0 && (
         <div className="adoption-banner-actions">
-          <CBtn
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void runSwitch(status.boardRepo!).finally(() => setBusy(false));
-            }}
-          >
-            {busy ? "Switching…" : "Retry"}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "offer" && (
-        <div className="adoption-banner-actions">
-          {/* A4 (scene 8): keep first, then the move — both bordered. */}
-          <CBtn disabled={busy} onClick={() => void answerOffer(false)}>
-            {machineWords(view.keep ?? "Keep it on this Mac")}
-          </CBtn>
-          <CBtn disabled={busy} onClick={() => void answerOffer(true)}>
-            {busy ? "Moving…" : view.move}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "elsewhere" && (
-        <div className="adoption-banner-actions">
-          <CBtn disabled={busy} onClick={() => void answerElsewhere(false)}>
-            {view.keep ? machineWords(view.keep) : view.keep}
-          </CBtn>
-          {(view.uses ?? [{ label: view.move ?? ELSEWHERE_USE }]).map((use) => (
-            <CBtn
-              key={use.branch ?? ""}
-              disabled={busy}
-              onClick={() => void answerElsewhere(true, use.branch ?? null)}
-            >
-              {pressed === `use:${use.branch ?? ""}` ? "Setting up…" : use.label}
+          {seen}
+          {choices.map((c) => (
+            <CBtn key={c.id} disabled={c.disabled} onClick={c.onClick}>
+              {c.label}
             </CBtn>
           ))}
-        </div>
-      )}
-      {view.kind === "branchGone" && view.move && (
-        <div className="adoption-banner-actions">
-          <CBtn disabled={busy} onClick={() => void moveOrChoose(view.moveTo)}>
-            {busy ? "Moving…" : view.move}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "declined" && (
-        <div className="adoption-banner-actions">
-          <DeclinedSeen workspaceId={workspaceId} />
-          <CBtn disabled={busy} onClick={() => void proposeAgain()}>
-            {busy ? "Proposing…" : (view.move ?? PROPOSE_AGAIN)}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "removed" && (
-        <div className="adoption-banner-actions">
-          {/* C1 (scene 1.6): keep first, then the way back — both bordered. */}
-          <CBtn disabled={busy} onClick={() => void answerRemoved(false)}>
-            {machineWords(view.keep ?? KEEP_ON_THIS_MAC)}
-          </CBtn>
-          <CBtn disabled={busy} onClick={() => void answerRemoved(true)}>
-            {pressed === "again" ? "Sharing…" : (view.move ?? SHARE_AGAIN)}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "held" && view.team && (
-        <div className="adoption-banner-actions">
-          <CBtn onClick={() => useUi.getState().openSettingsSection("setup", { row: WORK_WITH_A_TEAM })}>
-            {view.team}
-          </CBtn>
-        </div>
-      )}
-      {view.kind === "question" && (
-        <div className="adoption-banner-actions">
-          <CBtn disabled={busy} onClick={() => void share()}>
-            {busy ? "Sharing…" : "Share"}
-          </CBtn>
-          <CBtn disabled={busy} onClick={() => void decline()}>
-            {machineWords("Not on this Mac")}
-          </CBtn>
         </div>
       )}
     </div>

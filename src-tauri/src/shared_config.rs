@@ -35,6 +35,7 @@
 //! workspace lock; every publish and Ship's local merge on the same branch
 //! also take [`integration_lock`].
 
+use crate::copy_git::GitArgs as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -406,9 +407,8 @@ pub struct Plumbing {
 
 impl Plumbing {
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = crate::platform::git_command();
-        cmd.args(args)
-            .current_dir(&self.cwd)
+        let mut cmd = crate::platform::git_command(&self.cwd);
+        cmd.git_args(args)
             .env("GIT_TERMINAL_PROMPT", "0");
         cmd
     }
@@ -853,11 +853,10 @@ impl Plumbing {
     /// The commit `branch` ends in on origin right now, `None` when origin has
     /// no such branch (`git ls-remote`, bounded and exit-registered).
     pub(crate) fn remote_tip(&self, branch: &str) -> Result<Option<String>, String> {
-        let mut cmd = crate::platform::git_command();
+        let mut cmd = crate::platform::git_command(&self.cwd);
         // OB-7b: the workspace's chosen GitHub account (scope), helper first.
         crate::github_account::apply_to_network_git(&mut cmd, &self.cwd)?;
         cmd.args(["ls-remote", "--heads", "origin", &format!("refs/heads/{branch}")])
-            .current_dir(&self.cwd)
             .env("GIT_TERMINAL_PROMPT", "0")
             // C4 round 2: its errors are sorted by their words, like a
             // fetch's and a push's: git says them in the one language read.
@@ -985,6 +984,7 @@ impl Gh {
     fn run(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
         let mut cmd = crate::platform::new_command(&self.path);
         // OB-7b: the workspace's chosen GitHub account (scope).
+        crate::copy_git::apply(&mut cmd, cwd);
         crate::github_account::apply_to_gh(&mut cmd)?;
         cmd.args(args)
             .current_dir(cwd)
@@ -1003,6 +1003,7 @@ impl Gh {
         let mut file = tempfile::tempfile().map_err(|e| format!("{label}: {e}"))?;
         file.write_all(body.as_bytes()).and_then(|()| file.rewind()).map_err(|e| format!("{label}: {e}"))?;
         let mut cmd = crate::platform::new_command(&self.path);
+        crate::copy_git::apply(&mut cmd, cwd);
         crate::github_account::apply_to_gh(&mut cmd)?;
         cmd.args(args)
             .current_dir(cwd)
@@ -2600,8 +2601,8 @@ static INTEGRATION_LOCKS: std::sync::LazyLock<std::sync::Mutex<LockMap>> =
 /// same for the root, any subdirectory and every linked worktree. A path
 /// outside git falls back to itself, canonical.
 pub(crate) fn repository_identity(path: &Path) -> PathBuf {
-    let mut cmd = crate::platform::git_command();
-    cmd.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]).current_dir(path);
+    let mut cmd = crate::platform::git_command(path);
+    cmd.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     let common = bounded_git(&mut cmd, None, ANCESTRY_TIMEOUT)
         .ok()
         .filter(|out| out.status.success())

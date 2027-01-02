@@ -459,6 +459,8 @@ for (const abs of files.filter((f) => f.endsWith(".tsx") && !/\.test\.tsx$/.test
 // A stylesheet rule that sizes a button inside a row, whatever its class.
 for (const r of cssRules) {
   if (!/ux-row/.test(r.selector)) continue;
+  // Card 6.4: in the Wall's Settings every row's button alike is a word, with no box around it.
+  if (r.file.endsWith("wallSettings.css")) continue;
   if (!r.selector.split(",").some((s) => /ux-row[\w-]*\b.*(\.cbtn|\.cicon|\bbutton)\b[^\s>+~]*$/.test(s.trim()))) continue;
   if (!CSS_SIZING.test(r.body)) continue;
   hits.push({ file: r.file, line: r.line, kind: "width", what: `${r.selector} sizes a button in a row` });

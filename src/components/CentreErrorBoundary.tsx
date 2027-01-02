@@ -26,20 +26,29 @@ type Props = {
   /** A way out other than "Try again" (a tile's "Close tile"). */
   onAction?: (id: string) => void;
   density?: "page" | "dense";
+  /** What is drawn in its place, with the press that puts it away. Without
+   *  it, the block where the view was. */
+  instead?: (error: Error, close: () => void) => ReactNode;
   children: ReactNode;
 };
-type State = { error: Error | null; key: string | null | undefined };
+/** `closing`: put away by the person and not drawn well since: failing again
+ *  it draws nothing, so nobody is left in front of what can't be closed. */
+type State = { error: Error | null; closing: boolean; key: string | null | undefined };
 
 export class CentreErrorBoundary extends Component<Props, State> {
-  state: State = { error: null, key: this.props.resetKey };
+  state: State = { error: null, closing: false, key: this.props.resetKey };
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
   static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
-    if (props.resetKey !== state.key) return { key: props.resetKey, error: null };
+    if (props.resetKey !== state.key) return { key: props.resetKey, error: null, closing: false };
     return null;
+  }
+
+  componentDidUpdate() {
+    if (this.state.closing && !this.state.error) this.setState({ closing: false });
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
@@ -51,6 +60,12 @@ export class CentreErrorBoundary extends Component<Props, State> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (this.props.instead) {
+      return this.state.closing ? null : this.props.instead(error, () => {
+        this.props.onAction?.("close");
+        this.setState({ error: null, closing: true });
+      });
+    }
     return (
       <div className={this.props.reach === "tile" ? "center-error center-error--tile" : "center-error"}>
         <ErrorBlock

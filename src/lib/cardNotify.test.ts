@@ -60,7 +60,7 @@ function inboxTitle(e: InboxEvent) {
     ev("d", { cardId: null }),
   ];
   assert.deepEqual(cardsToNotify(t, feed(quiet), null, now, name).notify, []);
-  const board = { workspaceId: "ws", mode: "board", cardId: null, expandedTileId: null };
+  const board = { workspaceId: "ws", mode: "board", cardId: null, tileIds: null };
   assert.deepEqual(cardsToNotify(t, feed([ev("e")]), board, now, name).notify, []);
   assert.equal(cardsToNotify(t, feed([ev("e")]), { ...board, mode: "code" }, now, name).notify.length, 1, "another mode: told");
   const two = cardsToNotify(t, feed([ev("f"), ev("g")]), null, now, name);

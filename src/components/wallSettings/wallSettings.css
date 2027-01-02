@@ -1,0 +1,209 @@
+/* Settings while the Wall is on (card 6.4). The rows are the app's own; here
+   they get the Wall's colours and sit in white groups with a 1px line. The
+   app's names are pointed at the Wall's, in here only, as `.wall-sheet` does. */
+.ux-surface.wall-settings {
+  --bg: var(--wall-page);
+  --panel-bg: var(--wall-page);
+  --raised: var(--wall-tile);
+  --fg: var(--wall-ink);
+  --muted: var(--wall-soft);
+  --hover: var(--wall-hover);
+  --selected: var(--wall-chosen);
+  --border: var(--wall-line);
+  --border-strong: var(--wall-line);
+  --claude-accent: var(--wall-main);
+  --on-accent: var(--wall-on-main);
+  --page-knob: var(--wall-on-main);
+  --danger: var(--wall-ink);
+  --radius-group: var(--wall-radius-sheet);
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ── The five pages ───────────────────────────────────────────────────── */
+.wall-settings-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--wall-gap);
+  width: 240px;
+  box-sizing: border-box;
+  padding: var(--wall-gap) var(--wall-side-pad);
+  border-right: 1px solid var(--wall-line);
+  overflow-y: auto;
+}
+/* Under the traffic lights; the window is dragged by it. */
+.wall-settings-titlebar {
+  flex: none;
+  height: 28px;
+  margin-top: calc(-1 * var(--wall-gap));
+}
+.wall-settings-back .wall-act {
+  gap: var(--wall-gap);
+  padding-inline: var(--wall-side-pad);
+}
+.wall-settings-side .ux-field {
+  width: 100%;
+  background: var(--wall-tile);
+}
+.wall-settings-side nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--wall-gap);
+}
+
+/* ── The page ─────────────────────────────────────────────────────────── */
+.wall-settings-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.wall-settings-crumbs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  min-height: var(--wall-bar-h);
+  padding: 0 var(--wall-pad);
+  color: var(--wall-soft);
+}
+.wall-settings-note {
+  width: 100%;
+  max-width: calc(var(--page-column) + 2 * var(--page-space-xl));
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 0 var(--page-space-xl);
+}
+.wall-settings .ux-page-column {
+  padding-top: var(--page-space-sm);
+}
+.wall-settings .ux-page-title,
+.wall-settings .ux-results-heading {
+  margin-top: 0;
+  font-size: var(--type-heading);
+  line-height: var(--type-heading-lh);
+  font-weight: var(--wall-strong);
+}
+.wall-settings :is(.ux-page-lede, .ux-results-lede) {
+  margin-top: var(--page-space-xs);
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+}
+.wall-settings :is(.ux-section, .ux-results-group) {
+  margin-top: var(--page-space-xl);
+}
+.wall-settings .ux-page-header + .ux-group {
+  margin-top: var(--page-space-xl);
+}
+.wall-settings .ux-section-head,
+.wall-settings .ux-results-scope {
+  margin-bottom: var(--wall-gap);
+}
+.wall-settings :is(.ux-section-title, .ux-results-scope) {
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+  font-weight: var(--wall-strong);
+}
+/* Where a row is kept is said once, in the page's own line, and beside a row
+   that differs. */
+.wall-settings :is(.ux-scope-badge, .ux-scope-mark) {
+  display: none;
+}
+
+/* ── Groups and rows ──────────────────────────────────────────────────── */
+.wall-settings :is(.ux-group, .ux-results-list, .ux-danger-zone, .ux-empty) {
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-tile);
+}
+.wall-settings .ux-group:empty {
+  display: none;
+}
+.wall-settings :is(.ux-group, .ux-danger-zone, .ux-empty) > .ux-row {
+  align-items: center;
+  padding: 10px var(--wall-pad);
+}
+.wall-settings .ux-danger-zone-icon {
+  display: none;
+}
+.wall-settings .ux-row-label,
+.wall-settings .ux-result {
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+}
+.wall-settings .ux-row-hint {
+  margin-top: 2px;
+}
+.wall-settings .ux-result {
+  padding: 10px var(--wall-pad);
+}
+/* What a row can do reads as a word, not as a box in a box. The page's one
+   filled button stays filled. */
+.wall-settings .ux-row-side .cbtn:not(.cbtn--accent) {
+  border-color: transparent;
+  background: none;
+  color: var(--wall-ink);
+  font-size: var(--wall-text);
+  font-weight: var(--wall-strong);
+}
+.wall-settings .ux-row-side .cbtn:not(.cbtn--accent, :disabled):hover {
+  text-decoration: underline;
+}
+/* The words of a group end where its fields do. */
+.wall-settings .ux-row-side .cbtn:not(.cbtn--accent) {
+  justify-content: flex-end;
+  padding-inline: 0;
+}
+.wall-settings .ux-row--stacked .ux-row-side .cbtn:not(.cbtn--accent) {
+  justify-content: flex-start;
+}
+/* Off has to be seen on white: a line of the quiet words' grey. */
+.wall-settings .ux-toggle[aria-checked="false"] {
+  border-color: var(--wall-soft);
+}
+.wall-settings .ux-toggle[aria-checked="false"] .ux-toggle-knob {
+  background: var(--wall-soft);
+}
+/* A page of today's inside one of these: its sections keep their own space. */
+.wall-settings .ux-part {
+  margin-top: 0;
+}
+.wall-settings .ux-part-status {
+  margin-top: var(--page-space-lg);
+}
+.wall-settings .ux-part > .ux-group:first-child,
+.wall-settings .ux-part-status + .ux-group {
+  margin-top: var(--page-space-lg);
+}
+.wall-settings .ux-section:has(> .ux-group:empty) {
+  display: none;
+}
+.wall-settings :is(.ux-section-note, .ux-footnote) {
+  margin: var(--wall-gap) 0 0;
+  font-size: var(--type-small);
+  line-height: var(--type-small-lh);
+  color: var(--wall-soft);
+}
+.wall-settings-side .wall-group {
+  margin-bottom: var(--wall-side-gap);
+}
+.wall-settings .cbtn {
+  border-radius: var(--wall-radius);
+}
+/* A word beside a name, not a pill. */
+.wall-settings .cchip {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wall-soft);
+  font-weight: inherit;
+}
+.wall-settings .ux-page-status:empty {
+  display: none;
+}

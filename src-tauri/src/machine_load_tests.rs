@@ -19,7 +19,7 @@ impl Processes for Fake {
         pid
     }
     fn name(&self, pid: u32) -> Option<String> {
-        Some(format!("program {pid}"))
+        Some(if pid == 600 { "rustc".into() } else { format!("program {pid}") })
     }
     fn job(&self, _root: u32) -> Option<(Vec<u32>, u64)> {
         None
@@ -30,6 +30,13 @@ impl Processes for Fake {
     }
     fn ours(&self, pid: u32) -> Option<bool> {
         Some(self.1.contains(&pid))
+    }
+    fn place(&self, pid: u32) -> Option<Place> {
+        match pid {
+            700..=799 => Some(Place::App("Browser".into())),
+            800..=899 => Some(Place::Simulator),
+            _ => None,
+        }
     }
 }
 
@@ -92,6 +99,128 @@ fn work_with_no_name_is_said_in_words_and_none_is_not() {
     let program = |name: &str, work| Program { name: name.into(), work, memory: 0 };
     assert_eq!(heaviest(vec![program("node", S), program(ENDED, 9 * S)], 5 * S), [ENDED, "node"]);
     assert_eq!(heaviest(vec![program("node", S), program(ENDED, S / 10)], 5 * S), ["node"]);
+}
+
+/// The computer's figure and a session's can be compared, and are of now.
+#[test]
+fn while_the_figures_are_open_all_are_of_the_same_last_seconds() {
+    let mut s = Scene::new(&[("a", 100)]);
+    s.pass_for(65, 100, &[(100, 8.0)]);
+    s.watch.watched = true;
+    let load = s.pass_for(10, 40, &[(100, 2.0)]);
+    assert_eq!((load.busy_cores, cores_of(&load, "a")), (Some(4.0), Some(2.0)));
+    assert!(load.busy, "the line is still about its minute");
+    assert!(load.said_cores.unwrap() > 6.0, "{load:?}");
+}
+
+/// Opened after a heavy half minute, and with a session that starts
+/// meanwhile: rows can be added up and compared.
+#[test]
+fn every_open_figure_is_of_one_window_and_together_they_are_the_computers() {
+    let mut s = Scene::new(&[("a", 100)]);
+    s.watch.system.0.insert(700, (1, 0));
+    s.pass_for(30, 90, &[(100, 8.0)]);
+    s.watch.watched = true;
+    s.pass(5, 90, &[(100, 8.0), (700, 0.5)]);
+    for secs in [1, 1, 3, 3, 3, 3] {
+        let load = s.pass(secs, 25, &[(100, 1.0), (700, 1.5)]);
+        assert_eq!((load.busy_cores, cores_of(&load, "a"), load.beside[0].cores), (Some(2.5), Some(1.0), Some(1.5)), "{secs}");
+    }
+    s.watch.system.0.insert(300, (7, 0));
+    s.roots.push(Root { id: "c".into(), pid: 300, ..Root::default() });
+    for _ in 0..5 {
+        let load = s.pass(3, 60, &[(100, 1.0), (700, 1.5), (300, 3.5)]);
+        let sum = cores_of(&load, "a").unwrap() + cores_of(&load, "c").unwrap() + load.beside[0].cores.unwrap();
+        assert!((sum - load.busy_cores.unwrap()).abs() <= 0.1, "{sum} {load:?}");
+    }
+}
+
+#[test]
+fn waking_forgets_what_a_session_did() {
+    let mut s = Scene::new(&[("a", 600)]);
+    assert_eq!(s.pass_for(10, 50, &[(600, 3.0)]).sessions[0].doing, [Doing::Building]);
+    s.asleep += 3_600_000;
+    assert_eq!(s.pass(5, 50, &[(600, 3.0)]).sessions[0].doing, []);
+    assert_eq!(s.pass(5, 50, &[(600, 3.0)]).sessions[0].doing, [Doing::Building]);
+}
+
+#[test]
+fn what_runs_beside_plyloft_is_named_only_while_the_figures_are_open() {
+    let mut s = Scene::new(&[("a", 100)]);
+    for pid in [700, 701, 800, 950] {
+        s.watch.system.0.insert(pid, (1, 900 * S));
+    }
+    let all = [(100, 1.0), (700, 1.0), (701, 0.5), (800, 2.0), (950, 1.0)];
+    assert!(s.pass(5, 60, &all).beside.is_empty());
+    s.watch.watched = true;
+    let first = s.pass(5, 60, &all);
+    assert!(first.beside.iter().all(|b| b.cores.is_none()), "what it used before isn't now: {first:?}");
+    let load = s.pass(3, 60, &all);
+    let told: Vec<_> = load.beside.iter().map(|b| (b.kind, b.name.as_deref(), b.cores, b.memory_bytes / MB)).collect();
+    assert_eq!(told, [(BesideKind::Simulator, None, Some(2.0), 300), (BesideKind::App, Some("Browser"), Some(1.5), 600)]);
+    // Closed, nothing is followed any more.
+    s.watch.watched = false;
+    assert!(s.pass(5, 60, &all).beside.is_empty() && s.watch.beside.is_empty());
+}
+
+#[test]
+fn without_a_session_the_open_figures_still_say_what_runs() {
+    let mut s = Scene::new(&[]);
+    s.watch.system.0.insert(700, (1, 0));
+    assert!(s.pass(5, 60, &[(700, 2.0)]).beside.is_empty() && s.watch.listed == 0, "nobody looks: nothing is listed");
+    s.watch.watched = true;
+    s.pass(5, 60, &[(700, 2.0)]);
+    let load = s.pass(3, 60, &[(700, 2.0)]);
+    assert_eq!((load.sessions.len(), load.beside[0].cores), (0, Some(2.0)));
+}
+
+#[test]
+fn better_or_worse_is_said_only_when_it_is_clear() {
+    let mut s = Scene::new(&[("a", 100)]);
+    assert_eq!(s.pass_for(30, 20, &[]).trend, None, "nothing to compare with");
+    s.pass_for(30, 20, &[]);
+    assert_eq!(s.pass_for(15, 30, &[]).trend, None);
+    assert_eq!(s.pass_for(15, 90, &[]).trend, Some(Trend::Up));
+    s.pass_for(60, 90, &[]);
+    assert_eq!(s.pass_for(15, 90, &[]).trend, None);
+    assert_eq!(s.pass_for(15, 40, &[]).trend, Some(Trend::Down));
+}
+
+#[test]
+fn what_a_session_does_outlasts_a_pause_and_then_goes() {
+    let mut uses = Use::new();
+    let mut at = 0;
+    let mut look = |uses: &mut Use, doing: &[(Doing, u64)]| {
+        at += 5_000;
+        uses.add(Look { doing: doing.to_vec(), ..Look::default() }, at, Some(at - 5_000), 5 * S, 50 * S);
+        uses.doing()
+    };
+    assert_eq!(look(&mut uses, &[(Doing::Testing, S), (Doing::Building, 9 * S)]), [Doing::Building, Doing::Testing]);
+    assert_eq!(look(&mut uses, &[]), [Doing::Building, Doing::Testing]);
+    for _ in 0..7 {
+        look(&mut uses, &[(Doing::Database, S / 10)]);
+    }
+    assert_eq!(look(&mut uses, &[]), [], "over, and a little is not worth a word");
+}
+
+#[test]
+fn opening_the_figures_looks_at_once_and_closing_them_slows_down() {
+    let shared = Shared::default();
+    let now = 100_000;
+    assert_eq!(shared.pace(now), HIDDEN);
+    shared.asked(now, false);
+    assert_eq!(shared.pace(now), SHOWN);
+    shared.load.lock().busy = true;
+    assert_eq!(shared.pace(now), WHILE_BUSY);
+    shared.asked(now, true);
+    assert_eq!(shared.pace(now), Duration::ZERO);
+    shared.first_looks.store(FIRST_LOOKS - 1, Ordering::Relaxed);
+    shared.asked(now + 3_000, true);
+    assert_eq!(shared.pace(now + 3_000), AT_ONCE, "asking again doesn't start over");
+    shared.first_looks.store(0, Ordering::Relaxed);
+    assert_eq!(shared.pace(now + 3_000), WATCHED);
+    shared.asked(now + 20_000, false);
+    assert_eq!(shared.pace(now + 20_000), WHILE_BUSY);
 }
 
 #[test]
@@ -349,6 +478,7 @@ fn no_name_is_logged_or_written() {
     for (file, source) in [
         ("machine_load.rs", include_str!("machine_load.rs")),
         ("process_load.rs", include_str!("process_load.rs")),
+        ("process_doing.rs", include_str!("process_doing.rs")),
         ("process_table.rs", include_str!("process_table.rs")),
     ] {
         let logs: Vec<&str> = source.lines().filter(|l| l.contains("log::")).collect();
@@ -376,6 +506,8 @@ fn a_look_is_cheap_with_a_thousand_processes() {
     std::thread::sleep(Duration::from_secs(8));
     let mut watch = Watch::new(process_table::System::new(), process_table::cores(), process_table::own_groups());
     let root = Root { id: "a".into(), pid: crowds[0].id(), ..Root::default() };
+    // As with the figures open: `WATCHED=1`.
+    watch.watched = std::env::var_os("WATCHED").is_some();
     let mut costs = Vec::new();
     let mut last = MachineLoad::default();
     for _ in 0..20 {

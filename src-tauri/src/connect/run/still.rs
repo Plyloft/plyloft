@@ -6,8 +6,11 @@
 //! starts the wait again. The reasons are for the log alone, in fixed words.
 use super::*;
 
-/// Longer than Plyloft takes to wake a chat a second time.
+/// Longer than any one step of Plyloft's own takes: the wake, then the second
+/// one, each with its time for an answer (`tasks.rs`).
 const STILL: i64 = 6 * 60_000;
+/// And over all those steps together, whatever comes between them.
+const CAP: i64 = 15 * 60_000;
 /// The chat that plans, at its prompt with no task given.
 const NO_PLAN: i64 = 60_000;
 /// With nothing due at all, later than a team left with something running
@@ -60,16 +63,21 @@ struct Due {
     /// What the row says: it can change without starting the wait again.
     says: What,
     mark: String,
+    /// What is the same through Plyloft's own steps: from its first moment on
+    /// it is named after `CAP` at the latest.
+    base: Option<String>,
     wait: i64,
 }
 impl Due {
     fn new(slot: &Slot, what: What, mark: String, wait: i64) -> Self {
-        Self { slot: slot.slot.clone(), what, says: what, mark, wait }
+        Self { slot: slot.slot.clone(), what, says: what, mark, base: None, wait }
     }
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct Waits {
     since: HashMap<(String, What), (String, i64)>,
+    /// By place: how long the same has been due there, over all steps.
+    all: HashMap<String, (String, i64)>,
     looked: Option<i64>,
     pub(super) named: Vec<Still>,
     /// By terminal: how much it printed, and when that last grew.
@@ -127,9 +135,19 @@ impl Room {
             if open.is_empty() || listens || self.moves(run, chat, t) {
                 continue;
             }
-            let mark = open.iter().map(|x| format!("{} {} ", x.id, x.status)).collect();
+            // Each wake is a step that Plyloft took by itself, and it says so
+            // when they are over. None comes twice, and `CAP` is over all of them,
+            // so a chat it can do nothing about is still named.
+            let step = |x: &Item| {
+                let has = |keys: &HashSet<String>| u8::from(keys.contains(&x.id));
+                format!("{} {} {}{}{} ", x.id, x.status, u8::from(x.woken), has(&run.moment.nudged), has(&run.moment.nudge))
+            };
+            let mark = open.iter().map(|x| step(x)).collect();
             let what = if left_on(chat) { What::Background } else { What::Open };
-            all.push(Due::new(s, what, mark, STILL));
+            // A second wake that can't be typed is given up at about `STILL`.
+            let wait = if open.iter().any(|x| run.moment.nudge.contains(&x.id)) { REST } else { STILL };
+            let base = open.iter().map(|x| format!("{} {} ", x.id, x.status)).collect();
+            all.push(Due { base: Some(base), ..Due::new(s, what, mark, wait) });
         }
         let noted = |a: &After| self.items.iter().any(|x| x.status == "sent" && x.report.as_ref().is_some_and(|r| r.task == a.task));
         for a in &run.after {
@@ -174,7 +192,7 @@ impl Room {
         let dues = if run.on { self.dues(run, t) } else { vec![] };
         let was = &run.moment.waits;
         let gone = was.looked.map_or(0, |at| (t - at).clamp(0, STEP));
-        let mut since = HashMap::new();
+        let (mut since, mut all) = (HashMap::new(), HashMap::new());
         let mut named: Vec<Still> = vec![];
         for due in dues {
             let key = (due.slot, due.what);
@@ -182,7 +200,15 @@ impl Room {
                 Some((mark, waited)) if *mark == due.mark => waited + gone,
                 _ => 0,
             };
-            if waited >= due.wait && !named.iter().any(|n| n.slot == key.0) {
+            let total = due.base.map_or(0, |base| {
+                let total = match was.all.get(&key.0) {
+                    Some((b, total)) if *b == base => total + gone,
+                    _ => 0,
+                };
+                all.insert(key.0.clone(), (base, total));
+                total
+            });
+            if (waited >= due.wait || total >= CAP) && !named.iter().any(|n| n.slot == key.0) {
                 named.push(Still { slot: key.0.clone(), what: due.says });
             }
             since.insert(key, (due.mark, waited));
@@ -192,7 +218,7 @@ impl Room {
             log::warn!("connect: nothing has moved for some minutes in a team: {said}");
         }
         let waits = &mut self.run.as_mut().expect("found above").moment.waits;
-        (waits.since, waits.named, waits.looked) = (since, named, Some(t));
+        (waits.since, waits.all, waits.named, waits.looked) = (since, all, named, Some(t));
     }
 
     /// Fixed words only: no name, no text.

@@ -18,6 +18,7 @@
 //! card's copy. Nothing here pushes, and nothing touches the member's own
 //! checkout: the flow writes only the card's branch in the card's copy.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -371,9 +372,8 @@ pub(crate) fn merge_no_commit(worktree: &Path, target: &str) -> Result<(), Strin
     // Hard rule 4 (Challenger): bounded and registered like Bring in the new
     // commits' merge — a filter (LFS) or a hook waiting can't hold the ship
     // lock forever, and quitting kills it.
-    let mut cmd = crate::platform::git_command();
-    cmd.args(["merge", "--no-ff", "--no-commit", target])
-        .current_dir(worktree)
+    let mut cmd = crate::platform::git_command(worktree);
+    cmd.git_args(["merge", "--no-ff", "--no-commit", target])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .env("GIT_MERGE_AUTOEDIT", "no");

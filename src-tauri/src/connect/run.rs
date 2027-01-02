@@ -10,9 +10,12 @@ use super::*;
 
 use std::time::{Duration, Instant};
 
+pub(super) mod accounts;
 pub(super) mod after;
+pub(crate) mod block;
 pub(super) mod cards;
 pub(crate) mod commands;
+mod git;
 pub(super) mod models;
 pub(super) mod steps;
 pub(crate) mod still;
@@ -119,6 +122,10 @@ pub(super) struct Slot {
     pub(super) model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) effort: Option<String>,
+    /// The account of its AI (`accounts.rs`). None: none was chosen and no
+    /// chat was here yet. Absent in a file written before 1.193.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) account: Option<String>,
     /// Where its folder was before its first task: the check scripts there
     /// are the project's own.
     #[serde(default)]
@@ -207,6 +214,10 @@ pub(super) struct After {
     pub(super) checks_ok: Option<bool>,
     /// A mark of the check files the person was asked about.
     pub(super) asked: Option<String>,
+    /// The commands it waits for an OK to run (`npm test`). Empty where the
+    /// task changed the check files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) commands: Vec<String>,
     pub(super) review: Option<Verdict>,
     /// Taken up again after a pause: "no change" since then proves nothing.
     pub(super) resumed: bool,
@@ -214,6 +225,21 @@ pub(super) struct After {
     pub(super) late: bool,
     /// The orchestrator read the note.
     pub(super) told: bool,
+    /// Fix rounds the person gave it past the limit. Absent in a file written
+    /// before 1.193.0, like the next.
+    pub(super) more: u8,
+    /// The person took it as it is: over, and never approved.
+    pub(super) taken: bool,
+    /// What its last check or review found. Not kept across a restart.
+    #[serde(skip)]
+    pub(super) found: Option<String>,
+    /// The commit its folder was at when an answer was turned down for it.
+    /// `commit` stays the one that was looked at.
+    #[serde(skip)]
+    pub(super) at: Option<String>,
+    /// It is read again with findings still open. One that can't be read then
+    /// still has them.
+    pub(super) open: bool,
 }
 
 /// One chat as the person chose it.
@@ -226,6 +252,12 @@ pub(crate) struct Chosen {
     pub(super) model: Option<String>,
     #[serde(default)]
     pub(super) effort: Option<String>,
+    /// None: the one new chats of this AI start on.
+    #[serde(default)]
+    pub(super) account: Option<String>,
+    /// At Resume only: its conversation went with its account.
+    #[serde(default)]
+    pub(super) fresh: bool,
 }
 
 /// What the person's sheet says, whole.
@@ -243,6 +275,14 @@ pub(crate) struct Consent {
     /// By provider.
     #[serde(default)]
     pub(super) trials: HashMap<String, Trial>,
+    /// The goal has a task for each chat, by number ("Worker 2"): each has
+    /// that as its role, which is what the planner sees of it.
+    #[serde(default)]
+    pub(super) numbered: bool,
+    /// The page that starts it had on screen that Codex commits in its copies
+    /// without asking. A start that doesn't say so gives nothing: Codex asks.
+    #[serde(default)]
+    codex_commits: bool,
 }
 /// Added to what is there. The ceilings are for the sum.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -283,6 +323,10 @@ pub(super) struct Run {
     pub(super) place: Place,
     #[serde(default)]
     pub(super) checks: bool,
+    /// The page said, before Start, that Codex commits in its copies without
+    /// asking. A team an older version started was never told: its Codex asks.
+    #[serde(default)]
+    codex_commits: bool,
     #[serde(default)]
     trials: HashMap<String, Trial>,
     #[serde(rename = "chats")]
@@ -292,6 +336,10 @@ pub(super) struct Run {
     /// The marks of changed check files the person said yes to.
     #[serde(default)]
     pub(super) checks_ok: Vec<String>,
+    /// It was ready for the person, by `ready_for`, and nothing since. Only
+    /// this says it after a restart. Absent in a file written before 1.193.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished: Option<bool>,
     /// What doesn't show in `after`.
     #[serde(default)]
     look: Vec<Look>,
@@ -366,12 +414,16 @@ pub(super) struct View {
     /// its prompt. `look` says whether it is all good.
     ready: bool,
     look: Vec<Look>,
+    /// Tasks that stopped with something wrong, for the person to settle.
+    blocks: Vec<block::Block>,
     /// Chats still in a turn while it is paused.
     finishing: Vec<String>,
     /// Paused with no wake or no time left: Resume needs more.
     spent: bool,
     /// Where something is due and nothing has moved for some minutes.
     still: Vec<still::Still>,
+    /// The proposals of the chat that plans, by their ID.
+    proposals: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -384,6 +436,9 @@ struct SlotView {
     copy_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    account: Option<String>,
+    /// While it is paused, of a chat to open again.
+    conversation: Option<String>,
     place: Place,
     state: SlotState,
     why: Option<String>,
@@ -407,6 +462,7 @@ struct Todo {
     pty: Option<String>,
     /// For `reopen` only.
     conversation: Option<String>,
+    account: Option<String>,
 }
 
 /// Given once at the start: checks need the app's own records.
@@ -444,6 +500,7 @@ impl Slot {
             conversation: None,
             model: None,
             effort: None,
+            account: None,
             base: None,
             told: false,
             closed: false,
@@ -465,6 +522,15 @@ impl Slot {
 impl Run {
     pub(super) fn is_on(&self) -> bool {
         self.on
+    }
+    /// It is ready for the person: what a restart reads back.
+    pub(super) fn was_finished(&self) -> bool {
+        self.finished == Some(true)
+    }
+    /// It was finished when Plyloft was closed. Nothing of it is on, and it
+    /// isn't paused either.
+    fn is_over(&self) -> bool {
+        !self.on && self.was_finished()
     }
     fn lead(&self) -> Option<&str> {
         self.slots.iter().find(|s| s.part == Part::Lead)?.chat.as_deref()
@@ -496,6 +562,10 @@ impl Run {
         let now = self.moment.since.map_or(0, |(from, at)| (t - from).max(at.elapsed().as_millis() as i64).max(0));
         self.used.ms.saturating_add(now)
     }
+    /// The conversation of the chat that plans.
+    pub(super) fn planner(&self) -> Option<String> {
+        self.slots.iter().find(|s| s.part == Part::Lead)?.conversation.clone()
+    }
     fn whole(&self) -> i64 {
         i64::from(self.limits.hours) * HOUR
     }
@@ -519,6 +589,7 @@ impl Run {
     fn begin(&mut self) {
         self.on = true;
         self.why = None;
+        self.finished = Some(false);
         self.moment = Moment {
             turn: Self::turn(),
             since: Some((now(), Instant::now())),
@@ -580,8 +651,9 @@ impl Room {
         }
         may_all_try(&consent.trials)?;
         let mut slots = vec![consent.lead.slot(Part::Lead)?];
-        for one in &consent.workers {
-            slots.push(one.slot(Part::Worker)?);
+        for (i, one) in consent.workers.iter().enumerate() {
+            let role = consent.numbered.then(|| format!("Worker {}", i + 1));
+            slots.push(Slot { role, ..one.slot(Part::Worker)? });
         }
         if let Some(one) = &consent.reviewer {
             slots.push(one.slot(Part::Reviewer)?);
@@ -596,10 +668,13 @@ impl Room {
             used: Used::default(),
             place: consent.place,
             checks: consent.checks,
+            // Never from the team alone: the page says that the person could read it.
+            codex_commits: consent.codex_commits && consent.place == Place::Copies && consent.workers.iter().any(|w| w.provider == "Codex"),
             trials: consent.trials,
             slots,
             after: vec![],
             checks_ok: vec![],
+            finished: Some(false),
             look: vec![],
             given: 0,
             moment: Moment::default(),
@@ -619,6 +694,7 @@ impl Room {
         let Some(run) = self.run.as_mut().filter(|r| r.on) else { return };
         run.used.ms = run.ms(now());
         run.on = false;
+        run.finished = Some(false);
         run.why = Some(why.into());
         run.moment.turn = Run::turn();
         run.moment.since = None;
@@ -662,7 +738,7 @@ impl Room {
                 continue;
             }
             // One the window was opening keeps its terminal: it says how it went.
-            if slot.pty.is_some() && slot.state != SlotState::Gone {
+            if slot.has_terminal() {
                 run.moment.claims.insert(slot.slot.clone(), Instant::now());
                 continue;
             }

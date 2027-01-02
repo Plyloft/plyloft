@@ -5,10 +5,9 @@ use super::*;
 use std::fs;
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(dir)
         .output()
         .expect("git runs");
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));

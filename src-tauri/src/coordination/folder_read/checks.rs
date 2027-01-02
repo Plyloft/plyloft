@@ -13,9 +13,9 @@ fn repository() -> (tempfile::TempDir, String) {
         &["init", "-q"][..],
         &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"],
     ] {
-        assert!(crate::platform::git_command().arg("-C").arg(dir.path()).args(args).output().unwrap().status.success());
+        assert!(crate::platform::git_command(dir.path()).args(args).output().unwrap().status.success());
     }
-    let head = crate::platform::git_command().arg("-C").arg(dir.path()).args(["rev-parse", "HEAD"]).output().unwrap();
+    let head = crate::platform::git_command(dir.path()).args(["rev-parse", "HEAD"]).output().unwrap();
     (dir, String::from_utf8(head.stdout).unwrap().trim().to_string())
 }
 

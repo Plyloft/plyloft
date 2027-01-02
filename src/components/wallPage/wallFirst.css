@@ -1,0 +1,105 @@
+/* The first screen (card 6.3): one thing in the middle of the page. */
+.wall-first-bar {
+  flex: none;
+  height: var(--wall-bar-h);
+}
+.wall-first {
+  flex: 1;
+  display: grid;
+  align-content: safe center;
+  justify-items: center;
+  overflow-y: auto;
+  padding: var(--wall-pad) var(--wall-pad) 10vh;
+}
+/* Not on the page itself: its sheet stands in it. */
+.wall-first > h1,
+.wall-first > p,
+.wall-first .wall-ways-not {
+  text-align: center;
+}
+.wall-first > h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: var(--wall-strong);
+  line-height: 34px;
+  letter-spacing: -0.02em;
+  outline: none;
+}
+.wall-first > p {
+  margin: 0 0 28px;
+  color: var(--wall-soft);
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+  text-wrap: balance;
+}
+.wall-ways {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+}
+.wall-first .wall-ways-main > .wall-act {
+  min-height: 42px;
+  padding: 9px 20px;
+  font-size: var(--wall-say);
+}
+.wall-ways-others {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--wall-gap);
+}
+/* Keeps its place, so nothing above moves as it is said. */
+.wall-ways-not {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: var(--wall-gap);
+  min-height: 62px;
+  max-width: 52ch;
+}
+/* In "Add a project" they start on its left edge, and it grows with the words. */
+.wall-sheet .wall-ways {
+  justify-items: start;
+  gap: var(--wall-gap);
+}
+.wall-sheet .wall-ways-others {
+  margin-left: -13px;
+}
+.wall-sheet .wall-ways-not {
+  justify-items: start;
+  min-height: 0;
+}
+.wall-ways-not > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wall-first-place {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wall-gap);
+  margin-top: var(--wall-gap);
+}
+.wall-first-place > p {
+  min-width: 0;
+  margin: 0;
+  color: var(--wall-soft);
+  overflow-wrap: anywhere;
+}
+/* Over the terminal where the AI asks: two lines, as the chat's own text. */
+.wall-trust {
+  flex: none;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--wall-line);
+  background: var(--wall-tile);
+}
+.wall-trust > p {
+  margin: 0;
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+}
+.wall-trust > p + p {
+  color: var(--wall-soft);
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+}

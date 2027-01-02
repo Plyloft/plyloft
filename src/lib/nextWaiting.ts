@@ -5,11 +5,14 @@
  * were visited, or after a pause. Pure: `store/nextWaiting.ts` opens it.
  */
 import { countedFeedRow, type WaitingSession } from "./needsYou.ts";
+import { aboutEvent, aboutSession, askedOf, type WallSaid } from "./wallWaits.ts";
 import type { InboxEvent } from "../ipc.ts";
 
 export type WaitingPlace = { id: string; since: number } & (
   | { kind: "session"; session: WaitingSession }
   | { kind: "card"; event: InboxEvent }
+  /** With the Wall on: a tile that waits and no row is about. */
+  | { kind: "wall"; said: WallSaid }
 );
 
 /** After this long a new press starts from the first one again. */
@@ -46,6 +49,18 @@ export function waitingPlaces(rows: readonly WaitingSession[], events: readonly 
   }
   const oldest = (a: WaitingPlace, b: WaitingPlace) => a.since - b.since || (a.id < b.id ? -1 : 1);
   return [...live.sort(oldest), ...rest.sort(oldest)];
+}
+
+/** With the Wall on: what its number counts, each once (`askedOf`). */
+export function wallPlaces(places: readonly WaitingPlace[], all: readonly WallSaid[]): WaitingPlace[] {
+  const none: ReadonlySet<string> = new Set();
+  const rows = places.map((place) => ({ place, about: place.kind === "session" ? aboutSession(place.session) : place.kind === "card" ? aboutEvent(place.event, none) : undefined }));
+  const { lead, alone } = askedOf(all, rows);
+  const kept = new Set([...lead.values(), ...alone].map((r) => r.place));
+  return [
+    ...places.filter((p) => kept.has(p)),
+    ...all.filter((x) => x.state === "needs-you" && !lead.has(x.key)).map((said) => ({ id: `wall:${said.key}`, since: said.item.state.since ?? Infinity, kind: "wall" as const, said })),
+  ];
 }
 
 /** The place to go to; null when nothing waits but what is on screen. */

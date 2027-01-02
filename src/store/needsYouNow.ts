@@ -11,12 +11,14 @@ import { waitingSessions, type WaitingSession } from "../lib/needsYou";
 import { feedForMode } from "../lib/inboxView";
 import { finishingNow, useBuilderWaiting } from "./builderWaitingStore";
 import { useBuilder } from "./builderStore";
-import { currentConnectRows, useConnectAttention } from "./connectAttention";
+import { useWallWaits } from "./wallWaits";
+import { currentConnectRows, withoutSaidLine, useConnectAttention } from "./connectAttention";
 import { unsentRows, useUnsent } from "./heldMessages";
 import { useInbox } from "./inboxStore";
 import { stoppedIntakesNow } from "./intakeEnded";
 import { useKanban } from "./kanbanStore";
 import { usePlanExchange } from "./planExchangeStore";
+import { useNotSent } from "./notSent";
 import { seenBuildersNow } from "./sessionStates";
 import { useTiles } from "./tileStore";
 import { useTileSeen } from "./tileSeenStore";
@@ -55,6 +57,7 @@ export function needsYouNow(now: number): NeedsYouNow {
     // Plan with two AIs: a plan that waits for the person, or is paused.
     plans: Object.values(usePlanExchange.getState().open),
     tileSeen: useTileSeen.getState().seen,
+    notSent: useNotSent.getState().byTile,
   });
   // UX P1 point 4 (P-B): the Board, the card and the sidebar read the
   // same waiting Builders, held 3 s so a card does not hop columns.
@@ -71,13 +74,14 @@ export function needsYouNow(now: number): NeedsYouNow {
     waitingCards: new Set(waitingCardKeys(waiting)),
     checks: (key) => checksIn(sources, key),
   });
+  const asked = currentConnectRows(useConnectAttention.getState().byWorkspace, now);
   return {
     waiting,
     feed,
     // UX P-B Mac walk 1: one card, one row, as the Inbox draws it.
     rows: [
       ...foldWaitingIntoCardRows(waiting, feed, loaded),
-      ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
+      ...(useWallWaits.getState().all ? asked : withoutSaidLine(asked, waiting, feed)),
       ...unsentRows(useUnsent.getState().list, cardsByWs),
     ],
   };

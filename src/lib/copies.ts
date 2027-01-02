@@ -65,6 +65,8 @@ export interface CopyView extends CopyEntry {
   restorable: boolean;
   /** A3: commits since its start that exist nowhere else (Throw away asks). */
   saved: number;
+  /** Files with changes no commit has (Throw away asks). Null: git couldn't say. */
+  unsaved: number | null;
 }
 
 /** `copies::StartPoint`: where a new copy would start, read without fetching. */
@@ -126,5 +128,6 @@ export function normalizeCopyView(raw: Partial<CopyView> & { id: string }): Copy
     present: raw.present ?? false,
     restorable: raw.restorable ?? false,
     saved: raw.saved ?? 0,
+    unsaved: raw.unsaved ?? null,
   };
 }

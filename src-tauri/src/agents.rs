@@ -1703,6 +1703,35 @@ impl AgentRegistry {
         // dispatch via `codex exec --json`. Unknown strings are rejected.
         provider: Option<&str>,
     ) -> Result<AgentRun, String> {
+        self.start_run_for_card(
+            app, pty_registry, agent_id, scope, workspace_id, project_cwd, prompt_override, trigger,
+            swarm_id, role_instance_id, owned_globs, provider, None,
+        )
+    }
+
+    /// [`Self::start_run`] for a card: Claude runs on the account chosen for
+    /// the card's Builder, and doesn't start when that one can't be used.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_run_for_card<R: tauri::Runtime>(
+        &self,
+        app: AppHandle<R>,
+        pty_registry: &PtyRegistry,
+        agent_id: &str,
+        scope: AgentScope,
+        workspace_id: &str,
+        project_cwd: PathBuf,
+        prompt_override: Option<String>,
+        trigger: AgentTrigger,
+        swarm_id: Option<String>,
+        role_instance_id: Option<String>,
+        owned_globs: Vec<String>,
+        // v1.21.0 (Phase 3): which provider to dispatch this run through.
+        // `None` → claude (the v1.x default; matches every non-swarm caller
+        // and any swarm step that didn't set provider). `Some("codex")` →
+        // dispatch via `codex exec --json`. Unknown strings are rejected.
+        provider: Option<&str>,
+        card_id: Option<&str>,
+    ) -> Result<AgentRun, String> {
         // Concurrent-fire guard. The inflight key is
         // `(swarm_id?, role_instance_id?, agent_id)` (v1.3.0+):
         //   - manual / scheduled / event runs: (None, None, agent_id)
@@ -1854,10 +1883,19 @@ impl AgentRegistry {
                 &app,
             );
         }
-        // 1.179.0: a Claude run starts on the account new sessions start on
-        // now, read once here; its settings and theme are that account's.
+        // 1.179.0: a Claude run starts on the account of the card's Builder,
+        // else on the one new sessions start on now, read once here; its settings and theme are that account's.
         let account = match provider {
-            Provider::Claude => crate::ai_accounts::for_new_session(&app, crate::coordination::Provider::Claude),
+            Provider::Claude => match crate::card_accounts::for_session(
+                &app,
+                workspace_id,
+                card_id,
+                crate::coordination::Provider::Claude,
+                crate::settings::AgentRole::Builder,
+            ) {
+                Ok(account) => account,
+                Err(e) => return self.finalize_error(&run_json_path, run, &e, &app),
+            },
             Provider::Codex => None,
         };
         let args: Vec<String> = match provider {
@@ -2613,7 +2651,7 @@ pub fn enqueue_standalone_run(
                 );
             };
             let start = || {
-                let run = registry.start_run(
+                let run = registry.start_run_for_card(
                     attempt_app.clone(),
                     &pty_registry,
                     &agent_id,
@@ -2626,6 +2664,7 @@ pub fn enqueue_standalone_run(
                     None,
                     Vec::new(),
                     None,
+                    card_id.as_deref(),
                 )?;
                 if run.status == AgentStatus::Error {
                     Err(run

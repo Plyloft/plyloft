@@ -278,7 +278,7 @@ fn a_proposal_stops_on_a_private_name_and_leaves_out_what_git_ignores() {
     seed_file(&source, ".venv/lib/certifi/cacert.pem", "cert\n");
     seed_file(&source, ".env", "TOKEN=1\n");
     let git = |args: &[&str]| {
-        assert!(crate::platform::git_command().args(args).current_dir(&repo).output().unwrap().status.success());
+        assert!(crate::platform::git_command(&repo).args(args).output().unwrap().status.success());
     };
     git(&["init", "-q"]);
     seed_file(&repo, ".git/info/exclude", "config.json\n__pycache__/\n.venv/\n.env\n");

@@ -140,6 +140,27 @@ describe("a checked setting: the Tile shell", () => {
     expect(screen.queryByText("Plyloft didn't save this.")).toBeNull();
   });
 
+  it("leaving the field saves and leaves the keyboard where the person pressed; the notice waits for the press", async () => {
+    load(null);
+    const { user } = renderUi(<><Host /><input aria-label="Below" /></>);
+    const below = screen.getByRole("textbox", { name: "Below" }) as HTMLInputElement;
+    await user.click(box());
+    await user.paste("/bin/zsh");
+    await user.click(below);
+    await waitFor(() => expect(saved()).toBe("/bin/zsh"));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+    await user.keyboard("7");
+    expect([below.value, box().value]).toEqual(["7", "/bin/zsh"]);
+
+    await user.clear(box());
+    await user.paste("zsh -i");
+    await user.pointer({ target: below, keys: "[MouseLeft>]" });
+    await act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+    expect(screen.queryByRole("button", { name: "Use zsh" })).toBeNull();
+    await user.pointer({ target: below, keys: "[/MouseLeft]" });
+    expect(await screen.findByRole("button", { name: "Use zsh" })).toBeTruthy();
+  });
+
   it("Keep what was there puts back what is saved, and saves nothing", async () => {
     load("/bin/zsh");
     const { user } = renderUi(<Host />, { withToasts: true });

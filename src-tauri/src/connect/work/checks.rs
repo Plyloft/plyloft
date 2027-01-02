@@ -432,6 +432,11 @@ fn age_count_and_size_have_an_end() {
     assert_eq!(work.tasks[0].text, "open");
     assert!(work.tasks.iter().all(|k| k.created > t - 50 || k.text == "open"));
 
+    // The cards of a long team are still found after a restart.
+    let plan = |n: i64| Plan { id: id(), from: who("Claude"), at: t - n, cleaned: false, decided: true, cards: vec![] };
+    let long = Work { saved_at: t, tasks: vec![], proposals: (0..50).map(plan).collect(), hushed: false }.bounded(t).unwrap();
+    assert_eq!((long.proposals.len(), long.proposals.last().unwrap().at), (MAX_PROPOSALS, t));
+
     let dir = TempDir::new().unwrap();
     let mut saved_now = Saved { path: Some(path(&dir)), ..Default::default() };
     for n in 0..20 {

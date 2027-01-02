@@ -517,8 +517,9 @@ pub(crate) fn inject_block_of(
         Some("usageLimit") => SessionBlockKind::UsageLimit,
         Some("bypass") => SessionBlockKind::Bypass,
         Some("trust") => SessionBlockKind::Trust,
+        Some("account") => SessionBlockKind::Account,
         Some("none") => return Ok(None),
-        _ => return Err("kind must be usageLimit, bypass, trust or none".into()),
+        _ => return Err("kind must be usageLimit, bypass, trust, account or none".into()),
     };
     let resets_at = params
         .get("resetsAt")

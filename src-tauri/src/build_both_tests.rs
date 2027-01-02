@@ -44,6 +44,7 @@ fn both_card(root: &Path) -> KanbanCard {
         "atelier/card-moxa1234-add-dark-mode-b",
         true,
         10,
+        None,
     ));
     c
 }
@@ -659,6 +660,7 @@ fn picked_fixture() -> (tempfile::TempDir, tempfile::TempDir, KanbanStore, Kanba
         &b.branch_name,
         false,
         10,
+        None,
     );
     for (lane, wt) in [(LANE_A, &a.worktree_path), (LANE_B, &b.worktree_path)] {
         let l = bb.lane_mut(lane).unwrap();
@@ -711,6 +713,45 @@ fn a_pick_end_to_end_rekeys_the_session_and_sets_the_other_aside_on_its_kept_bra
     assert!(crate::worktrees::prune_for_card(ws, &dir, &[]).unwrap().is_some());
     assert!(!Path::new(picked.worktree_path.as_deref().unwrap()).exists());
     assert!(crate::git::capture(ws, &["rev-parse", "--verify", &branch]).is_ok());
+}
+
+/// The build set aside keeps its copy when its work is only in it; the pick
+/// stands, and says why the copy is still there.
+#[test]
+fn a_pick_leaves_the_other_builds_copy_when_its_work_is_only_there() {
+    let (repo, _config, store, c) = picked_fixture();
+    let ws = repo.path();
+    let (registry, pty) = (crate::builder::BuilderRegistry::default(), crate::pty::PtyRegistry::default());
+    let a_path = PathBuf::from(c.worktree_path.clone().unwrap());
+    let work = crate::copy_git::stay_tests::work_only_in(&a_path);
+    let picked = pick_locked(&store, &registry, &pty, &|_| false, ws, &[], "ws", &c.id, LANE_B, None).unwrap();
+    work.is_there();
+    assert!(picked.builder.is_some() && !is_undecided(&picked));
+    let archived = &picked.build_both.as_ref().unwrap().outcome.as_ref().unwrap().archived[0];
+    assert!(archived.trash_path.is_none() && archived.problem.as_deref().unwrap().contains("The submodule in web"), "{archived:?}");
+}
+
+/// The same when what is in the build set aside can't be committed, and for
+/// the copy left of it at an archive.
+#[test]
+fn a_build_set_aside_that_cant_be_committed_keeps_its_copy() {
+    let (repo, _config, store, c) = picked_fixture();
+    let ws = repo.path();
+    let (registry, pty) = (crate::builder::BuilderRegistry::default(), crate::pty::PtyRegistry::default());
+    let lanes = c.build_both.as_ref().unwrap();
+    let copies: Vec<PathBuf> = [LANE_A, LANE_B].iter().map(|l| PathBuf::from(&lanes.lane(l).unwrap().worktree_path)).collect();
+    std::fs::write(copies[1].join("late.txt"), "late").unwrap();
+    // A commit under way in both: git takes no other.
+    for copy in &copies {
+        let lock = crate::git::capture(copy, &["rev-parse", "--absolute-git-dir"]).unwrap();
+        std::fs::write(Path::new(lock.trim()).join("HEAD.lock"), "").unwrap();
+    }
+    let picked = pick_locked(&store, &registry, &pty, &|_| false, ws, &[], "ws", &c.id, LANE_B, None).unwrap();
+    assert_eq!(std::fs::read_to_string(copies[0].join("late.txt")).unwrap(), "late");
+    let archived = &picked.build_both.as_ref().unwrap().outcome.as_ref().unwrap().archived[0];
+    assert!(archived.trash_path.is_none() && archived.problem.is_some(), "{archived:?}");
+    assert_eq!(prune_leftover_variant(ws, &c, &[]), None);
+    assert!(copies[1].join("late.txt").is_file());
 }
 
 #[test]
@@ -1275,4 +1316,75 @@ fn a_build_from_before_permissions_loads_unchanged() {
         r#","buildBoth":{"startedAt":1,"lanes":[{"lane":"a","vendor":"claude","worktreePath":"/w/a","branchName":"x","bypass":false,"permissions":"askLater"}]}"#,
     );
     assert_eq!(newer.build_both.unwrap().lanes[0].permissions, None);
+}
+
+// ── The Claude account of Claude's build ─────────────────────────────────
+
+fn two_claude_accounts() -> crate::settings::ClaudeAccountsSettings {
+    serde_json::from_value(serde_json::json!({
+        "current": "bbbb2222",
+        "accounts": [{"id": "aaaa1111", "name": "Work", "addedAt": ""}, {"id": "bbbb2222", "name": "Studio", "addedAt": ""}],
+    }))
+    .unwrap()
+}
+
+/// Its own account whatever new sessions start on now; one asked for is looked
+/// at first; one that is gone or signed out is said, and never replaced.
+#[test]
+fn a_build_starts_on_its_own_account_and_never_on_another_in_silence() {
+    use crate::ai_accounts::SignedIn;
+    let list = two_claude_accounts();
+    let lane = |vendor: &str, account: Option<&str>| BuildLane { vendor: vendor.into(), account: account.map(str::to_owned), ..Default::default() };
+    let on = |l: &BuildLane, asked: Option<&str>| lane_account(&list, |a| if a == Some("aaaa1111") { SignedIn::No } else { SignedIn::Yes }, l, asked);
+    assert_eq!(on(&lane("claude", None), None), Ok(None), "one from before ran on Main");
+    assert_eq!(on(&lane("claude", Some("aaaa1111")), None), Ok(Some("aaaa1111".into())), "its own session asks for the sign-in");
+    assert_eq!(on(&lane("claude", Some("cccc3333")), None), Err(crate::ai_accounts::ACCOUNT_REMOVED.into()));
+    assert_eq!(on(&lane("claude", Some("cccc3333")), Some("bbbb2222")), Ok(Some("bbbb2222".into())));
+    assert_eq!(on(&lane("claude", Some("bbbb2222")), Some("main")), Ok(None));
+    assert_eq!(
+        on(&lane("claude", None), Some("aaaa1111")).unwrap_err(),
+        "Work isn’t signed in. Sign in to it in Settings, or choose another account for Claude’s build."
+    );
+    assert_eq!(
+        on(&lane("claude", None), Some("cccc3333")).unwrap_err(),
+        "The account chosen for Claude’s build was removed from Plyloft. Choose another one."
+    );
+    assert_eq!(on(&lane("codex", None), Some("aaaa1111")), Ok(None), "Codex has one");
+    // Two builds just made: only Claude's has the account, and one removed
+    // since is said before any session opens.
+    let mut c = card("");
+    c.build_both = Some(new_record("/a", "a", "/b", "b", false, 1, Some("bbbb2222".into())));
+    let bb = c.build_both.as_ref().unwrap();
+    assert_eq!((bb.lane(LANE_A).unwrap().account.as_deref(), bb.lane(LANE_B).unwrap().account.as_deref()), (Some("bbbb2222"), None));
+    let refused = |c: &KanbanCard, lane: &str, asked: Option<&str>| account_refusal(&list, |_| SignedIn::Yes, c, lane, asked);
+    assert_eq!((refused(&c, LANE_A, None), refused(&c, LANE_B, None)), (None, None));
+    lane_mut(&mut c, LANE_A).account = Some("cccc3333".into());
+    assert_eq!(refused(&c, LANE_A, None).as_deref(), Some(crate::ai_accounts::ACCOUNT_REMOVED));
+    assert_eq!((refused(&c, LANE_B, None), refused(&c, LANE_A, Some("bbbb2222"))), (None, None), "Codex's goes on; another one chosen starts it");
+    // At the start with none chosen: the one new sessions start on now.
+    assert_eq!(crate::ai_accounts::ready_in(&list, |_| SignedIn::Yes, None, CLAUDE_BUILD), Ok(Some("bbbb2222".into())));
+}
+
+/// Tier 2: a build from before loads on Main and saves without the key; a
+/// chosen account is still there after a restart, and is the card's once
+/// that build is picked.
+#[test]
+fn a_builds_account_outlives_a_restart_and_goes_with_the_pick() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = both_card(tmp.path());
+    let old = serde_json::to_value(&c).unwrap();
+    assert!(old["buildBoth"]["lanes"][0].get("account").is_none(), "{old}");
+    assert_eq!(serde_json::from_value::<KanbanCard>(old).unwrap().build_both.unwrap().lanes[0].account, None);
+    lane_mut(&mut c, LANE_A).account = Some("aaaa1111".into());
+    finish(&mut c, LANE_A, "aaa");
+    finish(&mut c, LANE_B, "bbb");
+    let back: KanbanCard = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    let picked = |lane: &str| {
+        let mut c = back.clone();
+        settle_on_load(c.build_both.as_mut().unwrap(), "ws", "c");
+        apply_pick(&mut c, lane, None, 50, ArchivedLane::default()).unwrap();
+        c.builder.unwrap().account
+    };
+    assert_eq!(picked(LANE_A).as_deref(), Some("aaaa1111"));
+    assert_eq!(picked(LANE_B), None);
 }

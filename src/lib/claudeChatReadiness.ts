@@ -73,7 +73,7 @@ export function claudeChatReadiness(
   // Trust and bypass are already recognized by the tile's settled scan. Only
   // count them during startup, while a real composer has yet to be observed.
   if (setupMenu(screen) || (screen.boxDrawn === false &&
-      (tile.question === "trust" || tile.question === "bypass"))) return "setup";
+      (tile.question === "trust" || tile.question === "bypass" || tile.question === "account"))) return "setup";
   // The actual REPL composer proves opening, even during a running turn.
   // An unidentified screen or a half-drawn frame cannot prove it.
   if (screen.boxDrawn === true && screen.decision === false &&

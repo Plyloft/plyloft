@@ -3,13 +3,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CardRunRow } from "../components/connect/CardRunRow";
 import type { KanbanCard } from "../ipc";
-import { lineWords, nextToStart, pausedWords, sessionsWords, standing, STILL_MS, type CardNow } from "../lib/cardRun";
-import type { CardRun, CardStep, ConnectState } from "../lib/connectIpc";
+import { cardsMoreWords, cardsReceive, cardsStartWords } from "../lib/connectRunView";
+import { lineWords, nextToStart, pausedWords, standing, STILL_MS, type CardNow } from "../lib/cardRun";
+import type { CardRun, CardStep, ConnectState, Provider } from "../lib/connectIpc";
 import { TICK } from "../lib/connectTick";
 import { setPlatformForTests } from "../lib/platform";
 import { refreshBuilderScreens, useBuilder, type StartOutcome } from "../store/builderStore";
 import { isFollowed } from "../store/cardRunFollowed";
-import { noteLine, resetCardRunForTests, resumeLine, startCardRuns, startLine, stepLine, stopLine, useCardRun } from "../store/cardRunStore";
+import { noteLine, resetCardRunForTests, restartVersions, resumeLine, startCardRuns, startLine, stepLine, stopLine, useCardRun } from "../store/cardRunStore";
 import { fixRoundSessionOf, resetFixRoundForTests } from "../store/fixRoundStore";
 import { useKanban } from "../store/kanbanStore";
 import { useHiddenBuilders } from "../store/sessionStates";
@@ -73,8 +74,55 @@ describe("the rules of the line", () => {
     expect(lineWords(run(["starting", "working", "ready", "waiting", "waiting"]))).toBe("Cards: 2 working, 1 ready, 2 to start");
     expect(lineWords(run(["needsYou", "merged"]))).toBe("Cards: 1 merged, 1 needs you");
     expect(pausedWords(run([], { why: "refused" }), 0, "Login")).toBe("Paused: “Login” didn’t start");
+    expect(pausedWords(run(["waiting", "waiting"], { why: "asked" }), 0, "Login", "c1")).toBe("Paused: “Login” has started, the others wait");
+    expect(pausedWords(run(["waiting"], { why: "asked" }), 0, "Login", "c1")).toBe("Paused: “Login” has started");
     expect(pausedWords(run([], { until: 5 }), 6)).toBe("Paused: the time is over");
-    expect(sessionsWords(1, 2, false)).toContain("the card waits for you, as you set");
+  });
+
+  // Each pair is who builds and who reviews one card.
+  const on = (x: string): Provider => (x === "C" ? "Claude" : "Codex");
+  const sides = (pairs: string) => pairs.split(" ").map((p) => ({ builds: on(p[0]), reviews: on(p[1]) }));
+  const said = (pairs: string, checks: Parameters<typeof cardsReceive>[1]) => cardsReceive(sides(pairs), checks).map((r) => `${r.who} · ${r.what}`);
+  const script = { claude: false, text: "npm test" }, slash = (text: string) => ({ claude: true, text });
+  const BOTH = "Both · what their chats read in the project, the last lines of a failed check";
+  const ITS = "what its chats read in the project, the last lines of a failed check";
+
+  it.each<[string, string[]]>([
+    ["CO", ["Anthropic · the text of 1 card, its review", "OpenAI · the text of 1 card and its changes", BOTH]],
+    ["OC", ["OpenAI · the text of 1 card, its review", "Anthropic · the text of 1 card and its changes", BOTH]],
+    ["CO CO CO", ["Anthropic · the text of 3 cards, their review", "OpenAI · the text of 3 cards and their changes", BOTH]],
+    ["CO OC", ["Anthropic · the text of 2 cards, the changes of 1, the review of the other", "OpenAI · the text of 2 cards, the changes of 1, the review of the other", BOTH]],
+    ["CO CO OC", ["Anthropic · the text of 3 cards, the changes of 1, the review of the other 2", "OpenAI · the text of 3 cards, the changes of 2, the review of the other", BOTH]],
+    ["CC", [`Anthropic · the text of 1 card and its changes, ${ITS}`]],
+    ["OO OO", [`OpenAI · the text of 2 cards and their changes, ${ITS}`]],
+  ])("says who receives what, a row for each company: %s", (pairs, want) => {
+    expect(said(pairs, [script])).toEqual(want);
+  });
+
+  it("names Anthropic for a check that is a Claude command, whoever builds", () => {
+    expect(said("CO CO", [script, slash("/test")])[0]).toBe("Anthropic · the text of 2 cards, their review, what /test reads in each card’s copy");
+    expect(said("OO", [slash("/test"), slash("/lint")])).toEqual([`OpenAI · the text of 1 card and its changes, ${ITS}`, "Anthropic · what /test and /lint read in the card’s copy"]);
+    // Not read yet: said as it may be.
+    expect(said("OO", null)).toEqual([`OpenAI · the text of 1 card and its changes, ${ITS}`, "Anthropic · what a check reads, if it is a Claude command"]);
+    expect(said("CO", [])[2]).toBe("Both · what their chats read in the project");
+  });
+
+  it("says what starts in one line, and the rest under it", () => {
+    expect(cardsStartWords(sides("CO"), 2)).toBe("1 Claude chat builds it now and Codex reviews it, with your plans. Nothing is shipped.");
+    expect(cardsStartWords(sides("CO CO"), 2)).toBe("2 Claude chats build them now and Codex reviews them, with your plans. Nothing is shipped.");
+    expect(cardsStartWords(sides("CO OC CO"), 2)).toBe("2 Claude chats and 1 Codex chat build them, 2 at a time, and the other AI reviews them, with your plans. Nothing is shipped.");
+    expect(cardsStartWords(sides("CO CO"), 1)).toContain("build them, one at a time,");
+    expect(cardsMoreWords(sides("CO CO"), [script, slash("/test")], true)).toEqual([
+      "When a chat finishes, Plyloft presses Finish and check once: your checks run and Codex reviews the changes.",
+      "If the review asks for changes, the chat gets up to 2 more rounds, each with another review.",
+      "If a check fails, the end of what it printed goes to the chat that built the card, and to the one that reviews it if it reviews that work.",
+      "/test runs as a Claude chat.",
+      "Claude and Codex still ask you for permissions.",
+    ]);
+    const reviewer = (pairs: string) => /check once: (.*) reviews/.exec(cardsMoreWords(sides(pairs), [], false)[0])![1];
+    expect(["CC", "CO OC", "CC OC"].map(reviewer)).toEqual(["another Claude chat", "the other AI", "another chat"]);
+    expect(cardsMoreWords(sides("CO"), [], false).join(" ")).toMatch(/the card waits for you, as you set/);
+    expect(cardsMoreWords(sides("CO"), [], false).join(" ")).not.toMatch(/check fails|Claude chat/);
   });
 });
 
@@ -223,12 +271,56 @@ describe("the driver of the line", () => {
     expect(useCardRun.getState().stoppedAt[WS]).toBeUndefined();
   });
 
+  it("a card whose own account can't be used needs the person, and the line goes on", async () => {
+    const accounts = (signedIn: string) => [{ id: null, name: "Main", signedIn: "yes", isCurrent: true, folder: null }, { id: "aaaa1111", name: "Work", signedIn, isCurrent: false, folder: null }];
+    tauri().fixture("ai_accounts_list", () => accounts("no"));
+    const on = (id: string, account: string) => put({ ...board().find((c) => c.id === id)!, accounts: { claude: { builder: account } } });
+    on("c1", "gone0000");
+    on("c2", "aaaa1111");
+    await begin(3);
+    for (let i = 0; i < 5; i += 1) await look();
+    expect(steps.filter((s) => !s.endsWith("starting"))).toEqual(["c1 needsYou", "c2 needsYou", "c3 working"]);
+    // No start of theirs was pressed, and the press's questions go to c3.
+    expect(starts).toEqual([{ id: "c3", byItself: false }]);
+    expect(line!.why).toBeNull();
+  });
+
+  it("an account signed out while its card starts stops that card only", async () => {
+    let signedIn = "yes";
+    tauri().fixture("ai_accounts_list", () => [{ id: null, name: "Main", signedIn: "yes", isCurrent: true, folder: null }, { id: "aaaa1111", name: "Work", signedIn, isCurrent: false, folder: null }]);
+    put({ ...board()[0]!, accounts: { claude: { builder: "aaaa1111" } } });
+    const works = answer;
+    answer = async (id) => { if (id !== "c1") return works(id); signedIn = "no"; throw new Error("Work isn’t signed in."); };
+    await begin(2);
+    for (let i = 0; i < 4; i += 1) await look();
+    expect([stepOf("c1"), stepOf("c2")]).toEqual(["needsYou", "working"]);
+    expect(line!.why).toBeNull();
+  });
+
   it("a start that throws is refused, and nothing after it starts", async () => {
     answer = async () => { throw new Error("no"); };
     await begin(3);
     await look(); await look();
     expect(line!.why).toBe("refused");
     expect(starts).toHaveLength(1);
+  });
+
+  it("a line that was ended isn't brought back by what was read before", () => {
+    const at = (version: number, cardRun: CardRun | null) => noteLine(WS, { version, cardRun });
+    at(1, run(["waiting"], { why: "quit" }));
+    at(2, null);
+    at(1, run(["waiting"], { why: "quit" }));
+    expect(useCardRun.getState().lines[WS]).toBeUndefined();
+    at(3, run(["waiting"]));
+    expect(useCardRun.getState().lines[WS]).toBeTruthy();
+    // The project was closed and opened again: its versions begin again.
+    restartVersions(WS);
+    at(1, run(["waiting"], { why: "quit" }));
+    expect(useCardRun.getState().lines[WS]?.run.why).toBe("quit");
+    at(4, null);
+    restartVersions(WS);
+    at(1, run(["waiting"], { why: "quit" }));
+    expect(useCardRun.getState().lines[WS]?.run.why).toBe("quit");
   });
 
   it("Stop while a card starts: it is recorded, and nothing else starts or is finished", async () => {

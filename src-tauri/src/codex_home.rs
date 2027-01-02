@@ -63,6 +63,13 @@ const RECOVERED_DIR: &str = "codex-home-recovered";
 /// and writes it into every later overlay's copy. Sibling of the overlays.
 const TRUST_LEDGER: &str = "codex-trusted-projects.json";
 
+/// 1.193.0, Windows: which sandbox the person had Codex set up, in a session
+/// Plyloft started. Codex writes it into the overlay's throwaway copy, like a
+/// trust answer, and asks only right after the trust question: with the folder
+/// already trusted and the key gone, every later chat ran without a sandbox
+/// and said nothing (walked, codex-cli 0.180.0). Sibling of [`TRUST_LEDGER`].
+const SANDBOX_LEDGER: &str = "codex-windows-sandbox.json";
+
 /// Sibling of [`overlays_root`] holding state a session could not hand back.
 pub fn recovered_root(config_dir: &Path) -> PathBuf {
     config_dir.join("team").join(RECOVERED_DIR)
@@ -167,7 +174,9 @@ const PROBE_PREFIX: &str = ".link-probe-";
 /// Whether an entry of the overlays root is a capability probe, not a
 /// session's overlay — for the readers that scan it.
 pub(crate) fn is_link_probe(entry: &std::fs::DirEntry) -> bool {
-    entry.file_name().to_string_lossy().starts_with(PROBE_PREFIX)
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    name.starts_with(PROBE_PREFIX) || name.starts_with(ENDED_PREFIX)
 }
 
 /// The first Codex measured to follow `sqlite_home` (codex-cli 0.158.0),
@@ -374,7 +383,104 @@ pub(crate) fn remove_overlay_dir(path: &Path) -> std::io::Result<()> {
             }
         }
     }
+    // The marker goes last: what a quit leaves in the middle of this still
+    // says whose it is, and the next start ends the work (walked on Windows,
+    // 1.193.0: it was among the first to go, and the link never came).
+    for entry in std::fs::read_dir(path)?.flatten().filter(|e| e.file_name() != MARKER) {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
     std::fs::remove_dir_all(path)
+}
+
+/// Name prefix of an ended session's overlay on its way out ([`retire`]).
+/// Scanners skip it with the probes ([`is_link_probe`]).
+const ENDED_PREFIX: &str = ".ended-";
+
+/// Takes an ended session's overlay away and leaves its path resolving
+/// ([`leave_tombstone`]), its state given back before. The link comes first
+/// and the slow part after: the folder steps aside under another name, so the
+/// path of its conversations is without either only between two calls. What
+/// stays aside is the next start's ([`sweep`]), the link too if it is missing.
+///
+/// A program still ending can have written here since its state was given back
+/// (on Windows the stepping aside can take half a second): that is given back
+/// too, once nothing more reaches the folder by its path.
+fn retire(overlay: &Path, real_home: &Path, recovered_root: &Path) -> std::io::Result<()> {
+    let name = overlay.file_name().unwrap_or_default().to_string_lossy();
+    let aside = overlay.with_file_name(format!("{ENDED_PREFIX}{name}"));
+    if let Err(error) = step_aside(overlay, &aside) {
+        log::info!("codex: the overlay {} is removed in place: {error}", overlay.display());
+        remove_emptied(overlay, real_home, recovered_root)?;
+        leave_tombstone(overlay, real_home);
+        return Ok(());
+    }
+    if let Err(error) = crate::platform::link(real_home, overlay) {
+        // As it was: its own links still lead to the conversations.
+        let _ = std::fs::rename(&aside, overlay);
+        return Err(error);
+    }
+    remove_emptied(&aside, real_home, recovered_root)
+}
+
+/// Gives back what is new in it, and keeps all of it when a part has no place.
+fn remove_emptied(ended: &Path, real_home: &Path, recovered_root: &Path) -> std::io::Result<()> {
+    if !real_home.is_dir() || !adopt_new_state(ended, real_home, recovered_root) {
+        return Err(std::io::Error::other("kept, some of its state could not be given back"));
+    }
+    remove_overlay_dir(ended)
+}
+
+/// Windows refuses it for a moment after the program ended, while something
+/// still has a file there open.
+fn step_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 10 } else { 1 };
+    loop {
+        tries -= 1;
+        match std::fs::rename(from, to) {
+            Err(_) if tries > 0 => std::thread::sleep(std::time::Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+}
+
+/// The overlays of the sessions running now, until each is out of the way.
+static IN_USE: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+static ONE_LESS: std::sync::Condvar = std::sync::Condvar::new();
+
+struct InUse(PathBuf);
+impl Drop for InUse {
+    fn drop(&mut self) {
+        IN_USE.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.0);
+        ONE_LESS.notify_all();
+    }
+}
+
+/// Plyloft is quitting and its children were ended: the threads that wait for
+/// them give each Codex session's state back and leave its link. Ends when all
+/// did, or at `limit`. Returns how many didn't: the next start does those.
+fn wait_until_out(overlays_root: &Path, limit: std::time::Duration) -> usize {
+    let left = |held: &std::collections::BTreeSet<PathBuf>| held.iter().filter(|o| o.parent() == Some(overlays_root)).count();
+    let held = IN_USE.lock().unwrap_or_else(|p| p.into_inner());
+    let (held, _) = ONE_LESS.wait_timeout_while(held, limit, |held| left(held) > 0).unwrap_or_else(|p| p.into_inner());
+    left(&held)
+}
+
+/// More than a session's last output may take to drain (`pty.rs`: 1 s).
+const QUIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub fn finish_at_quit() -> usize {
+    PROBE_ROOT.get().map_or(0, |root| wait_until_out(root, QUIT_LIMIT))
+}
+
+/// Before `codex resume <id>` starts ([`crate::codex_lost_link`]).
+pub(crate) fn before_resume(args: &[String]) {
+    let Some(root) = PROBE_ROOT.get() else { return };
+    let Some(id) = crate::terminal_sessions::codex_resumed_session(args) else { return };
+    crate::codex_lost_link::restore(&id, &real_codex_home(), root);
 }
 
 /// Where overlays live for this machine.
@@ -478,10 +584,12 @@ impl CodexHomeOverlay {
 
 impl Drop for CodexHomeOverlay {
     fn drop(&mut self) {
+        // Last of all, on every way out of here: a quit waits for it.
+        let _out = InUse(self.path.clone());
         // Same rule as `sweep`: state a session created is never deleted,
         // on any path. If part of it could not be given back, keep the
         // whole overlay (its marker lets the next start's sweep retry).
-        keep_trust_answers(&self.path, &self.real_home, &self.trust_ledger);
+        keep_answers(&self.path, &self.real_home, &self.trust_ledger);
         if !adopt_new_state(&self.path, &self.real_home, &self.recovered_root) {
             log::warn!(
                 "kept the Codex overlay {} — some of its state could not be given back",
@@ -489,17 +597,14 @@ impl Drop for CodexHomeOverlay {
             );
             return;
         }
-        if let Err(error) = remove_overlay_dir(&self.path) {
+        let out = if self.handed_out { retire(&self.path, &self.real_home, &self.recovered_root) } else { remove_overlay_dir(&self.path) };
+        if let Err(error) = out {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!(
                     "could not remove the Codex overlay {}: {error}",
                     self.path.display()
                 );
             }
-            return;
-        }
-        if self.handed_out {
-            leave_tombstone(&self.path, &self.real_home);
         }
     }
 }
@@ -613,7 +718,94 @@ fn keep_trust_answers(overlay: &Path, real_home: &Path, ledger: &Path) {
     }
 }
 
-/// QoL 1.168 (block 4, owner): the trust answers of the sessions running now.
+/// [`SANDBOX_LEDGER`] on disk: by Codex home, the value Codex wrote there.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct SandboxLedger {
+    homes: std::collections::BTreeMap<String, String>,
+}
+
+fn sandbox_ledger_path(trust_ledger: &Path) -> PathBuf {
+    trust_ledger.with_file_name(SANDBOX_LEDGER)
+}
+
+fn read_sandbox_ledger(path: &Path) -> SandboxLedger {
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+const ELEVATED: &str = "elevated";
+const UNELEVATED: &str = "unelevated";
+
+/// `windows.sandbox` of a Codex `config.toml`, as it stands there.
+fn sandbox_in(config: &toml::Table) -> Option<&str> {
+    config.get("windows")?.get("sandbox")?.as_str()
+}
+
+/// The member's own config already says which sandbox, by the key of today or
+/// one of the older three Codex still reads (`core/src/windows_sandbox.rs`).
+fn speaks_for_sandbox(config: &toml::Table) -> bool {
+    let older = |key| config.get("features").and_then(|f| f.get(key)).and_then(|v| v.as_bool()) == Some(true);
+    config.get("windows").is_some_and(|w| w.get("sandbox").is_some())
+        || ["elevated_windows_sandbox", "experimental_windows_sandbox", "enable_experimental_windows_sandbox"].into_iter().any(older)
+}
+
+/// The sandbox the person chose in this overlay's session, kept for later
+/// ones. Only a value Codex wrote there since the overlay was made, only its
+/// two answers, and never one weaker than what is kept.
+fn keep_sandbox_choice(overlay: &Path, real_home: &Path, ledger: &Path) {
+    let Some(at_start) = read_marker_full(overlay).and_then(|m| m.sandbox_at_start) else { return };
+    let parsed = |text: String| toml::from_str::<toml::Table>(&text).ok();
+    let Some(config) = std::fs::read_to_string(overlay.join("config.toml")).ok().and_then(parsed) else { return };
+    let Some(chosen) = sandbox_in(&config).filter(|c| [ELEVATED, UNELEVATED].contains(c) && *c != at_start) else { return };
+    // Their own file speaks for itself, and one that can't be read may.
+    if read_config(real_home).ok().and_then(parsed).is_none_or(|theirs| speaks_for_sandbox(&theirs)) {
+        return;
+    }
+    let _one = TRUST_LEDGER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut kept = read_sandbox_ledger(ledger);
+    let home = real_home.to_string_lossy().into_owned();
+    if kept.homes.get(&home).is_some_and(|k| k == chosen || k == ELEVATED) {
+        return;
+    }
+    kept.homes.insert(home, chosen.into());
+    if let Err(error) = crate::atomic::write_atomic_json(ledger, &kept) {
+        log::warn!("could not keep the choice of Codex's Windows sandbox: {error}");
+    }
+}
+
+/// Codex's administrator setup is in the member's home. Without it a session
+/// that is told "elevated" sets everything up again at its first command: one
+/// more administrator prompt, and new passwords for the accounts that a chat
+/// still open is using. The first session's setup gets there when it ends.
+fn sandbox_set_up(real_home: &Path) -> bool {
+    real_home.join(".sandbox").join("setup_marker.json").is_file()
+        && real_home.join(".sandbox-secrets").join("sandbox_users.json").is_file()
+}
+
+/// The overlay's config with the sandbox kept for this home, where the
+/// member's own says nothing of it. That one key, and no other.
+fn with_kept_sandbox(config: String, real_home: &Path, ledger: &Path) -> String {
+    let kept = read_sandbox_ledger(ledger);
+    let Some(mode) = kept.homes.get(real_home.to_string_lossy().as_ref()) else { return config };
+    if !(mode == UNELEVATED || mode == ELEVATED && sandbox_set_up(real_home)) {
+        return config;
+    }
+    let Ok(mut table) = toml::from_str::<toml::Table>(&config) else { return config };
+    if speaks_for_sandbox(&table) {
+        return config;
+    }
+    let Ok(windows) = subtable(&mut table, "windows") else { return config };
+    windows.insert("sandbox".into(), mode.as_str().into());
+    toml::to_string(&table).unwrap_or(config)
+}
+
+/// What the person answered in this overlay's session.
+fn keep_answers(overlay: &Path, real_home: &Path, trust_ledger: &Path) {
+    keep_trust_answers(overlay, real_home, trust_ledger);
+    keep_sandbox_choice(overlay, real_home, &sandbox_ledger_path(trust_ledger));
+}
+
+/// QoL 1.168 (block 4, owner): the answers of the sessions running now.
 /// Codex writes "Trust and continue" into the overlay's own `config.toml` at
 /// once, but [`keep_trust_answers`] ran only when that overlay ended, so a
 /// second Codex tile opened in the same folder while the first was still
@@ -623,7 +815,7 @@ fn keep_trust_answers(overlay: &Path, real_home: &Path, ledger: &Path) {
 /// tombstone) is skipped, and so is an overlay of another home; a config
 /// caught half-written doesn't parse and adds nothing. The member's own
 /// `config.toml` is only read.
-fn keep_live_trust_answers(overlays_root: &Path, real_home: &Path) {
+fn keep_live_answers(overlays_root: &Path, real_home: &Path) {
     let Ok(entries) = std::fs::read_dir(overlays_root) else {
         return;
     };
@@ -636,7 +828,7 @@ fn keep_live_trust_answers(overlays_root: &Path, real_home: &Path) {
         if read_marker(&overlay).as_deref() != Some(real_home) {
             continue;
         }
-        keep_trust_answers(&overlay, real_home, &ledger);
+        keep_answers(&overlay, real_home, &ledger);
     }
 }
 
@@ -731,7 +923,10 @@ fn adopt_new_state(overlay: &Path, real_home: &Path, recovered_root: &Path) -> b
             continue;
         }
         let linked_by_ply = hard_links.iter().any(|linked| linked == name_str);
-        if linked_by_ply && same_contents(&entry.path(), &real_home.join(&name)) {
+        // Also one that was copied home before, from another drive: this runs
+        // twice. A database stays with its journals, all of them or none.
+        let alone = linked_by_ply || sqlite_family(name_str).is_none();
+        if alone && same_contents(&entry.path(), &real_home.join(&name)) {
             // Codex replaced a file Ply hard-linked (a cache it rewrites with a
             // rename) and wrote what the member's file already says: nothing
             // to keep, and the overlay's removal takes it.
@@ -911,13 +1106,13 @@ pub(crate) fn build_all_styled(
         .map_err(|error| format!("create the Codex overlay root: {error}"))?;
     // QoL 1.168 (block 4): a trust answer given in a session still running is
     // carried too, so a second Codex tile in that folder doesn't ask again.
-    keep_live_trust_answers(overlays_root, real_home);
+    keep_live_answers(overlays_root, real_home);
     let path = overlays_root.join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&path).map_err(|error| format!("create the Codex overlay: {error}"))?;
     // The marker goes in *first*, so that an overlay a crash leaves behind can
     // always be given back to the home it belongs to. One without a marker
     // never got past this line, and so holds nothing worth keeping.
-    write_marker(&path, real_home, &[])?;
+    write_marker(&path, real_home, &[], None)?;
     // From here on every failure must take the half-built overlay with it.
     let mut overlay = CodexHomeOverlay {
         path,
@@ -930,6 +1125,7 @@ pub(crate) fn build_all_styled(
     overlay.refused =
         populate(overlay.path(), real_home, marketplaces, &overlay.trust_ledger, style)?;
     overlay.handed_out = true;
+    IN_USE.lock().unwrap_or_else(|p| p.into_inner()).insert(overlay.path.clone());
     Ok(overlay)
 }
 
@@ -951,8 +1147,9 @@ fn populate(
     if style == LinkStyle::Windows {
         // The files about to be hard-linked are named in the marker *before*
         // they exist, so a crash mid-build still leaves adoption knowing them.
-        write_marker(overlay, real_home, &planned_hard_links(real_home)?)?;
+        write_marker(overlay, real_home, &planned_hard_links(real_home)?, None)?;
     }
+    let mut names = Vec::new();
     let hard_linked = link_entries(real_home, overlay, &OWNED_ENTRIES, style, true)?;
     if style == LinkStyle::Windows {
         // …and again from what was actually linked, before the overlay is
@@ -965,7 +1162,8 @@ fn populate(
             }
         }
         named.sort();
-        write_marker(overlay, real_home, &named)?;
+        write_marker(overlay, real_home, &named, None)?;
+        names = named;
     }
 
     // plugins/: link the member's own, then add the team's alongside.
@@ -1029,6 +1227,11 @@ fn populate(
         // `pty::session_env` adds only PATH, HOME, USER, LANG, TERM and the
         // launch's own (none of which is this one).
         let env_set = std::env::var_os("CODEX_SQLITE_HOME").is_some_and(|v| !v.is_empty());
+        let config = with_kept_sandbox(config, real_home, &sandbox_ledger_path(trust_ledger));
+        // What it starts with: only what Codex changes in it is an answer.
+        let at_start = toml::from_str::<toml::Table>(&config).ok();
+        let at_start = at_start.as_ref().and_then(sandbox_in).unwrap_or_default();
+        write_marker(overlay, real_home, &names, Some(at_start))?;
         with_sqlite_home(config, real_home, env_set)
     } else {
         config
@@ -1318,12 +1521,18 @@ struct OverlayMarker {
     real_home: PathBuf,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hard_links: Vec<String>,
+    /// 1.193.0 (serde default), [`LinkStyle::Windows`] only: `windows.sandbox`
+    /// of the config the session started with, empty for none. An overlay
+    /// without it lends no choice ([`keep_sandbox_choice`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sandbox_at_start: Option<String>,
 }
 
-fn write_marker(overlay: &Path, real_home: &Path, hard_links: &[String]) -> Result<(), String> {
+fn write_marker(overlay: &Path, real_home: &Path, hard_links: &[String], sandbox_at_start: Option<&str>) -> Result<(), String> {
     let marker = OverlayMarker {
         real_home: real_home.to_path_buf(),
         hard_links: hard_links.to_vec(),
+        sandbox_at_start: sandbox_at_start.map(str::to_owned),
     };
     // Atomic (Hard Rule 3): a crash mid-write must never leave a truncated
     // marker, which the sweep would read as "no marker" and delete unadopted.
@@ -1385,8 +1594,28 @@ pub fn sweep(overlays_root: &Path, recovered_root: &Path) {
             continue;
         }
         let marker = read_marker(&overlay);
+        // An ended one that a quit caught on its way out ([`retire`]): its link
+        // may be missing, and what was written last may still be in it.
+        if let Some(name) = entry.file_name().to_string_lossy().strip_prefix(ENDED_PREFIX) {
+            let at = overlays_root.join(name);
+            let missing = at.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            if let Some(real_home) = marker.as_ref().filter(|home| missing && home.is_dir()) {
+                if let Err(error) = crate::platform::link(real_home, &at) {
+                    log::warn!("could not keep the Codex overlay path {} resolving: {error}", at.display());
+                    continue;
+                }
+            }
+            let out = match &marker {
+                Some(real_home) => remove_emptied(&overlay, real_home, recovered_root),
+                None => remove_overlay_dir(&overlay),
+            };
+            if let Err(error) = out {
+                log::warn!("could not remove the ended Codex overlay {}: {error}", overlay.display());
+            }
+            continue;
+        }
         if let Some(real_home) = marker.as_ref() {
-            keep_trust_answers(&overlay, real_home, &ledger);
+            keep_answers(&overlay, real_home, &ledger);
             if !real_home.is_dir() || !adopt_new_state(&overlay, real_home, recovered_root) {
                 log::warn!(
                     "kept the Codex overlay {} — some of its state could not be given back",
@@ -1395,16 +1624,13 @@ pub fn sweep(overlays_root: &Path, recovered_root: &Path) {
                 continue;
             }
         }
-        if let Err(error) = remove_overlay_dir(&overlay) {
-            log::warn!(
-                "could not sweep the stale Codex overlay {}: {error}",
-                overlay.display()
-            );
-            continue;
-        }
         // A crashed session's threads were recorded under this path too.
-        if let Some(real_home) = marker {
-            leave_tombstone(&overlay, &real_home);
+        let out = match &marker {
+            Some(real_home) => retire(&overlay, real_home, recovered_root),
+            None => remove_overlay_dir(&overlay),
+        };
+        if let Err(error) = out {
+            log::warn!("could not sweep the stale Codex overlay {}: {error}", overlay.display());
         }
     }
 }

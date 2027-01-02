@@ -55,9 +55,29 @@ export function composerSafe(text: string): string {
   return /^\s*[!/]/.test(text) ? ` ${text}` : text;
 }
 
-/** Plyloft's message, guarded (`composerSafe`), framed, with its Enter. */
+/**
+ * A message without hidden characters, as Compare's `paste_clean`
+ * (compare.rs): control characters but the line break and the tab, direction
+ * controls, the zero-width space and BOM go; the joiners U+200C and U+200D
+ * stay, emoji and Persian or Indic text need them. Every kind of line break is
+ * one `\n`; a tab stays a tab.
+ *
+ * All that Plyloft sends by itself passes here (`pasteText`, `pasteBodyBytes`,
+ * `pasteIntoTile`). What a person pastes in a terminal doesn't.
+ */
+export function pasteClean(text: string): string {
+  return (
+    text
+      .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+  );
+}
+
+/** Plyloft's message, cleaned (`pasteClean`), guarded (`composerSafe`), framed,
+ *  with its Enter. */
 export function pasteText(text: string): string {
-  return `${PASTE_START}${composerSafe(text)}${PASTE_END}${SUBMIT}`;
+  return `${PASTE_START}${composerSafe(pasteClean(text))}${PASTE_END}${SUBMIT}`;
 }
 
 export function pasteBytes(text: string): Uint8Array {
@@ -91,10 +111,8 @@ const PLAIN_FOR_KEYS: Array<[RegExp, string]> = [
  * else is kept as it is.
  */
 export function plainForKeys(text: string): string {
-  let out = text.replace(/\r\n?/g, "\n");
+  let out = pasteClean(text);
   for (const [from, to] of PLAIN_FOR_KEYS) out = out.replace(from, to);
-  // eslint-disable-next-line no-control-regex
-  out = out.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   return out.replace(/\n(?:[ \t]*\n){2,}/g, "\n\n");
 }
 

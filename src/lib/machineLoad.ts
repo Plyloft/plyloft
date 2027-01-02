@@ -16,7 +16,16 @@ export type SessionLoad = {
   cores: number | null;
   memoryBytes: number;
   programs: string[];
+  /** What it does, the most of it first; empty when no program says it. */
+  doing: Doing[];
 };
+
+/** `process_doing.rs`: only what a program's name, or the known tool it runs,
+ *  makes certain. */
+export type Doing = "building" | "testing" | "browser" | "database" | "virtual";
+
+/** What runs beside Plyloft, while the figures are open. */
+export type BesideLoad = { kind: "app" | "simulator" | "searchIndex"; name: string | null; cores: number | null; memoryBytes: number };
 
 /** A part of the load that is no session's. */
 export type PartLoad = Pick<SessionLoad, "cores" | "memoryBytes" | "programs">;
@@ -31,12 +40,23 @@ export type MachineLoad = {
    *  weighed most has just ended. */
   says: "session" | "together" | "unplaced" | "others" | null;
   heaviest: string | null;
+  /** What that uses, over the minute it is said of. */
+  saidCores: number | null;
+  /** `check_memory.rs`: "little" isn't good, nor short for certain; null when
+   *  not known. */
+  memory: "good" | "little" | "short" | "critical" | null;
+  memoryTotal: number;
+  /** The figures are open: all of the same seconds. */
+  live: boolean;
+  /** Against the minute before; null when it isn't clear. */
+  trend: "up" | "down" | null;
   /** Sessions run, and there is no figure of now yet. */
   reading: boolean;
   sessions: SessionLoad[];
   plyloft: PartLoad | null;
   /** Started in Plyloft, by a session it can't name. */
   unplaced: PartLoad | null;
+  beside: BesideLoad[];
 };
 
 export type LoadTarget =
@@ -55,6 +75,7 @@ export type NamedLoad = {
   cores: number | null;
   memoryBytes: number;
   programs: string[];
+  doing: Doing[];
 };
 
 export type LoadNames = {
@@ -95,7 +116,7 @@ function builderOf(names: LoadNames, id: string): { workspaceId: string; card: K
 
 export function namedLoad(s: SessionLoad, names: LoadNames): NamedLoad {
   const project = (id: string | null) => names.workspaces.find((w) => w.id === id)?.name ?? "";
-  const figures = { id: s.id, cores: s.cores, memoryBytes: s.memoryBytes, programs: s.programs };
+  const figures = { id: s.id, cores: s.cores, memoryBytes: s.memoryBytes, programs: s.programs, doing: s.doing };
   for (const w of names.workspaces) {
     const tile = names.tiles[w.id]?.tiles.find((t) => t.ptyId === s.id || t.id === s.id);
     if (tile) {
@@ -121,13 +142,16 @@ export function namedLoad(s: SessionLoad, names: LoadNames): NamedLoad {
   return { ...figures, row: null, name: ALONE[s.kind] ?? "Work in the background", project: project(s.workspaceId), target: null, workspaceId: s.workspaceId };
 }
 
-/** "about 3 of 10 cores": nobody has to know what 257% means. */
-export function coresWords(cores: number, of: number): string {
-  if (cores < 0.15) return "hardly any CPU";
-  if (cores < 0.35) return "less than half a core";
-  if (cores < 0.75) return "about half a core";
-  const whole = Math.round(cores);
-  return whole >= of ? `almost all ${of} cores` : `about ${whole} of ${of} cores`;
+/** Of the whole computer, as *Computer CPU* counts, in steps of 5: it is an
+ *  average of some seconds. Null for next to nothing. */
+export function share(cores: number, of: number): number | null {
+  const percent = Math.min(100, Math.round((cores / of) * 20) * 5);
+  return percent > 0 ? percent : null;
+}
+
+export function cpuWords(cores: number, of: number): string {
+  const percent = share(cores, of);
+  return percent == null ? "hardly any CPU" : `about ${percent}% of the CPU`;
 }
 
 const MB = 1024 * 1024;
@@ -140,28 +164,178 @@ export function memoryWords(bytes: number): string {
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** "About 3 of 10 cores, 7.2 GB of memory · qemu, Python". Every figure is a
- *  measure over some seconds, so the first word covers both. */
-export function loadWords(s: Pick<NamedLoad, "cores" | "memoryBytes" | "programs">, of: number): string {
-  const memory = `${memoryWords(s.memoryBytes)} of memory`;
-  const figures = s.cores == null ? `about ${memory}` : `${coresWords(s.cores, of)}, about ${memory}`;
-  return upper(figures) + (s.programs.length > 0 ? ` · ${s.programs.join(", ")}` : "");
+/** Names a person can know: not the system's parts of Plyloft's window. */
+const known = (programs: readonly string[]) => programs.filter((p) => !/^(com\.apple\.|msedgewebview2$)/i.test(p));
+
+/** "About 7.2 GB of memory · qemu, Python". */
+function memoryLine(s: PartLoad): string {
+  const programs = known(s.programs);
+  return `About ${memoryWords(s.memoryBytes)} of memory${programs.length > 0 ? ` · ${programs.join(", ")}` : ""}`;
 }
 
-/** All of Plyloft's sessions together. */
-export function sessionsCores(load: MachineLoad): number {
-  return load.sessions.reduce((sum, s) => sum + (s.cores ?? 0), 0);
+/** "About 30% of the CPU, about 7.2 GB of memory · qemu, Python". */
+export function loadWords(s: PartLoad, of: number): string {
+  const memory = memoryLine(s);
+  return s.cores == null ? memory : `${upper(cpuWords(s.cores, of))}, a${memory.slice(1)}`;
 }
 
-/** What is left of the computer's figure. It can hold a server that left its
- *  session, so it is never called "other programs". */
-export function everythingElseWords(load: MachineLoad): string | null {
-  if (load.busyCores == null) return null;
-  const known = sessionsCores(load) + load.endedCores + (load.plyloft?.cores ?? 0) + (load.unplaced?.cores ?? 0);
-  return upper(coresWords(Math.max(0, load.busyCores - known), load.cores));
+const DOES: Record<Doing, string> = {
+  building: "building",
+  testing: "running tests",
+  browser: "using a browser",
+  database: "using a database",
+  virtual: "running a virtual machine",
+};
+
+/** "Building and running tests"; null when nothing certain can be said. */
+export function doingWords(doing: readonly Doing[]): string | null {
+  const words = doing.slice(0, 2).map((d) => DOES[d]).filter(Boolean);
+  return words.length > 0 ? upper(words.join(" and ")) : null;
 }
 
-export type BusySign = { what: string; who: string; uses: string; title: string; opens: NamedLoad | null };
+export type Verdict = { says: string; trend: string | null };
+
+/** Memory is what runs out: the list goes by it. */
+export const isShort = (load: MachineLoad) => load.memory === "short" || load.memory === "critical";
+
+/** It slows things: the processor full for a minute, or memory running out.
+ *  Little left isn't slow for certain. */
+export const slows = (load: MachineLoad | null): boolean => load != null && (load.busy || isShort(load));
+
+/** The first line: is the computer what everything waits for, and is it
+ *  getting better. Null while that isn't known: nothing is called fine by
+ *  default. */
+export function verdict(load: MachineLoad): Verdict | null {
+  const trend = load.trend === "up" ? "Getting busier" : load.trend === "down" ? "Easing off" : null;
+  const used = load.busyCores == null ? null : Math.round((load.busyCores / load.cores) * 100);
+  const full = used != null && used >= 90;
+  const tight = used != null && used >= 70;
+  // Memory's lines carry no trend: it is the processor's.
+  const of = (says: string, trend: string | null = null) => ({ says, trend });
+  if (load.memory === "critical") {
+    return of(full ? "The CPU is full and memory is running out, so everything is slow" : "Memory is running out, so everything is slow");
+  }
+  if (load.memory === "short") return of(full ? "The CPU is full and memory is running low" : "Memory is running low");
+  if (full) return of("The CPU is full, so everything takes longer", trend);
+  if (load.memory === "little") return of(tight ? "CPU and memory have little room left" : "Little memory left");
+  if (tight) return of("The CPU has little room left", trend);
+  if (used == null || load.memory == null) return null;
+  if (load.busy) return of("The CPU was full until a moment ago", trend);
+  return of("CPU and memory are fine", trend);
+}
+
+/** Each part of the computer's figure in steps of 5, never more than it
+ *  together: rounding up goes to those nearest to it, while there is room.
+ *  Parts are read a moment apart from the whole, so they can be above it. */
+export function shares(parts: readonly number[], whole: number, of: number): number[] {
+  const steps = (cores: number) => Math.max(0, cores / of) * 20;
+  const sum = parts.reduce((a, b) => a + b, 0);
+  const fit = sum > whole ? whole / sum : 1;
+  const exact = parts.map((cores) => steps(cores * fit));
+  // A hair under a step is that step: these are sums of hundredths.
+  const told = exact.map((n) => Math.floor(n + 1e-6));
+  let room = Math.floor(steps(whole) + 1e-6) - told.reduce((a, b) => a + b, 0);
+  const nearest = exact.map((n, i) => ({ i, left: n - told[i] })).sort((a, b) => b.left - a.left);
+  for (const { i, left } of nearest) {
+    if (room <= 0 || left < 0.5 - 1e-6) break;
+    told[i] += 1;
+    room -= 1;
+  }
+  return told.map((n) => n * 5);
+}
+
+export type LoadRow = {
+  key: string;
+  name: string;
+  /** At the row's end. */
+  value: string | null;
+  /** One thing a line. */
+  lines: string[];
+  /** The session it is, when it is one. */
+  session?: NamedLoad;
+};
+
+export type LoadPanel = { verdict: Verdict | null; measure: string; mine: LoadRow[]; outside: LoadRow[] };
+
+/** At most this many sessions, and apps outside Plyloft. */
+const SESSIONS = 8;
+const APPS = 3;
+/** With memory running out, an app is named from here. */
+const HEAVY = 1024 * MB;
+
+/** The pop-up. By processor, or by memory when that is what runs out.
+ *  `details`: both, the programs, and what uses next to nothing. */
+export function loadPanel(load: MachineLoad, named: readonly NamedLoad[], details: boolean): LoadPanel {
+  const byMemory = isShort(load);
+  type Figures = Omit<PartLoad, "programs">;
+  const ended = load.endedCores > 0 ? { cores: load.endedCores, memoryBytes: 0, programs: [] } : null;
+  const parts: Figures[] = [...named, load.unplaced, ended, load.plyloft, ...load.beside].filter((p) => p != null);
+  const whole = load.busyCores ?? 0;
+  const read = parts.reduce((sum, p) => sum + (p.cores ?? 0), 0);
+  // The last is what has no name.
+  const each = shares([...parts.map((p) => p.cores ?? 0), Math.max(0, whole - read)], whole, load.cores);
+  const percents = new Map(parts.map((p, i) => [p, p.cores == null ? 0 : each[i]]));
+  const percent = (p: Figures) => percents.get(p) || null;
+  const value = (p: Figures) => {
+    if (byMemory) return memoryWords(p.memoryBytes);
+    const of = percent(p);
+    return of == null ? null : `${of}%`;
+  };
+  const more = (p: PartLoad) => (!details ? [] : [byMemory && p.cores != null ? loadWords(p, load.cores) : memoryLine(p)]);
+  const weighs = (p: Figures) => (byMemory ? p.memoryBytes >= HEAVY : percent(p) != null);
+
+  const sessions = byMemory ? [...named].sort((a, b) => b.memoryBytes - a.memoryBytes) : [...named];
+  // Not measured yet is not quiet.
+  const quiet = (n: NamedLoad) => !byMemory && n.cores != null && percent(n) == null;
+  const quietOnes = sessions.filter(quiet);
+  const fold = !details && quietOnes.length > 1;
+  const listed = fold ? sessions.filter((n) => !quiet(n)) : sessions;
+  let told = 0;
+  const mine: LoadRow[] = listed.slice(0, SESSIONS).map((n) => {
+    told += percent(n) ?? 0;
+    const does = quiet(n) ? "Quiet" : doingWords(n.doing);
+    return { key: n.id, name: n.name, value: value(n), lines: [...(does ? [does] : []), ...more(n)], session: n };
+  });
+  if (listed.length > SESSIONS) mine.push({ key: "more", name: `${listed.length - SESSIONS} more, not shown`, value: null, lines: [] });
+  if (fold) {
+    const others = listed.length > 0 ? "other sessions" : "sessions";
+    mine.push({ key: "quiet", name: `${quietOnes.length} ${others}, quiet`, value: null, lines: [] });
+  }
+  if (named.length === 0) mine.push({ key: "none", name: "No session is open", value: null, lines: [] });
+
+  const part = (key: string, name: string, p: PartLoad | null, always = details) => {
+    if (!p || !(always || weighs(p))) return;
+    told += percent(p) ?? 0;
+    mine.push({ key, name, value: value(p), lines: more(p) });
+  };
+  part("unplaced", UNPLACED, load.unplaced);
+  if (!byMemory) part("ended", "Work that just ended", ended, false);
+  part("plyloft", "Plyloft itself", load.plyloft, details || byMemory);
+
+  const outside: LoadRow[] = [];
+  const beside = byMemory ? [...load.beside].sort((a, b) => b.memoryBytes - a.memoryBytes) : load.beside;
+  for (const b of beside) {
+    const heavy = weighs(b) || (details && b.memoryBytes >= HEAVY);
+    if (!heavy || outside.length >= APPS + 1) continue;
+    // One of them can be the simulator, beside the three apps.
+    if (b.kind !== "simulator" && outside.filter((r) => r.key !== "simulator").length >= APPS) continue;
+    told += percent(b) ?? 0;
+    const name = b.kind === "app" ? (b.name ?? "An app") : b.kind === "simulator" ? "iPhone simulator" : "macOS search index";
+    const line = b.kind === "simulator" ? ["Plyloft can't tell whose it is"] : [];
+    outside.push({ key: b.kind === "app" ? `app:${b.name}` : b.kind, name, value: value(b), lines: [...line, ...more({ ...b, programs: [] })] });
+  }
+  if (!byMemory) {
+    // What can't be read by name, and all of the above that wasn't listed.
+    const rest = each.reduce((a, b) => a + b, 0) - told;
+    if (rest > 0) outside.push({ key: "rest", name: "macOS and others", value: `${rest}%`, lines: [] });
+  }
+  const measure = byMemory
+    ? `About how much memory${load.memoryTotal > 0 ? `, of ${memoryWords(load.memoryTotal)}` : ""}`
+    : "About how much of the CPU";
+  return { verdict: verdict(load), measure, mine, outside };
+}
+
+export type BusySign = { what: string; who: string; title: string; opens: NamedLoad | null };
 
 export const COMPUTER_IS_BUSY = "The computer is busy";
 export const UNPLACED = "Started in Plyloft, session not known";
@@ -170,31 +344,28 @@ export const UNPLACED = "Started in Plyloft, session not known";
  *  otherwise, and with no session open: *Computer CPU* says it already. */
 export function busySign(load: MachineLoad | null, named: readonly NamedLoad[]): BusySign | null {
   if (!load?.busy || named.length === 0) return null;
-  const sign = (who: string, cores: number, title: string, opens: NamedLoad | null = null): BusySign => ({
-    what: COMPUTER_IS_BUSY, who, uses: upper(coresWords(cores, load.cores)), title, opens,
-  });
-  const all = sessionsCores(load);
+  const sign = (who: string, title: string, opens: NamedLoad | null = null): BusySign => ({ what: COMPUTER_IS_BUSY, who, title, opens });
+  const said = load.saidCores;
+  if (said == null) return null;
+  const uses = `${upper(cpuWords(said, load.cores))} in the last minute.`;
   switch (load.says) {
     case "session": {
       const first = named.find((n) => n.id === load.heaviest);
-      if (first?.cores == null) return null;
-      const together = named.length > 1 ? ` All your sessions together: ${coresWords(all, load.cores)}.` : "";
-      const title = `${first.name}. Of your sessions, this one uses the most. ${loadWords(first, load.cores)}.${together}${first.target ? " Opens it." : ""}`;
-      return sign(first.name, first.cores, title, first.target ? first : null);
+      if (!first) return null;
+      const title = `${first.name}. Of your sessions, this one uses the most. ${uses}${first.target ? " Opens it." : ""}`;
+      return sign(first.name, title, first.target ? first : null);
     }
     case "together":
-      return sign("Your sessions together", all, "No session stands out. The arrow above lists what each one uses.");
+      return sign("Your sessions together", `No session stands out. ${uses} The arrow above lists what each one uses.`);
     case "unplaced": {
-      const cores = load.unplaced?.cores;
-      if (cores == null) return null;
-      const programs = load.unplaced?.programs.length ? `: ${load.unplaced.programs.join(", ")}` : "";
-      return sign(UNPLACED, cores, `Programs that kept running after what started them ended${programs}. Plyloft can't tell which session they come from.`);
+      const programs = known(load.unplaced?.programs ?? []);
+      const names = programs.length > 0 ? `: ${programs.join(", ")}` : "";
+      return sign(UNPLACED, `Programs that kept running after what started them ended${names}. ${uses} Plyloft can't tell which session they come from.`);
     }
     case "others":
       return sign(
-        "What Plyloft sees your sessions use",
-        all,
-        "The rest comes from other programs, or from ones a session started that Plyloft can't follow.",
+        "Mostly not your sessions, as far as Plyloft sees",
+        `Your sessions together: ${cpuWords(said, load.cores)} in the last minute. The rest comes from other programs, or from ones a session started that Plyloft can't follow.`,
       );
     default:
       return null;

@@ -3,24 +3,26 @@ import type { RunAfter, RunSlot, TeamRun } from "../../lib/connectIpc";
 import { placeName } from "../../lib/connectRunView";
 import { copyChangedWords, copyPrWords, OPEN_A_PULL_REQUEST } from "../../lib/copyWords";
 import type { CopyView } from "../../lib/copies";
-import { AFTER_CHECKS, AFTER_REVIEW } from "../../lib/teamRunWords";
+import { AFTER_CHECKS, AFTER_REVIEW, CHECKS_LEFT_OUT, checksLeftOut, TAKEN_AS_IS } from "../../lib/teamRunWords";
 import { useCopies, useWorkspaceCopies } from "../../store/copiesStore";
 import { CopyPrSheet } from "../CopiesView";
 import { CBtn } from "../ux";
 
 /** What is known of the last tasks done there, never better than the worst. */
-export function checkedWords(after: readonly RunAfter[]): string {
+export function checkedWords(after: readonly RunAfter[], run: TeamRun): string {
   const done = after.filter((a) => a.stage === "done");
   if (after.length > done.length) return "A task there isn’t over yet";
   if (!done.length) return "No finished task there";
+  if (done.some((a) => a.taken)) return TAKEN_AS_IS;
   const checks = (["failed", "notAllowed", "noDisk", "notRun", "sharedFolder", "noneSet", "passed"] as const).find((c) => done.some((a) => a.checks === c));
   const review = (["changes", "notDone", "approve"] as const).find((r) => done.some((a) => a.review === r));
-  return [checks ? AFTER_CHECKS[checks] : AFTER_CHECKS.notRun, review ? AFTER_REVIEW[review] : AFTER_REVIEW.notDone].join(" · ");
+  const chosen = checks === "notRun" && done.every((a) => a.checks !== "notRun" || checksLeftOut(run, a));
+  return [chosen ? CHECKS_LEFT_OUT : checks ? AFTER_CHECKS[checks] : AFTER_CHECKS.notRun, review ? AFTER_REVIEW[review] : AFTER_REVIEW.notDone].join(" · ");
 }
 
 /** Where the work is: one row for each copy of the team. */
-export function RunCopies({ ws, run, name, onOpenCopies }: {
-  ws: string; run: TeamRun; name?: (slot: RunSlot) => string; onOpenCopies: () => void;
+export function RunCopies({ ws, run, name, byChat, onOpenCopies }: {
+  ws: string; run: TeamRun; name?: (slot: RunSlot) => string; /** Each by its chat, not by its folder. */ byChat?: boolean; onOpenCopies: () => void;
 }) {
   const copies = useWorkspaceCopies(ws);
   const [pr, setPr] = useState<CopyView | null>(null);
@@ -37,19 +39,20 @@ export function RunCopies({ ws, run, name, onOpenCopies }: {
         {rows.map(({ slot, copy }) => {
           const live = copy?.state === "active" && copy.present;
           const open = copy?.pr && copy.pr.state !== "closed";
+          const called = (byChat ? undefined : copy?.name) ?? name?.(slot) ?? placeName(run, slot);
           return (
             <li key={slot.slot} className="ux-connect-team-row">
               <div>
-                <b>{copy?.name ?? name?.(slot) ?? placeName(run, slot)}</b>
+                <b>{called}</b>
                 {live ? <>
                   <small>Branch {copy.branch}</small>
                   <small>{copyChangedWords(copy.changed).replace(/^./, (c) => c.toUpperCase())}</small>
                   {copy.pr && <small>{copyPrWords(copy.pr)}</small>}
                 </> : <small>{copy ? "Not in Copies any more" : "Plyloft can’t read this copy now"}</small>}
-                {slot.part !== "reviewer" && <small>{checkedWords(run.after.filter((a) => a.slot === slot.slot))}</small>}
+                {slot.part !== "reviewer" && <small>{checkedWords(run.after.filter((a) => a.slot === slot.slot), run)}</small>}
               </div>
               {live && !open && (copy.changed.count > 0 || copy.saved > 0) &&
-                <CBtn size="sm" aria-label={`${OPEN_A_PULL_REQUEST}: ${copy.name}`} onClick={() => setPr(copy)}>Pull request…</CBtn>}
+                <CBtn size="sm" aria-label={`${OPEN_A_PULL_REQUEST}: ${called}`} onClick={() => setPr({ ...copy, name: called })}>Pull request…</CBtn>}
             </li>
           );
         })}

@@ -475,8 +475,8 @@ fn the_longest_answer_fits_one_reply() {
     }
     room.proposed.clear();
     room.propose_cards("a", &long).unwrap();
-    // The five decided last, and the one that waits.
-    assert_eq!(room.proposals.len(), 6);
+    // All are on the Map; the answer has the five decided last, and the one that waits.
+    assert_eq!(room.proposals.len(), 9);
     let words = card_words(&card("x", |c| {
         c.pr_url = Some("https://github.com/o/r/pull/123456".into());
         c.pr = Some(crate::pr_status::PrStatus::opened(123456, 0));

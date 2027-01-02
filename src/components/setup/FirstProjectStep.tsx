@@ -28,6 +28,7 @@ import { existingLine, wayOptions, type ProjectWay } from "../../lib/firstProjec
 export { PROJECT_TITLE, PROJECT_WHY } from "../../lib/firstProject";
 
 export function FirstProjectStep({
+  only = null,
   githubConnected,
   done,
   identityShown,
@@ -38,6 +39,8 @@ export function FirstProjectStep({
   onFinished,
   doneLabel = "Continue",
 }: {
+  /** The one way asked for, already chosen: the others aren't shown. */
+  only?: "github" | null;
   /** Step 5 is done: From GitHub is offered. */
   githubConnected: boolean;
   /** The step's state is done (a repo with a commit is in Plyloft). */
@@ -66,7 +69,7 @@ export function FirstProjectStep({
   // projects that were there.
   const [already] = useState(workspaces);
   const github = useGithubStatus((s) => s.status);
-  const [way, setWay] = useState<ProjectWay | null>(null);
+  const [way, setWay] = useState<ProjectWay | null>(only);
   /** 8a with a folder 8b or 8c pointed at ("Add that folder instead"). */
   const [folderPath, setFolderPath] = useState<string | null>(null);
   const [added, setAdded] = useState<Registered | null>(null);
@@ -132,15 +135,17 @@ export function FirstProjectStep({
 
   return (
     <>
-      {line && <p className="ux-setup-note">{line}</p>}
-      <ChoiceList<ProjectWay | "">
-        label={already > 0 ? "Add another project" : "Your first project"}
-        value={way ?? ""}
-        onChange={(v) => {
-          if (v) choose(v);
-        }}
-        options={options}
-      />
+      {line && !only && <p className="ux-setup-note">{line}</p>}
+      {!only && (
+        <ChoiceList<ProjectWay | "">
+          label={already > 0 ? "Add another project" : "Your first project"}
+          value={way ?? ""}
+          onChange={(v) => {
+            if (v) choose(v);
+          }}
+          options={options}
+        />
+      )}
       {cloning && <p className="ux-setup-note">The download is under way. Cancel it to choose another way.</p>}
       {!githubConnected && (
         <div>

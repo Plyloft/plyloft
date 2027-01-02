@@ -30,6 +30,7 @@ import {
   orderNotices,
   type BoardNoticeEntry,
   type BoardNoteView,
+  type NoteSaid,
 } from "../lib/boardNotices";
 import { machineWords } from "../lib/platform";
 import { useNextImprovement } from "../store/nextImprovementStore";
@@ -40,14 +41,9 @@ import { teamStatus } from "../ipc";
 import { workspaceCwdExists } from "../lib/openPrLinks";
 import { NI_TOUR } from "../lib/nextImprovement";
 
-/** U31: the Board kept looking normal with its project's folder gone. The way
- *  back, the Team page's Clone it again, shows only for a project in the team's
- *  list. `cwdMissing` is read by a workspace refresh, so a return to the window
- *  reads it again. */
-function useProjectFolderGoneNotice(workspaceId: string, solo: boolean): BoardNoteView | null {
+/** Read by a workspace refresh, and again on a return to the window. */
+function useFolderGone(workspaceId: string): boolean {
   const missing = useWorkspaces((s) => s.cwdMissing[workspaceId] === true);
-  const cwd = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId)?.cwd ?? null);
-  const [teamRow, setTeamRow] = useState(false);
   useEffect(() => {
     const onFocus = () => {
       void workspaceCwdExists(workspaceId)
@@ -71,6 +67,17 @@ function useProjectFolderGoneNotice(workspaceId: string, solo: boolean): BoardNo
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [workspaceId]);
+  return missing;
+}
+
+/** U31: the Board kept looking normal with its project's folder gone. The way
+ *  back, the Team page's Clone it again, shows only for a project in the team's
+ *  list. `cwdMissing` is read by a workspace refresh, so a return to the window
+ *  reads it again. */
+export function useProjectFolderGoneNotice(workspaceId: string, solo: boolean): (BoardNoteView & NoteSaid) | null {
+  const missing = useFolderGone(workspaceId);
+  const cwd = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId)?.cwd ?? null);
+  const [teamRow, setTeamRow] = useState(false);
   useEffect(() => {
     setTeamRow(false);
     if (!missing || solo || !cwd) return;
@@ -85,22 +92,23 @@ function useProjectFolderGoneNotice(workspaceId: string, solo: boolean): BoardNo
     };
   }, [missing, solo, cwd]);
   if (!missing) return null;
+  const text = teamRow ? `${PROJECT_FOLDER_GONE_BODY} ${CLONE_AGAIN_LOSES_COPIES}` : PROJECT_FOLDER_GONE_BODY;
+  const choices = teamRow ? [{ label: CLONE_AGAIN, onClick: () => useUi.getState().openSettingsSection("team-workspaces") }] : [];
   return {
     id: "project-folder-gone",
     kind: "broken",
     summary: PROJECT_FOLDER_GONE_SUMMARY,
+    title: PROJECT_FOLDER_GONE_TITLE,
+    text,
+    choices,
     body: (
       <div data-ply-project-folder-gone="">
         <Callout
           kind="info"
           iconTone="warn"
           title={PROJECT_FOLDER_GONE_TITLE}
-          text={teamRow ? `${PROJECT_FOLDER_GONE_BODY} ${CLONE_AGAIN_LOSES_COPIES}` : PROJECT_FOLDER_GONE_BODY}
-          actions={
-            teamRow ? (
-              <CBtn onClick={() => useUi.getState().openSettingsSection("team-workspaces")}>{CLONE_AGAIN}</CBtn>
-            ) : undefined
-          }
+          text={text}
+          actions={choices.length > 0 ? choices.map((c) => <CBtn key={c.label} onClick={c.onClick}>{c.label}</CBtn>) : undefined}
         />
       </div>
     ),

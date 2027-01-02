@@ -1169,13 +1169,35 @@ fn workspace_of<R: tauri::Runtime>(
         .ok_or_else(|| format!("workspace '{workspace_id}' not found"))
 }
 
+/// What a member who can't push is offered: nothing. `keep` keeps a removed
+/// setup on this computer and says so once; a page that only looks doesn't.
+fn for_reader(
+    status: &mut AdoptionStatus,
+    look: bool,
+    keep: impl FnOnce() -> (Option<crate::stop_sharing::SharingNote>, Option<SharedSetup>),
+) {
+    if !look && matches!(status.action, AdoptionAction::SetupRemoved { .. }) {
+        (status.sharing_note, status.shared_setup) = keep();
+    }
+    if let Some(SharedSetup::Declined { read_only, .. }) = status.shared_setup.as_mut() {
+        *read_only = true;
+    }
+    status.action = AdoptionAction::None;
+    if status.repo_board == Some(KanbanSyncMode::Local) {
+        status.repo_board = None;
+    }
+}
+
 /// The banner's status. Blocking (git reads, and `gh` when a conversion
 /// without a question needs to know this account can push): call from a
 /// worker. A switch or conversion is offered only where GitHub doesn't say
 /// this account can't push — that is the owner's Mac, not a reader's.
+/// `look`: a page that only says there is a question (the Wall). It keeps
+/// nothing and leaves what is said once to the Board and Settings.
 pub fn app_status<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     workspace_id: &str,
+    look: bool,
 ) -> Result<AdoptionStatus, String> {
     use tauri::Manager;
     let ws = workspace_of(app, workspace_id)?;
@@ -1256,7 +1278,7 @@ pub fn app_status<R: tauri::Runtime>(
                 // 1.175.0 (C1 round 2): write access wasn't known when the
                 // removal was found. A member who can't push has nothing to
                 // choose: the setup is kept here, and said once.
-                if matches!(status.action, AdoptionAction::SetupRemoved { .. }) {
+                for_reader(&mut status, look, || {
                     let said = crate::workspace_definition::with_workspace_lock(app, workspace_id, |stores, _| {
                         Ok(crate::stop_sharing::keep_for_reader(
                             stores,
@@ -1267,16 +1289,8 @@ pub fn app_status<R: tauri::Runtime>(
                     .ok()
                     .flatten();
                     let cache = load_cache(&configs, workspace_id);
-                    status.shared_setup = shared_setup(cache.as_ref(), &load_queue(&configs, workspace_id));
-                    status.sharing_note = said;
-                }
-                if let Some(SharedSetup::Declined { read_only, .. }) = status.shared_setup.as_mut() {
-                    *read_only = true;
-                }
-                status.action = AdoptionAction::None;
-                if status.repo_board == Some(KanbanSyncMode::Local) {
-                    status.repo_board = None;
-                }
+                    (said, shared_setup(cache.as_ref(), &load_queue(&configs, workspace_id)))
+                });
             }
         }
     }

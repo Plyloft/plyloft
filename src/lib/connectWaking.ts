@@ -33,6 +33,10 @@ export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   busy: "It isn’t at a free prompt.",
   unknown: "It isn’t at a free prompt.",
 };
+/** What helps a chat that is `changed` or `unverified`: only a call of its own
+ *  to Connect says which conversation it is in, so any other message may not
+ *  do. The person sends it: Plyloft may be looking at another conversation. */
+export const PROVE_IT = "Send it this message: “Use Connect and go on”.";
 export const STOPPED = {
   used: "Stopped: every wake was used",
   time: "Stopped: the time is over",

@@ -8,6 +8,7 @@
  * says (Claude draws only that it waits).
  */
 import { cardIdOfSessionKey, laneKey } from "../lib/buildBoth";
+import { teamNameNow } from "./teamNames";
 import { builderWaitingKey } from "../lib/builderWaiting";
 import { answerWords, isAnswered, looksAlike, NOT_WAITING, WENT_BACK } from "../lib/inboxAnswer";
 import { liveSessionPty } from "../lib/needsYou";
@@ -29,6 +30,7 @@ import { needsYouNow } from "./needsYouNow";
 import { updateHiddenBuilders } from "./sessionStates";
 import { useTiles } from "./tileStore";
 import { useUi } from "./uiStore";
+import { useWallOpen } from "./wallOpen";
 import { useWorkspaces } from "./workspaceStore";
 
 /** How long the Inbox says what was answered, or that a question left. */
@@ -66,7 +68,7 @@ export function askedOf(session: string | undefined, waiting: readonly AskedNow[
 function nameNow(pty: string): string | null {
   for (const board of Object.values(useTiles.getState().byWorkspace)) {
     const tile = board?.tiles.find((t) => t.ptyId === pty);
-    if (tile) return tile.label;
+    if (tile) return teamNameNow(tile) ?? tile.label;
   }
   for (const board of Object.values(useKanban.getState().byWorkspace)) {
     const card = board?.cards.find((c) => c.builder?.ptyId === pty || c.buildBoth?.lanes.some((l) => l.ptyId === pty));
@@ -255,8 +257,11 @@ export async function answerInInbox(q: AskedNow, name: string, answers: GivenAns
   if (sending.has(q.id)) return;
   sending.add(q.id);
   let line: string | null = null;
+  const at = Date.now();
   try {
     const said = await inboxQuestionAnswer(q.id, q.ptyId, answers);
+    // As one answered in its terminal.
+    useTiles.getState().markSubmitted(q.ptyId, false, at);
     const lines = q.questions.map((x, i) => ({ question: x.question, answer: said[i] ?? "" }));
     const done: JustAnswered = { id: q.id, ptyId: q.ptyId, name, askedAt: q.askedAt, lines };
     useInboxQuestions.setState((s) => {
@@ -309,6 +314,7 @@ export function watchInboxQuestions(): () => void {
     useUi.subscribe(look),
     useWorkspaces.subscribe(look),
     useBuilderScreensRead.subscribe(look),
+    useWallOpen.subscribe(look),
     useTiles.subscribe((s, was) => {
       if (Object.keys(s.byWorkspace).some((ws) => s.byWorkspace[ws]?.expandedTileId !== was.byWorkspace[ws]?.expandedTileId)) look();
     }),

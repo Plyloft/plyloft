@@ -143,6 +143,10 @@ export const COMPARE_ASK_LEAD: Readonly<Record<CompareAsk, string | undefined>> 
 export function fromLabelWords(v: CompareVendor): string {
   return v === "claude" ? "From Claude Code:" : "From Codex:";
 }
+/** On the Wall both chats can be the same AI: the label names the chat. */
+export const fromChatWords = (v: CompareVendor, name: string): string =>
+  `${fromLabelWords(v).slice(0, -1)} (${name.replace(/\s+/g, " ").trim()}):`;
+export const WALL_FROM_LINE = /^From (?:Claude Code|Codex) \(.+\):$/;
 export const COMPARE_NOTE_LABEL = "My note:";
 /** 1.179.0: the question block's label in the pasted text (prompt text for
  *  the AI), named after the tile the answer comes from. */

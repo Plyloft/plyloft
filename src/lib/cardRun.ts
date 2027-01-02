@@ -9,9 +9,8 @@
  */
 import type { KanbanCard } from "../ipc.ts";
 import { readyToShipForStage } from "./boardSemantics.ts";
-import { cardDelivery } from "./cardLifecycle.ts";
+import { cardDelivery, pausedOnClose } from "./cardLifecycle.ts";
 import type { CardRun, CardStep } from "./connectIpc.ts";
-import { FIX_ROUND_CAP } from "./fixRoundCheck.ts";
 
 export const AT_ONCE = [1, 2, 3];
 export const AT_ONCE_DEFAULT = 2;
@@ -80,6 +79,8 @@ export function standing(card: KanbanCard | undefined, step: CardStep, seen: Car
 
 /** Hours that may still be added. */
 export const hoursLeft = (run: CardRun) => Math.max(0, MAX_HOURS - run.hours);
+/** What one press adds. */
+export const moreHours = (run: CardRun) => Math.min(2, hoursLeft(run));
 /** Resume needs more time. */
 export const outOfTime = (run: CardRun) => run.ms >= run.hours * HOUR;
 
@@ -90,14 +91,6 @@ export const AFTER_MERGE = "Start each card only after I merged the one before";
 export const START_FROM = "Each card starts from the branch your cards go to. It doesn’t have the work of a card you haven’t merged.";
 export const ONE_LINE = "Plyloft is already starting other cards here. Create these, and start them when those are done.";
 
-/** What starting `n` cards opens. */
-export function sessionsWords(n: number, atOnce: number, byItself: boolean): string {
-  const open = n === 1 ? "1 Builder session starts" : `${n} Builder sessions start, ${atOnce >= n ? "all together" : atOnce === 1 ? "one at a time" : `${atOnce} at a time`}`;
-  return `${open}. When a Builder finishes, Plyloft presses Finish and check once: your checks run and the Reviewer reads the changes. ` +
-    (byItself ? `If the Reviewer asks for changes, the Builder gets up to ${FIX_ROUND_CAP} more rounds, each with another review. ` : "If the Reviewer asks for changes, the card waits for you, as you set. ") +
-    "All of it uses your plans. Claude and Codex still ask you for permissions. Nothing is shipped.";
-}
-
 const PAUSED: Record<NonNullable<CardRun["why"]>, string> = {
   person: "Paused: you stopped it",
   time: "Paused: the time is over",
@@ -107,21 +100,44 @@ const PAUSED: Record<NonNullable<CardRun["why"]>, string> = {
   quit: "Paused: Plyloft was closed",
 };
 
-/** “Cards: 2 working, 1 ready, 3 to start”. */
-export function lineWords(run: CardRun): string {
+/** “Cards: 2 working, 1 ready, 3 to start”. `board`: its cards. One that only
+ *  stopped with Plyloft is paused, as its tile says, and asks nothing. */
+export function lineWords(run: CardRun, board: readonly KanbanCard[] = []): string {
+  const held = run.cards.filter((c) => c.step === "needsYou" && board.some((b) => b.id === c.id && pausedOnClose(b))).length;
   const n = (...steps: CardStep[]) => run.cards.filter((c) => steps.includes(c.step)).length;
-  const need = n("needsYou");
+  const need = n("needsYou") - held;
   const parts = [
     [n("starting", "working"), "working"], [n("ready"), "ready"], [n("merged"), "merged"],
-    [need, need === 1 ? "needs you" : "need you"], [n("waiting"), "to start"],
+    [need, need === 1 ? "needs you" : "need you"], [held, "paused"], [n("waiting"), "to start"],
   ].filter(([count]) => count).map(([count, word]) => `${count} ${word}`);
   return `Cards: ${parts.join(", ")}`;
 }
 
-/** Why it doesn't go on. `title`: the card that didn't start. */
-export function pausedWords(run: CardRun, now: number, title?: string): string | null {
+/** A line that doesn't go on, in the words of the Wall, of the Inbox and of
+ *  Projects. Null: over, or its cards are being started. `asks`: it needs the
+ *  person, as a team does in `runNews`: not one they stopped, nor one the quit
+ *  did. `card`: the one that made it pause, until the person starts it. */
+export function pausedLine(run: CardRun | null | undefined, now: number, held?: KanbanCard, board?: readonly KanbanCard[]): { words: string; paused: string; asks: boolean; card?: string } | null {
+  if (!lineOpen(run) || lineOn(run, now)) return null;
+  const since = held?.builder?.ptyId ? held.id : undefined;
+  return { words: lineWords(run, board), paused: pausedWords(run, now, held?.title, since)!, asks: !run.why || ["refused", "asked", "time"].includes(run.why), ...(held && !since ? { card: held.id } : {}) };
+}
+
+/** The same as a title and the line under it. Null: none of it is left. */
+export function lineTitle(run: CardRun | null | undefined, now: number, board?: readonly KanbanCard[]): { head: string; sub: string } | null {
+  const paused = lineOpen(run) && pausedWords(run, now);
+  return lineOpen(run) ? { head: `${lineWords(run, board)}.`, sub: paused ? `${paused}.` : "" } : null;
+}
+
+/** Why it doesn't go on. `title`: the card that didn't start; `since`: its
+ *  id, when the person started it by hand and the others wait for Resume. */
+export function pausedWords(run: CardRun, now: number, title?: string, since?: string): string | null {
   const why = run.why ?? (lineOn(run, now) ? null : "time");
   if (!why) return null;
+  if (title && since && (why === "refused" || why === "asked")) {
+    const others = run.cards.some((c) => c.step === "waiting" && c.id !== since);
+    return `Paused: “${title}” has started${others ? ", the others wait" : ""}`;
+  }
   if (title && why === "refused") return `Paused: “${title}” didn’t start`;
   if (title && why === "asked") return `Paused: “${title}” needs an answer before it starts`;
   return PAUSED[why];

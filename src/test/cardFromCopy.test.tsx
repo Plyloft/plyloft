@@ -226,7 +226,7 @@ describe("a card made from a copy", () => {
     fireEvent.click(start);
     await waitFor(() => expect(view.tauri.callsOf("kanban_card_patch")).toHaveLength(1));
     await waitFor(() =>
-      expect(useToasts.getState().toasts.some((t) => t.title === "The change to the card wasn't saved")).toBe(true),
+      expect(useToasts.getState().toasts.some((t) => /^What you want of .* wasn't saved$/.test(t.title))).toBe(true),
     );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));

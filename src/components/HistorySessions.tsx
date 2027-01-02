@@ -3,12 +3,15 @@ import { terminalSessionsHistoryAll, type ShellEnvInfo } from "../ipc";
 import { machineWords } from "../lib/platform";
 import { inboxWhen } from "../lib/inboxView";
 import { SESSIONS_WINDOW_DAYS, sessionHistoryRows, type SessionHistoryRow } from "../lib/terminalConversations";
+import { OrchestratorPast } from "./wallPage/OrchestratorPast";
 import { resumeConversation } from "../store/resumeConversation";
 import { useWorkspaces } from "../store/workspaceStore";
 import { textMatches, type HistoryFilter } from "../lib/historyView";
 import { CBtn, ListView, StateWord, type ListColumn } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { resumeAccountOf, resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
+
+const ACTION_WORD = { show: "Open session", resume: "Resume", read: "Read", none: "Resume" } as const;
 
 /**
  * Terminals block P5 (owner, 2026-10-21): History › Sessions — the Claude
@@ -44,6 +47,7 @@ export function HistorySessions({
   const [message, setMessage] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [anywayFor, setAnywayFor] = useState<SessionHistoryRow | null>(null);
+  const [reading, setReading] = useState<SessionHistoryRow | null>(null);
   const reasonId = useId();
   // 1.179.0 (C2): with more than one Claude account, a row names its own.
   const accountRows = useClaudeAccountRows();
@@ -119,6 +123,7 @@ export function HistorySessions({
     async (r: SessionHistoryRow, anyway = false) => {
       // Windows walk: a live Codex tile has no conversation id until its
       // first turn, and Show needs only its tile.
+      if (r.action.kind === "read") return setReading(r);
       if (r.action.kind === "none" || (!r.cliSessionId && r.action.kind !== "show")) return;
       setBusyId(r.id);
       setMessage(null);
@@ -183,11 +188,11 @@ export function HistorySessions({
             size="sm"
             disabled={r.action.kind === "none" || busyId === r.id}
             title={r.action.kind === "none" ? r.action.reason : resumeNote(r)}
-            aria-label={`${r.action.kind === "show" ? "Open session" : "Resume"} ${r.title}`}
+            aria-label={`${ACTION_WORD[r.action.kind]} ${r.title}`}
             aria-describedby={r.action.kind === "none" ? `${reasonId}-${r.id}` : undefined}
             onClick={() => void act(r)}
           >
-            {r.action.kind === "show" ? "Open session" : "Resume"}
+            {ACTION_WORD[r.action.kind]}
           </CBtn>
           {r.action.kind === "none" && (
             <span id={`${reasonId}-${r.id}`} className="ux-sr-only">
@@ -202,6 +207,7 @@ export function HistorySessions({
   if (!active) return null;
   return (
     <div className="ux-history-list">
+      {reading?.cliSessionId && <OrchestratorPast conversation={reading.cliSessionId} account={resumeAccount(reading)} onClose={() => setReading(null)} />}
       <section aria-label="Sessions">
         <p className="ux-inbox-lede">
           The Claude and Codex sessions you opened in Terminals over the last {SESSIONS_WINDOW_DAYS} days. Resume picks

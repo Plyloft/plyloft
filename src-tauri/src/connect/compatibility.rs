@@ -20,7 +20,15 @@ pub(super) mod windows;
 #[cfg(windows)]
 use windows::output;
 #[cfg(windows)]
-pub(super) use windows::{codex_from_npm, through_another, FileStamp};
+pub(super) use windows::{behind_its_launcher, through_another, FileStamp};
+#[cfg(target_os = "macos")]
+pub(super) mod mac;
+#[cfg(target_os = "macos")]
+use mac as windows_or_mac;
+#[cfg(windows)]
+use windows as windows_or_mac;
+#[cfg(target_os = "macos")]
+pub(super) use mac::{same_file, through_another};
 use super::caller::process_path;
 
 /// Windows reads a program of hundreds of megabytes through its virus scan
@@ -38,12 +46,17 @@ struct FileStamp {
     size: u64,
     modified: (i64, i64),
     changed: (i64, i64),
+    directory: bool,
 }
 
 #[cfg(target_os = "macos")]
 impl FileStamp {
     fn of(path: &Path) -> Option<Self> {
         path.metadata().ok().map(Self::from)
+    }
+    /// On a Mac any difference is another file.
+    fn only_touched(&self, _since: &Self) -> bool {
+        false
     }
 }
 
@@ -56,6 +69,7 @@ impl From<std::fs::Metadata> for FileStamp {
             size: meta.size(),
             modified: (meta.mtime(), meta.mtime_nsec()),
             changed: (meta.ctime(), meta.ctime_nsec()),
+            directory: meta.is_dir(),
         }
     }
 }
@@ -66,9 +80,9 @@ struct Identity {
     canonical: PathBuf,
     selected_stamp: FileStamp,
     target_stamp: FileStamp,
-    /// The program itself, when `canonical` is the `node` that starts it.
-    #[cfg(windows)]
-    behind: Option<windows::Behind>,
+    /// The program itself, when `canonical` is the `node` that starts it, or
+    /// on a Mac the script that `node` reads.
+    behind: Option<windows_or_mac::Behind>,
 }
 
 #[cfg(target_os = "macos")]
@@ -78,7 +92,7 @@ impl Identity {
         false
     }
 
-    /// `path` is where Windows finds `node`.
+    /// `path` is where Windows finds `node`. A script is only npm's of Codex.
     fn read(program: &str, _path: &str) -> Option<Self> {
         let selected = Path::new(program);
         // Never guess a cwd or resolve a bare name differently from the PTY.
@@ -99,11 +113,13 @@ impl Identity {
         {
             return None;
         }
+        let behind = if mac::is_script(&canonical) { Some(mac::Behind::read(&canonical)?) } else { None };
         Some(Self {
             selected: selected.to_owned(),
             canonical,
             selected_stamp,
             target_stamp,
+            behind,
         })
     }
 }
@@ -132,6 +148,12 @@ impl Proof {
         if !super::caller::has_group(pid) {
             return false;
         }
+        // On a Mac `node` is still on its way, and may become the program
+        // later: who starts the helper is what counts (`caller::is_tiles_from`).
+        #[cfg(target_os = "macos")]
+        if self.behind_node() {
+            return self.measured.elapsed() < PROOF_TTL && process_path(pid).is_some();
+        }
         let started = Instant::now();
         let parent = std::cell::OnceCell::new();
         self.verify_image(
@@ -157,7 +179,11 @@ impl Proof {
     ) -> bool {
         for delay_ms in [1, 2, 4, 8, 16, 32, 32, 0] {
             let Some(path) = image() else { return false };
-            if path == self.identity.canonical {
+            #[cfg(target_os = "macos")]
+            let same = same_file(&path, &self.identity.canonical);
+            #[cfg(windows)]
+            let same = path == self.identity.canonical;
+            if same {
                 return self.measured.elapsed() < PROOF_TTL
                     && FileStamp::of(&path).is_some_and(|now| {
                         #[cfg(windows)]
@@ -175,23 +201,29 @@ impl Proof {
         false
     }
 
-    /// The program itself, past npm's launchers.
-    #[cfg(windows)]
+    /// The program itself, past npm's launchers and Scoop's.
     pub(super) fn program(&self) -> PathBuf {
         let behind = self.identity.behind.as_ref().map(|behind| &behind.native);
         behind.unwrap_or(&self.identity.canonical).clone()
     }
 
-    /// The terminal's own process is the `node` that starts it.
-    #[cfg(windows)]
+    /// The terminal's own process is the launcher that starts it: `node`, or
+    /// Scoop's.
     pub(super) fn behind_node(&self) -> bool {
         self.identity.behind.is_some()
     }
 
     /// `with`: the `NODE_OPTIONS` its terminal gets.
-    #[cfg(windows)]
     pub(super) fn runs_as_checked(&self, with: Option<&std::ffi::OsStr>) -> bool {
-        !self.behind_node() || with.is_none_or(|with| with.to_str().is_some_and(|with| !windows::runs_more(with)))
+        // Only npm's has a package, and a `node` that reads them.
+        let node = self.identity.behind.as_ref().is_some_and(|behind| behind.version.is_some());
+        !node || with.is_none_or(|with| with.to_str().is_some_and(|with| !windows_or_mac::runs_more(with)))
+    }
+
+    /// Still the files the version was asked of.
+    #[cfg(target_os = "macos")]
+    pub(super) fn holds(&self) -> bool {
+        !self.touched()
     }
 
     /// Still the files the version was asked of. It can take seconds.
@@ -212,8 +244,8 @@ impl Proof {
     }
 
     /// Only the date of change moved since the version was read. It has to be
-    /// asked again before the chat's channel opens (`still_holds`).
-    #[cfg(windows)]
+    /// asked again before the chat's channel opens (`still_holds`). On a Mac,
+    /// any difference.
     pub(super) fn touched(&self) -> bool {
         self.now().as_ref() != Some(&self.identity)
     }
@@ -237,7 +269,6 @@ impl Proof {
         })
     }
 
-    #[cfg(windows)]
     fn now(&self) -> Option<Identity> {
         Identity::read(self.identity.selected.to_str()?, &self.path)
     }
@@ -329,14 +360,19 @@ impl Proofs {
         self.latest.lock().clear();
     }
 
+    /// What it says now, for a question asked before any chat opens. It proves
+    /// nothing about one that opens later.
+    pub(super) fn version(&self, cli: Cli, program: &str, path: &str) -> Option<String> {
+        self.probe(cli, program, path, None).map(|proof| proof.version)
+    }
+
     fn probe(&self, cli: Cli, program: &str, path: &str, folder: Option<&str>) -> Option<Proof> {
         let (identity, version) = settled(
             || Identity::read(program, path),
             || read_version(&self.children, cli, program, path, folder, PROBE_TIMEOUT),
         )?;
         // What ran is what its package says it has.
-        #[cfg(windows)]
-        if identity.behind.as_ref().is_some_and(|behind| behind.version != version) {
+        if identity.behind.as_ref().is_some_and(|behind| behind.version.as_ref().is_some_and(|its| *its != version)) {
             return None;
         }
         Some(Proof {

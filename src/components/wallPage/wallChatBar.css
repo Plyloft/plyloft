@@ -1,0 +1,122 @@
+/* One row over a chat open on the Wall: its name, its state, Chat and
+   Terminal, and the ⋯. One size and one weight, but for the name. */
+.wall-chat-bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 49px;
+  padding: 0 var(--wall-gap) 0 20px;
+  border-bottom: 1px solid var(--wall-line);
+  background: var(--wall-tile);
+  color: var(--wall-soft);
+  container: wall-chat-bar / inline-size;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Alone, it goes on from the path of the page, over the same line. */
+.wall-chat-bar--page {
+  flex: 1 1 0;
+  height: var(--stage-wall-top);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* Another chat was closed, and the keyboard waits here. */
+.wall-chat-bar:focus {
+  outline: none;
+}
+.wall-chat-bar:focus-visible:not([data-by-mouse]) {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+.wall-chat-bar-name {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  gap: var(--space-2xs);
+  /* Some 18 letters, where they fit: the state is cut before the name. */
+  min-width: min(12em, 40%);
+}
+/* Over: its buttons need the room, and the ⋯ stays whole. */
+.wall-chat-bar:has(> .wall-chat-bar-ended) > .wall-chat-bar-name {
+  min-width: 5em;
+}
+.wall-chat-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--wall-ink);
+  font-weight: var(--wall-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Beside others, only the one the keys act on has its name in black. */
+.wall-chat-bar[data-aside] .wall-chat-name {
+  color: var(--wall-soft);
+}
+.wall-chat-state {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 8px;
+  min-width: var(--wall-mark);
+  max-width: 50%;
+}
+.wall-chat-state > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* It is the person's turn: seen from across the page. */
+.wall-chat-state[data-turn] {
+  color: var(--wall-turn);
+}
+.wall-chat-bar > .wall-tabs {
+  flex: none;
+}
+/* The chosen one's line lies on the row's own. */
+.wall-chat-bar--page > .wall-tabs .wall-tab {
+  min-height: var(--stage-wall-top);
+}
+.wall-chat-bar > .wall-act {
+  position: relative;
+  min-width: var(--wall-act-h);
+  margin-left: -8px;
+  padding: 0;
+}
+.wall-chat-bar-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wall-turn);
+}
+.wall-chat-bar-ended {
+  display: flex;
+  flex: none;
+  gap: var(--wall-gap);
+}
+/* No room for every word: the shape stays, its words are its tooltip and what
+   a screen reader says. */
+@container wall-chat-bar (max-width: 520px) {
+  .wall-chat-state:not([data-turn]) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+@container wall-chat-bar (max-width: 300px) {
+  .wall-chat-state > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

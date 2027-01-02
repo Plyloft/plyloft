@@ -43,16 +43,22 @@ export function planChallengeOfferedOn(state: CardPresentationState): boolean {
 
 /** The form's line: who proposes, who critiques, the rounds — and, with one
  *  vendor, that they are two separate sessions and why the other is out. */
-export function lineupLine(preferred: ChatVendor, readiness: VendorReadiness, rounds = 2): string | null {
+/** `named`: an AI in the words of the card's account for that role. */
+export function lineupLine(
+  preferred: ChatVendor,
+  readiness: VendorReadiness,
+  rounds = 2,
+  named: (vendor: ChatVendor, role: "builder" | "challenger") => string = chatVendorName,
+): string | null {
   const lineup = twoAisLineup(preferred, readiness);
   if (!lineup) return null;
-  const p = chatVendorName(lineup.proposer);
-  const c = chatVendorName(lineup.critic);
+  const p = named(lineup.proposer, "builder");
+  const c = named(lineup.critic, "challenger");
   const roundWords = `${rounds} rounds.`;
   if (lineup.proposer === lineup.critic) {
     const other: ChatVendor = lineup.proposer === "claude" ? "codex" : "claude";
     const why = readiness[other].reason;
-    return `${p} proposes, ${c} critiques: two separate ${p} sessions. ${roundWords}${why ? ` ${why}.` : ""}`;
+    return `${p} proposes, ${c} critiques: two separate ${chatVendorName(lineup.proposer)} sessions. ${roundWords}${why ? ` ${why}.` : ""}`;
   }
   const builder = lineup.proposer === preferred ? " (this card's Builder)" : "";
   return `${p} proposes${builder}, ${c} critiques. ${roundWords}`;

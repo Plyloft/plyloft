@@ -56,6 +56,23 @@ const box = (text: string) => ["• Done.", "", `› ${text}`, "", "  GPT-6.3 As
 for (const text of ["Ask Codex to do anything", "fix the header"]) assert.deepEqual(keySeen("p", "\r", () => box(text)), { drawn: 140, marked: 0 }, text);
 assert.equal(keySeen("p", "y", () => box("fix it")), undefined);
 const plan = ["  Implement this plan?", "", "› 1. Yes, implement this plan", "  2. Yes, clear context and implement", "", "  Press enter to confirm or esc to go back"];
-for (const rows of [plan, ...screens.filter((s) => s.name !== "codex: command approval" && s.vendor === "codex").map((s) => s.rows)]) assert.equal(keySeen("p", "\r", () => rows), undefined, rows.join("\n"));
+for (const rows of [plan, ...screens.filter((s) => !["codex: command approval", "codex: trust this folder"].includes(s.name) && s.vendor === "codex").map((s) => s.rows)]) assert.equal(keySeen("p", "\r", () => rows), undefined, rows.join("\n"));
+// The question about the folder, as Codex starts: only on its first choice, which
+// goes on to the conversation the terminal was opened for.
+const trusts = (last = "Quit", mark = 1) => ["  Folder access", "  /Users/person/my-site", "", "  Trust this folder? Codex can read, edit, and run files here, subject to your",
+  "  permission settings. Your trust decision will be saved.", "", `${mark === 1 ? "›" : " "} 1. Trust and continue`, `${mark === 2 ? "›" : " "} 2. ${last}`, "", "  enter continue · esc back", "", ""];
+const trust = { drawn: 140, marked: 1, starts: true };
+// Codex 0.180.0 follows the mouse from its start, and a click is how a person
+// gets to that terminal. A move, the wheel and the release are none.
+for (const press of ["\x1b[<0;35;33M", "\x1b[<2;1;1M"]) {
+  assert.deepEqual(keySeen("p", press, () => trusts()), trust);
+  for (const rows of [box(""), trusts("Quit", 2), real()]) assert.equal(keySeen("p", press, () => rows), undefined);
+}
+for (const other of ["\x1b[<35;35;33M", "\x1b[<64;35;33M", "\x1b[<0;35;33m"]) assert.equal(keySeen("p", other, () => trusts()), undefined);
+const captured = readFileSync(new URL("../../src-tauri/src/builder_screens_fixtures/codex-0.171-mac-trust-3-question.txt", import.meta.url), "utf8").split("# ----\n")[1].split("\n");
+for (const rows of [trusts(), trusts("Back to Agent Command Center"), captured, screens.find((s) => s.name === "codex: trust this folder")!.rows,
+  trusts().flatMap((row) => row.match(/.{1,30}(?:\s|$)|\S+/g) ?? [""])]) assert.deepEqual(keySeen("p", "\r", () => rows), trust, rows.join("\n"));
+for (const rows of [trusts("Quit", 2), trusts("Quit", 0), trusts("Choose another folder"), trusts().slice(4), trusts().slice(0, -3), [...trusts(), "› Ask Codex to do anything", "", "  GPT-6.3 Astra low"]])
+  assert.notEqual(keySeen("p", "\r", () => rows)?.starts, true, rows.join("\n"));
 assert.equal(keySeen("other", "\r", () => real()), undefined, "a terminal nobody follows");
 console.log("codexPermission: ok");

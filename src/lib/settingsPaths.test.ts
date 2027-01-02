@@ -189,7 +189,7 @@ assert.deepEqual(
 );
 
 const sources = [
-  ...walk(SRC).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/\.d\.ts$/.test(f)),
+  ...walk(SRC).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !/\.d\.ts$/.test(f) && !/wallSettings\.ts$/.test(f)), // the Wall's names for these paths: its own test reads them
   ...walk(RUST).filter((f) => f.endsWith(".rs") && !f.endsWith("_tests.rs")),
 ];
 const found: { file: string; line: number; text: string; why: string }[] = [];

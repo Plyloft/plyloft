@@ -4,6 +4,7 @@ import { CBtn } from "../ui/primitives";
 import { Icon } from "../ux/Icon";
 import type { ExchangeWait, summarizeWaits } from "../../lib/connectActivity";
 import type { ChatState } from "../../lib/connectIpc";
+import type { MapTone } from "../../lib/connectMapWords";
 
 type Activity = ReturnType<typeof summarizeWaits>;
 import "../ux/connectGraph.css";
@@ -26,6 +27,10 @@ export type GraphNode = {
   orchestrator?: boolean;
   /** The closed word the orchestrator reads too. */
   chat?: ChatState;
+  /** Of a team that works to the end: `status` says what it is doing. */
+  team?: boolean;
+  /** `you`: it goes on only with the person. `ok`: done, and it went well. */
+  tone?: MapTone;
 };
 
 export type GraphEdge = {
@@ -854,6 +859,7 @@ export function ConnectGraph({
                 receipt: "Receipt",
                 message: "Message",
                 task: "Task",
+                woken: "Task",
                 work: "Working",
               };
               const label = `${from} ${edge.both ? "↔" : "→"} ${to}${edge.paused ? ", paused" : activity ? `, ${activity.label.toLowerCase()} · ${activity.age}${activity.count === 1 ? " old" : ""}` : ""}`;
@@ -1117,25 +1123,21 @@ export function ConnectGraph({
                     data-tone={
                       node.paused
                         ? "paused"
-                        : node.attention || (node.activity && node.activity.phases.some((p) => p !== "work")) ||
-                            waitLabel ||
-                            node.status === "Your decision"
+                        : node.attention || node.tone === "you" || node.activity?.phases.includes("decision")
                           ? "attention"
-                          : node.ready
-                            ? "ready"
-                            : ""
+                          : node.tone ?? ""
                     }
                   >
                     <i aria-hidden="true" />
                     <span
                       aria-label={
                         node.activity
-                          ? `${node.direction} · ${node.status} · ${node.activityHint}`
+                          ? [!node.team && node.direction, node.status, node.activityHint].filter(Boolean).join(" · ")
                           : undefined
                       }
                       title={summary || node.activityHint || node.status}
                     >
-                      {node.activity && node.direction
+                      {node.activity && node.direction && !node.team
                         ? node.activity.phases.length > 1
                           ? `${node.direction} · ${node.activity.count} open`
                           : `${node.direction} · ${node.activity.shortLabel}`
@@ -1228,7 +1230,7 @@ export function ConnectGraph({
                 Waiting chain · {waiting}
               </span>
             )}
-            {chosen?.activity && !chosenEdge && (
+            {chosen?.activity && !chosen.team && !chosenEdge && (
               <span className="ux-connect-graph-waiting" title={chosen.activityHint}>
                 {chosen.activity.label} · {chosen.activity.age}{chosen.activity.count === 1 && " old"}
               </span>
@@ -1236,7 +1238,7 @@ export function ConnectGraph({
             {!draftName && !chosenEdge && !waiting && (
               <span>
                 {chosen
-                  ? `${related.length} ${related.length === 1 ? "link" : "links"}${chosen.activity ? "" : ` · ${chosen.status}`}`
+                  ? `${related.length} ${related.length === 1 ? "link" : "links"}${chosen.activity && !chosen.team ? "" : ` · ${chosen.status}`}`
                   : "Select a session or link to see its details."}
               </span>
             )}

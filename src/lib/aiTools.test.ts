@@ -569,6 +569,12 @@ assert.doesNotMatch(notFoundNoSetting.todo, /Program folders/);
     "Sign in to Codex to go on, or press Skip for now.",
     "the quicker action when one tool only needs a sign-in",
   );
+  // Opened by the Wall's box: there is no Skip to press.
+  const only = (facts: typeof none, running = false) => aiContinueReason({ running, aiReady: false, facts, noSkip: true });
+  assert.equal(only(none), "Install Claude Code or Codex to go on.");
+  assert.equal(only({ ...none, codex: F(true, true) }), "Sign in to Codex to go on.");
+  assert.equal(only({ ...none, codex: F(true, false) }), "Codex: Installed but not starting. Reinstall it.");
+  assert.equal(only(none, true), "Plyloft is still installing or signing in. Done works when that is done.");
   // (d)
   assert.match(AI_SUBSCRIPTION_LINE, /Anthropic or OpenAI/);
 }

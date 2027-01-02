@@ -494,7 +494,7 @@ assert.match(pages["BuildsRunsPage.tsx"], /Keep run history for/);
   assert.ok(efforts.every((at) => at > every), "both in Every project");
   assert.match(page, /<Section title="Models" scope="this-mac">/);
   assert.match(page, /MODELS_PRECEDENCE/, "Models says which choice wins");
-  assert.match(page, /back=\{\{ label: entryById\("claude-codex"\)\.label, onClick: onBack \}\}/, "the way back is AI and models");
+  assert.match(page, /back=\{onBack && \{ label: entryById\("claude-codex"\)\.label, onClick: onBack \}\}/, "the way back is AI and models");
 }
 
 // ── CL-4: the open workspace's own models, under the app rows ─────────────
@@ -517,7 +517,7 @@ assert.match(pages["BuildsRunsPage.tsx"], /Keep run history for/);
   // models by "models for this workspace".
   const general = readFileSync(new URL("../RepositorySettings.tsx", dir), "utf8");
   assert.doesNotMatch(general, /label="Models for this workspace"/);
-  assert.match(wsModels, /<Section title=\{onlyInTitle\(ws\.name\)\} scope="this-mac">[\s\S]*label="Builder"/);
+  assert.match(wsModels, /<Section title=\{title \?\? onlyInTitle\(ws\.name\)\} scope="this-mac">[\s\S]*label="Builder"/);
   // 1.174.0 (DS4, scene 8): the team's suggestions are General's.
   assert.match(general, /<TeamModelsSection workspaceId=\{workspaceId\}/);
   assert.match(general, /<TeamModelsPage workspaceId=\{workspaceId\} \/>/);

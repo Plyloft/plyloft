@@ -6,6 +6,7 @@
 // pasted, not typed key by key, and each step awaits its own state.
 import { describe, expect, it } from "vitest";
 import { ProgramFoldersRow } from "../components/settings/ProgramFoldersRow";
+import { RowBriefContext } from "../components/ux";
 import { useMacSettings } from "../components/settings/useMacSettings";
 import type { ProgramFoldersVerdict } from "../lib/programFolders";
 import { DEFAULT_SETTINGS, useSettings } from "../store/settingsStore";
@@ -186,5 +187,67 @@ describe("the Program folders row", () => {
     expect(tauri().callsOf("program_folders_check")).toHaveLength(0);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(saved()).toBe(SHELL_LIST));
+  });
+});
+
+describe("leaving the field with the mouse", () => {
+  const BAD = "/opt/pretend-one:/usr/bin:/bin";
+  function Page() {
+    const mac = useMacSettings();
+    return (
+      <RowBriefContext.Provider value={() => "Short."}>
+        <input aria-label="Scrollback" />
+        <ProgramFoldersRow mac={mac} />
+        <button type="button">The switch below</button>
+      </RowBriefContext.Provider>
+    );
+  }
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+  const good = "/usr/bin:/opt/homebrew/bin";
+
+  it("saves, and what is typed next goes where the person pressed", async () => {
+    load(null);
+    const { user } = renderUi(<Page />);
+    await user.click(box());
+    await user.paste(good);
+    await user.click(screen.getByRole("textbox", { name: "Scrollback" }));
+    await waitFor(() => expect(saved()).toBe(good));
+    await settled();
+    await user.keyboard("7");
+    expect([(screen.getByRole("textbox", { name: "Scrollback" }) as HTMLInputElement).value, box().value]).toEqual(["7", good]);
+  });
+
+  it("doesn't take the keyboard back when the press left it nowhere", async () => {
+    load(null);
+    const { user } = renderUi(<Page />);
+    await user.click(box());
+    await user.paste(good);
+    act(() => box().blur());
+    await waitFor(() => expect(saved()).toBe(good));
+    await settled();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("the notice waits for the press in course", async () => {
+    load(null);
+    tauri().fixture("program_folders_check", () => ({ ...base, found: everything, problems: ["namesAFile"], useFolders: HOME_BIN }));
+    const { user } = renderUi(<Page />);
+    await user.click(box());
+    await user.paste(BAD);
+    const below = screen.getByRole("button", { name: "The switch below" });
+    await user.pointer({ target: below, keys: "[MouseLeft>]" });
+    await settled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.pointer({ target: below, keys: "[/MouseLeft]" });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  it("with a notice under it, the whole explanation opens over the row", async () => {
+    load(OWNERS);
+    renderUi(<Page />);
+    await screen.findByRole("alert");
+    act(() => box().focus());
+    await waitFor(() => expect(document.querySelector(".ux-row-whole")).toBeTruthy());
+    expect(document.querySelector(".ux-row-whole")!.className).toContain("ux-row-whole--up");
   });
 });

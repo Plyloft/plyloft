@@ -2,7 +2,7 @@
 // it: when its screen last changed by work (not by its own resize redraw),
 // and when output last changed what it draws. Both need the screen read after
 // every drawn batch, so they are kept only while Compare is on in the tile's
-// workspace (always on Windows, where the tile's own stamp reads the screen
+// workspace or the chat is open on the Wall (always on Windows, where the tile's own stamp reads the screen
 // anyway).
 //
 // While they aren't kept, and at the start, what isn't known is told the

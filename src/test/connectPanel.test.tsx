@@ -122,6 +122,18 @@ describe("Connect side panel", () => {
     expect(screen.getByText(KEPT)).toBeTruthy();
   });
 
+  it.each(["blocked", "declined", "completed"] as const)("beside what a chat reported, its chat is one press away where it waits for an answer: %s", async (status) => {
+    const task: Item = { ...request, id: "t1", kind: "task", from: "a", to: ["d"], text: "Write the page", status, received: ["d"], origin: "agent", progress: [{ stage: status, text: "Blue or green?", at: 2, note: "n1" }] };
+    const p = props({ selected: null, state: { ...state, items: [task] }, messageSelection: 1, reveal: { request: "t1", n: 1 } });
+    const { user } = renderUi(<ConnectPanel {...p} />);
+    const its = within((await screen.findByText(/Blue or green\?/)).closest("article")!);
+    const press = its.queryByRole("button", { name: "Open the chat: Integration" });
+    expect(!!press).toBe(status !== "completed");
+    if (!press) return;
+    await user.click(press);
+    expect(p.onFocus).toHaveBeenCalledWith(["d"]);
+  });
+
   it("leads with navigation and keeps session counts after the current view", async () => {
     const p = props({ selected: null, state: { ...state, items: [request] } });
     const { user, rerender } = renderUi(<ConnectPanel {...p} />);

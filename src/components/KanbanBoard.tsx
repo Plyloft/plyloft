@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GoLiveSheet } from "./GoLiveSheet";
 import { NewCardAreaPick, useNewCardArea } from "./CardAreaLine";
+import { focusIsNowhere, giveBackTo } from "../lib/hiddenFocus";
 import { RELEASE_UNREAD } from "../lib/projectRelease";
 import { boardReleaseItem } from "../lib/releaseSheet";
 import { openHeaderRelease, openRelease, useHeaderRelease } from "../store/projectRelease";
@@ -109,6 +110,7 @@ import { focusNewCardBrief } from "./followUpFocus";
 import { ARRIVED_MS, BoardEmptyHero, NEW_CARD_FAILED } from "./BoardEmptyHero";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { pushErrorToast } from "../lib/errorToast";
+import { noCorrection } from "../lib/noCorrection";
 
 /** P-A (Challenger): each card's presentation, computed once by the Board
  *  from its one subscription to the live facts and read by its cards. The
@@ -1314,9 +1316,8 @@ function takeLeaveFocus(cardId: string): void {
   if (!leaving || leaving.until < Date.now() || !leaving.neighbour) return;
   const neighbour = leaving.neighbour;
   requestAnimationFrame(() => {
-    const at = document.activeElement;
     // Only a focus the card took with it: never one the member moved.
-    if (at && at !== document.body) return;
+    if (!focusIsNowhere()) return;
     document
       .querySelector<HTMLElement>(`.board-columns [data-ply-board-card-id="${CSS.escape(neighbour)}"]`)
       ?.focus();
@@ -1467,6 +1468,8 @@ function BoardColumn({
   addingRef.current = adding;
   const [draftTitle, setDraftTitle] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
+  // What New card was pressed on: Enter and Esc give it the keyboard back.
+  const askedFrom = useRef<Element | null>(null);
   // 2026-10-16 walk: "Create and plan with two AIs" made two cards 4 ms
   // apart — the press added one, then the field's blur (WebKit blurs a
   // field as it leaves the page, read with its last props) added the same
@@ -1510,6 +1513,7 @@ function BoardColumn({
 
   useEffect(() => {
     if (focusNewTask <= 0 || readOnly) return;
+    if (!addingRef.current) askedFrom.current = document.activeElement;
     setAdding(true);
     onNewTaskShown?.(focusNewTask);
     // 1.171.0 (E2): the field opens where it can be seen.
@@ -1601,6 +1605,7 @@ function BoardColumn({
             }}
           >
             <input
+              {...noCorrection}
               ref={inputRef}
               type="text"
               className="board-card-new-input"
@@ -1619,6 +1624,7 @@ function BoardColumn({
                 if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   commitAdd(false, modOnly(e));
+                  giveBackTo(askedFrom.current);
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   // Given up: the blur as the field goes adds nothing.
@@ -1627,6 +1633,7 @@ function BoardColumn({
                   setAdding(false);
                   setDraftTitle("");
                   setAddFailed(false);
+                  giveBackTo(askedFrom.current);
                   // A palette's "Create and plan with two AIs…" given up:
                   // the next card made here is a plain one.
                   usePlanExchange.getState().takeNewCardPlan(workspaceId);

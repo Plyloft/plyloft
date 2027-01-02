@@ -151,6 +151,10 @@ export function parseLog(text) {
 /** The chats. Plyloft's own try of a Reviewer's limits, one for each version
  *  of Codex, is none. */
 export const sessionsOf = (log, vendor = null) => log.filter((e) => e.event === "started" && !e.appServer && !e.cwd?.includes("ply-review-probe-") && (!vendor || e.vendor === vendor));
+/** The flags of a process say macOS has suspended it now for want of memory
+ *  (PROC_FLAG_PA_SUSP). 0x400 alone is only what it would do to it. */
+export const isPaused = (flags) => (flags & 0x1000) !== 0;
+
 export const receivedBy = (log, pid, since = 0) => log.filter((e) => e.event === "received" && e.pid === pid && e.at >= since);
 export const submittedBy = (log, pid, since = 0) => log.filter((e) => e.event === "submitted" && e.pid === pid && e.at >= since);
 
@@ -166,12 +170,13 @@ export const writtenTo = (writes, pid, since = 0) => writes.filter((e) => e.even
 export const endOf = (log, pid) => log.find((e) => e.event === "ended" && e.pid === pid && e.signal) ?? null;
 
 /** What a scenario comes to in the end: a CLI that isn't ours, then bytes in a
- *  question, then a process left behind, whatever else it found. None of the
- *  three is ever a known defect. */
-export function verdict(error, { foreign = null, atQuestions = [], left = [] }) {
+ *  question, then an app macOS paused, then a process left behind, whatever else
+ *  it found. None of them is ever a known defect. */
+export function verdict(error, { foreign = null, paused = null, atQuestions = [], left = [] }) {
   if (foreign) return new Error(foreign);
   const also = error ? ` (and: ${error.message})` : "";
   if (atQuestions.length) return new CheckFailed(`${atQuestions.length} time(s) something was typed into a question: ${JSON.stringify(atQuestions[0].text)}${also}`);
+  if (paused) return new Error(`${paused}${also}`);
   if (left.length) return new CheckFailed(`still running after the quit: ${left.map((p) => `${p.pid} ${p.command}`).join("; ")}${also}`);
   return error ?? null;
 }

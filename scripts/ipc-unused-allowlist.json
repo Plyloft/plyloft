@@ -31,7 +31,7 @@
   "stop_card_try_sessions": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)",
   "swarm_export": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)",
   "swarm_instance_abort": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)",
-  "templates_demote": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)",
-  "templates_fork": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)",
-  "templates_promote": "dead wrapper: only an ipc.ts wrapper nothing calls names it (1.174.0 B4 baseline)"
+  "templates_demote": "nothing calls it: its dead ipc.ts wrapper is gone (1.174.0 B4 baseline)",
+  "templates_fork": "nothing calls it: its dead ipc.ts wrapper is gone (1.174.0 B4 baseline)",
+  "templates_promote": "nothing calls it: its dead ipc.ts wrapper is gone (1.174.0 B4 baseline)"
 }

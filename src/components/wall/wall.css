@@ -1,0 +1,848 @@
+/* The Wall's look (card 1.5): one set of colours and sizes, light and dark,
+   and the pieces built on them. Everything is under `.wall`, so no other
+   screen changes.
+
+   The rules, final (owner, 2026-12-30):
+   - pure greys and 1px lines that neighbours share;
+   - one filled button per screen (`wall-act--main`), black, or its
+     equivalent in dark;
+   - orange (`--wall-turn`) only when it is the person's turn, green
+     (`--wall-fine`) only when it is fine; no other colour, none to choose;
+   - the font is the system's, on Mac and Windows;
+   - a state is a shape and a word first, a colour second.
+
+   Colours appear only in the two token blocks below. Contrast is checked by
+   src/lib/wallLook.test.ts. */
+
+/* ── Tokens ───────────────────────────────────────────────────────────── */
+.wall {
+  --wall-page: #fafafa;
+  --wall-tile: #ffffff;
+  --wall-line: #e5e5e5;
+  --wall-ink: #171717;
+  --wall-soft: #666666;
+  --wall-hover: #f3f3f3;
+  --wall-chosen: #e9e9e9;
+  --wall-main: #171717;
+  --wall-on-main: #ffffff;
+  --wall-turn: #b84a0a;
+  --wall-fine: #15773a;
+
+  --wall-text: 14px;
+  --wall-text-line: 20px;
+  --wall-say: 16px;
+  --wall-say-line: 23px;
+  --wall-medium: 500;
+  --wall-strong: 600;
+
+  --wall-gap: 8px;
+  --wall-pad: 16px;
+  --wall-act-h: 32px;
+  --wall-part-act: 132px;
+  --wall-bar-h: 48px;
+  --wall-bar-h-small: 44px;
+  --wall-row-h: 46px;
+  --wall-radius: 7px;
+  --wall-radius-sheet: 8px;
+  --wall-mark: 14px;
+  --wall-tile-min: 340px;
+  --wall-side-pad: 8px;
+  --wall-side-gap: 20px;
+  --wall-ring: 2px;
+
+  color-scheme: light;
+}
+/* With Void the Wall uses its dark set: there is no third one. */
+:root:is([data-theme="dark"], [data-theme="void"]) .wall {
+  --wall-page: #0f0f0f;
+  --wall-tile: #161616;
+  --wall-line: #2c2c2c;
+  --wall-ink: #f1f1f1;
+  --wall-soft: #a1a1a1;
+  --wall-hover: #222222;
+  --wall-chosen: #2e2e2e;
+  --wall-main: #f1f1f1;
+  --wall-on-main: #111111;
+  --wall-turn: #fb9a55;
+  --wall-fine: #5bd089;
+
+  color-scheme: dark;
+}
+
+/* ── Ground ───────────────────────────────────────────────────────────── */
+.wall {
+  background: var(--wall-page);
+  color: var(--wall-ink);
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+}
+/* Only the pieces: what else stands in the Wall keeps its own rules. */
+.wall-act:focus-visible,
+.wall-row:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: var(--wall-ring);
+}
+
+/* ── Nothing to show ──────────────────────────────────────────────────── */
+.wall-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--wall-pad);
+  padding: var(--wall-pad);
+  color: var(--wall-soft);
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+  text-align: center;
+}
+.wall-empty > p {
+  margin: 0;
+  max-width: 44ch;
+  text-wrap: balance;
+}
+
+/* ── Status mark: four shapes ─────────────────────────────────────────── */
+.wall-mark {
+  flex: none;
+  width: var(--wall-mark);
+  height: var(--wall-mark);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.wall-mark--needs-you {
+  color: var(--wall-turn);
+  fill: currentColor;
+}
+.wall-mark--working {
+  color: var(--wall-ink);
+  animation: wall-turning 1.6s linear infinite;
+}
+.wall-mark--ready {
+  color: var(--wall-fine);
+  stroke-width: 2.2;
+}
+.wall-mark--quiet {
+  color: var(--wall-soft);
+}
+@keyframes wall-turning {
+  to {
+    transform: rotate(1turn);
+  }
+}
+/* The open ring is told from the closed one standing still, too. */
+@media (prefers-reduced-motion: reduce) {
+  .wall-mark--working {
+    animation: none;
+  }
+}
+
+/* ── Button ───────────────────────────────────────────────────────────── */
+.wall-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  max-width: 100%;
+  min-height: var(--wall-act-h);
+  padding: 5px 12px;
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius);
+  background: var(--wall-tile);
+  color: var(--wall-ink);
+  font-weight: var(--wall-medium);
+  line-height: var(--wall-text-line);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wall-act:hover {
+  background: var(--wall-hover);
+}
+.wall-act--main {
+  border-color: var(--wall-main);
+  background: var(--wall-main);
+  color: var(--wall-on-main);
+}
+.wall-act--main:hover {
+  background: var(--wall-main);
+  opacity: 0.88;
+}
+.wall-act--quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--wall-soft);
+}
+/* Every look is the same when it can't be pressed: a quiet one would
+   otherwise pass for one that can. */
+.wall-act:disabled,
+.wall-act[aria-disabled="true"] {
+  border-color: var(--wall-line);
+  background: none;
+  color: var(--wall-soft);
+  font-weight: inherit;
+  opacity: 1;
+  cursor: default;
+}
+
+/* ── Tile ─────────────────────────────────────────────────────────────── */
+/* Each tile draws its own 1px line and the 1px gap makes neighbours share
+   it, so a last row that isn't full leaves plain page, not empty boxes. */
+.wall-grid {
+  container: wall-grid / inline-size;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--wall-tile-min)), 1fr));
+  gap: 1px;
+  overflow: hidden;
+}
+.wall-tile {
+  position: relative;
+  container: wall-tile / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 212px;
+  padding: var(--wall-pad);
+  background: var(--wall-tile);
+  box-shadow: 0 0 0 1px var(--wall-line);
+}
+.wall-tile-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(42%);
+  column-gap: var(--wall-pad);
+}
+.wall-tile-name {
+  display: flex;
+  gap: var(--wall-gap);
+  min-width: 0;
+}
+.wall-tile-name .wall-mark {
+  margin-top: 3px;
+}
+.wall-tile-name > h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--wall-strong);
+}
+.wall-tile-initials {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: -1px;
+  border: 1px solid var(--wall-line);
+  border-radius: 50%;
+  box-sizing: border-box;
+  color: var(--wall-soft);
+  font-size: 10px;
+  font-weight: var(--wall-strong);
+}
+/* On a span: WebKit does not clamp a <button>. */
+.wall-tile-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.wall-tile-detail {
+  display: block;
+  color: var(--wall-soft);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.wall-tile-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* The name is the button; the whole tile is where it can be pressed. */
+.wall-tile-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.wall-tile:has(> .wall-tile-head .wall-tile-open:hover) {
+  background: var(--wall-hover);
+}
+.wall-tile-open:focus-visible {
+  outline: none;
+}
+.wall-tile-open:focus-visible::after {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+/* Over the tile's own target, beside who does it. Its place is kept in every
+   tile (`.wall-board`), so nothing moves as it comes. */
+.wall-tile-menu {
+  position: absolute;
+  top: calc(var(--wall-pad) + (var(--wall-text-line) - var(--wall-act-h)) / 2);
+  right: calc(var(--wall-pad) / 2);
+  opacity: 0;
+}
+.wall-tile-menu > .wall-act {
+  width: var(--wall-act-h);
+  padding: 0;
+}
+.wall-board .wall-tile-head {
+  padding-right: calc(var(--wall-act-h) - var(--wall-pad) / 2 + 4px);
+}
+.wall-tile:hover > .wall-tile-menu,
+.wall-tile:has(:focus-visible) > .wall-tile-menu,
+.wall-tile-menu:focus-within,
+.wall-tile-menu:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .wall-tile-menu {
+    opacity: 1;
+  }
+}
+.wall-tile-from {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--wall-soft);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-tile-say {
+  margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+  overflow-wrap: anywhere;
+}
+/* What failed: one line, under the sentence. */
+.wall-tile-more {
+  margin: -4px 0 0;
+  overflow: hidden;
+  color: var(--wall-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wall-tile-more {
+    animation: wall-coming 150ms ease-out;
+  }
+}
+@keyframes wall-coming {
+  from {
+    opacity: 0;
+  }
+}
+/* Read by screen readers, not shown. */
+.wall-unseen {
+  margin: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.wall-tile-say--state {
+  color: var(--wall-soft);
+}
+.wall-tile-acts:empty {
+  display: none;
+}
+.wall-tile-acts {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wall-gap);
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: auto;
+}
+/* The replay: over the tile's own words, which keep their room, so that no
+   tile changes size. A past mark is grey; who waits now keeps its own. */
+.wall-tile-replay {
+  height: 0;
+  margin-bottom: -10px;
+}
+.wall-tile-replay > .wall-tile-say {
+  -webkit-line-clamp: 3;
+}
+.wall-tile[data-replay] > :is(.wall-tile-say, .wall-tile-acts, .wall-tile-menu) {
+  visibility: hidden;
+}
+.wall-tile[data-replay]:not([data-waits]) .wall-mark {
+  color: var(--wall-soft);
+}
+.wall-tile[data-just] {
+  background: var(--wall-hover);
+}
+.wall-clock {
+  font-variant-numeric: tabular-nums;
+}
+/* Its question takes the place of the sentence, over the tile's own target. */
+.wall-tile-acts--question {
+  align-self: stretch;
+  margin-top: 0;
+}
+.wall-question {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  border-radius: var(--wall-radius);
+}
+.wall-question:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 4px;
+}
+.wall-question-part {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wall-question-text {
+  display: block;
+  padding: 0 0 6px;
+  font-size: var(--wall-say);
+  line-height: var(--wall-say-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wall-question-who {
+  display: block;
+  color: var(--wall-soft);
+}
+.wall-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wall-gap);
+  padding: 6px 0;
+  border-top: 1px solid var(--wall-line);
+  cursor: pointer;
+}
+.wall-choice:hover {
+  background: var(--wall-hover);
+}
+.wall-choice-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  accent-color: var(--wall-ink);
+}
+.wall-choice-mark:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: 2px;
+}
+.wall-choice-words {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wall-choice-more {
+  display: block;
+  color: var(--wall-soft);
+}
+.wall-choice:has(:disabled) {
+  color: var(--wall-soft);
+  cursor: default;
+}
+/* Who receives what: the company, then all it gets. */
+.wall-receives > p {
+  margin: 0 0 4px;
+  color: var(--wall-soft);
+}
+.wall-receives > dl {
+  margin: 0;
+}
+.wall-receives > dl > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 0 var(--wall-gap);
+  padding: 4px 0;
+}
+.wall-receives dt {
+  font-weight: var(--wall-strong);
+}
+.wall-receives dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wall-lines {
+  margin: 0;
+  padding: 0 0 8px 24px;
+  list-style: none;
+  color: var(--wall-soft);
+}
+.wall-lines > li + li {
+  margin-top: 6px;
+}
+.wall-question-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: auto;
+}
+.wall-question-when {
+  flex: 1 1 160px;
+  color: var(--wall-soft);
+}
+/* One column: a tile is as tall as what it says. */
+@container wall-grid (max-width: 560px) {
+  .wall-tile {
+    min-height: 0;
+  }
+}
+/* Narrow: who does it goes on a line of its own, under the name. */
+@container wall-tile (max-width: 270px) {
+  .wall-tile-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wall-tile-from {
+    text-align: left;
+  }
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────────────── */
+.wall-tabs {
+  display: flex;
+  gap: 20px;
+}
+.wall-tab {
+  position: relative;
+  display: inline-grid;
+  align-content: center;
+  min-height: var(--wall-bar-h);
+  padding: 0;
+  border: solid transparent;
+  border-width: 2px 0;
+  background: none;
+  color: var(--wall-soft);
+  line-height: var(--wall-text-line);
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wall-tabs--small .wall-tab {
+  min-height: var(--wall-bar-h-small);
+}
+/* The chosen tab is heavier: its width is kept from the start. */
+.wall-tab::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  font-weight: var(--wall-medium);
+  visibility: hidden;
+}
+.wall-tab:hover {
+  color: var(--wall-ink);
+}
+.wall-tab[aria-selected="true"] {
+  border-bottom-color: var(--wall-ink);
+  color: var(--wall-ink);
+  font-weight: var(--wall-medium);
+}
+/* The ring stands off the word, and takes no place of its own. */
+.wall-tab::before {
+  content: "";
+  position: absolute;
+  inset: 6px -8px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.wall-tab:focus-visible {
+  outline: none;
+}
+.wall-tab:focus-visible:not([data-by-mouse])::before {
+  outline: var(--wall-ring) solid var(--wall-ink);
+}
+
+/* ── Rows ─────────────────────────────────────────────────────────────── */
+.wall-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wall-rows > li + li {
+  border-top: 1px solid var(--wall-line);
+}
+.wall-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wall-gap);
+  width: 100%;
+  min-height: var(--wall-row-h);
+  padding: 13px var(--wall-pad);
+  border: 0;
+  background: none;
+  line-height: var(--wall-text-line);
+  text-align: left;
+}
+button.wall-row {
+  cursor: pointer;
+}
+button.wall-row:hover,
+.wall-row[aria-current="true"] {
+  background: var(--wall-hover);
+}
+.wall-row:focus-visible {
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+.wall-row > .wall-mark {
+  margin-top: 3px;
+}
+.wall-rows > li {
+  position: relative;
+}
+.wall-row:not(:last-child) {
+  padding-right: calc(var(--wall-pad) + 26px);
+}
+.wall-row-act {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  opacity: 0;
+}
+.wall-rows > li:hover > .wall-row-act,
+.wall-row-act:focus-within {
+  opacity: 1;
+}
+.wall-row-time {
+  flex: none;
+  min-width: 5ch;
+  color: var(--wall-soft);
+  font-variant-numeric: tabular-nums;
+}
+/* "11:40 PM" */
+.wall-row-time[data-long] {
+  min-width: 9ch;
+}
+.wall-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wall-row-text > span {
+  display: block;
+}
+/* Cut as in a tile (`.wall-tile-title`, `.wall-tile-say`). */
+.wall-row-text--titled > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.wall-row-text--titled > span + span {
+  -webkit-line-clamp: 4;
+}
+.wall-row-text > span + span,
+.wall-row-value {
+  color: var(--wall-soft);
+}
+.wall-row-text--titled > span:first-child {
+  font-weight: var(--wall-strong);
+}
+.wall-row[data-quiet] > .wall-row-text {
+  color: var(--wall-soft);
+}
+.wall-row-value {
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────────────── */
+/* Words, no icons: a mark is only for what is happening. A row is a place,
+   the grey one is where the person is. */
+.wall-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wall-group + .wall-group {
+  margin-top: var(--wall-side-gap);
+}
+.wall-side-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--wall-act-h);
+  margin: 0;
+  padding: 0 0 0 var(--wall-side-pad);
+  font-size: var(--wall-text);
+  font-weight: inherit;
+}
+.wall-side-head > span:first-child {
+  font-weight: var(--wall-strong);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-place {
+  display: flex;
+  align-items: center;
+  gap: var(--wall-gap);
+  flex: none;
+  min-height: var(--wall-act-h);
+  padding: 0 var(--wall-side-pad);
+  border: 0;
+  border-radius: var(--wall-radius);
+  background: none;
+  color: var(--wall-ink);
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+  text-align: left;
+  cursor: pointer;
+}
+.wall-place--quiet {
+  color: var(--wall-soft);
+}
+.wall-place:hover:not(:disabled) {
+  background: var(--wall-hover);
+  color: var(--wall-ink);
+}
+.wall-place[aria-current]:not(:disabled) {
+  background: var(--wall-chosen);
+  color: var(--wall-ink);
+}
+.wall-place:disabled {
+  color: var(--wall-soft);
+  cursor: default;
+}
+.wall-place:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: calc(-1 * var(--wall-ring));
+}
+.wall-place > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-place-count {
+  flex: none;
+  color: var(--wall-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Crumbs ───────────────────────────────────────────────────────────── */
+.wall-crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+.wall-crumb:hover {
+  color: var(--wall-ink);
+}
+.wall-crumb:focus-visible {
+  outline: var(--wall-ring) solid var(--wall-ink);
+  outline-offset: var(--wall-ring);
+}
+
+/* A result with nowhere to go: it only says. */
+.wall-said:hover {
+  background: none;
+}
+
+/* ── Sheet ────────────────────────────────────────────────────────────── */
+/* The app's Sheet with the app's own names pointed at the Wall's colours, in
+   here only: what stands on it is recoloured with it. */
+.wall-sheet {
+  display: contents;
+  --bg: var(--wall-tile);
+  --panel-bg: var(--wall-tile);
+  --raised: var(--wall-tile);
+  --fg: var(--wall-ink);
+  --muted: var(--wall-soft);
+  --hover: var(--wall-hover);
+  --selected: var(--wall-hover);
+  --border: var(--wall-line);
+  --border-strong: var(--wall-line);
+  --claude-accent: var(--wall-main);
+  --page-on-accent: var(--wall-on-main);
+  --radius-surface: var(--wall-radius-sheet);
+}
+/* The Inbox, with the Wall on. */
+.wall-inbox {
+  --bg: var(--wall-page);
+  --raised: var(--wall-tile);
+  --fg: var(--wall-ink);
+  --muted: var(--wall-soft);
+  --hover: var(--wall-hover);
+  --border: var(--wall-line);
+  --border-strong: var(--wall-line);
+}
+/* Void draws a sheet's edge as its shadow, and the sheet has a border. */
+:root[data-theme="void"] .wall-sheet {
+  --page-shadow-surface: none;
+}
+
+/* ── Windows high contrast ────────────────────────────────────────────── */
+/* It drops shadows and backgrounds and shows transparent borders: lines,
+   the chosen tab, the row shown now and the filled button are drawn with
+   the system's own colours instead. */
+@media (forced-colors: active) {
+  .wall-tile {
+    outline: 1px solid CanvasText;
+  }
+  .wall-mark {
+    color: CanvasText;
+  }
+  .wall-place[aria-current] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .wall-act--main {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .wall-act:disabled {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+  .wall-act--quiet:not(:disabled),
+  .wall-tab {
+    border-color: Canvas;
+  }
+  .wall-tab[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+  .wall-row[aria-current="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+/* A row that opens what comes after it. */
+.wall-fold > svg { flex: none; margin-top: 3px; color: var(--wall-soft); transform: rotate(-90deg); }
+.wall-fold[aria-expanded="true"] > svg { transform: none; }
+.wall-fold > .wall-row-text { flex: 1; }
+
+/* What changed with the Wall, said once. */
+.wall-news { display: grid; gap: 20px; margin: 0; }
+.wall-news dt { font-weight: var(--wall-strong); }
+.wall-news dd { margin: 2px 0 0; color: var(--wall-soft); }

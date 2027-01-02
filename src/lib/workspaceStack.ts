@@ -166,9 +166,9 @@ export function stackItems(input: {
       // whether the requester is also working or asking a CLI question.
       needsItems.push({
         key: s.id,
-        name: s.where,
+        name: s.connect.cards ? s.connect.label : s.where,
         state: "needs-you",
-        words: waitingWords(s).title,
+        words: s.connect.cards ? s.where : waitingWords(s).title,
         target: { kind: "connect", request: s.connect.request },
       });
       continue;
@@ -208,7 +208,7 @@ export function stackItems(input: {
         : // Windows walk 3: the folder-trust question is amber everywhere
           // (Mac walk 5), a tile's or a card this window has not presented
           // too — never the plain "needs you" green.
-          s.question === "trust" || s.question === "usage-limit" || s.question === "bypass"
+          s.question === "trust" || s.question === "not-sent" || s.question === "usage-limit" || s.question === "bypass" || s.question === "account"
           ? { dot: "aborted" as const }
           : {}),
     });

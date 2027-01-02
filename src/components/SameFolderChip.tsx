@@ -54,6 +54,8 @@ type Props = {
   /** The tile is hidden behind an expanded one. With it, another workspace
    *  or mode in front closes the popover. */
   hidden: boolean;
+  /** In front on the Wall: on screen there too. */
+  front?: boolean;
   /** 1.181.0 (Compare item 5): this tile's partner in a Compare pair, or
    *  null. Two tiles paired on purpose share their folder on purpose: the
    *  chip never names the partner (another tile in the folder still is). */
@@ -82,10 +84,12 @@ function place(anchor: DOMRect, height: number): { top: number; left: number } {
   return { top, left };
 }
 
-export function SameFolderChip({ tile, session, warnings, sessions, hidden, comparePartnerId = null }: Props) {
+/** The chip's words, its press and its popover, for who draws the button: the
+ *  chip itself, or the ⋯ of a chat open on the Wall. Null: nothing to say. */
+export function useSameFolder({ tile, session, warnings, sessions, hidden, front = false, comparePartnerId = null }: Props) {
   const tiles = useTiles((s) => s.byWorkspace[tile.workspaceId]?.tiles);
   const expandedTileId = useTiles((s) => s.byWorkspace[tile.workspaceId]?.expandedTileId ?? null);
-  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const chipRef = useRef<HTMLElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const firstActionRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -97,7 +101,7 @@ export function SameFolderChip({ tile, session, warnings, sessions, hidden, comp
   // workspace or another mode in front means the tile isn't on screen.
   const away = useWorkspaces((s) => s.activeId !== tile.workspaceId);
   const offTerminals = useUi((s) => effectiveCenterMode(s.centerMode, tile.workspaceId) !== "terminals");
-  const offScreen = hidden || away || offTerminals;
+  const offScreen = hidden || away || (offTerminals && !front);
   const canCopy = copyPossible(session);
   const workspaceCwd = useWorkspaces((s) => s.workspaces.find((w) => w.id === tile.workspaceId)?.cwd ?? null);
   // Challenger 1 (E1-3): the watcher reports nothing with its setting off
@@ -294,33 +298,12 @@ export function SameFolderChip({ tile, session, warnings, sessions, hidden, comp
     showTile(tile.workspaceId, shown.tile.id, { expand: expandedTileId !== null });
   }
 
-  return (
+  const toggle = () => {
+    if (open) close(true);
+    else if (chipRef.current) setAnchor(chipRef.current.getBoundingClientRect());
+  };
+  const popover = (
     <>
-      <button
-        ref={chipRef}
-        type="button"
-        className="tile-chip tile-chip--folder"
-        aria-label={chip}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={chip}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (open) close(true);
-          else setAnchor(e.currentTarget.getBoundingClientRect());
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <span className="tile-chip-dot" aria-hidden="true" />
-        {/* 1.174.0 E4 (P21, mockup terminals.html §1): the full name; at
-            ≤ 480 px the tile shows "Same folder" instead, at ≤ 320 px the
-            dot only (`@container tile`). The button keeps its full name in
-            aria-label and title either way. */}
-        <span className="tile-chip-full">{chip}</span>
-        <span className="tile-chip-short" aria-hidden="true">
-          {SAME_FOLDER_SHORT}
-        </span>
-      </button>
       {open &&
         createPortal(
           <div
@@ -373,6 +356,42 @@ export function SameFolderChip({ tile, session, warnings, sessions, hidden, comp
           </div>,
           document.body,
         )}
+    </>
+  );
+  return { words: chip, open, button: chipRef, toggle, popover };
+}
+
+export function SameFolderChip(props: Props) {
+  const its = useSameFolder(props);
+  if (!its) return null;
+  const { words: chip, open, button, toggle, popover } = its;
+  return (
+    <>
+      <button
+        ref={(el) => { button.current = el; }}
+        type="button"
+        className="tile-chip tile-chip--folder"
+        aria-label={chip}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={chip}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggle();
+        }}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <span className="tile-chip-dot" aria-hidden="true" />
+        {/* 1.174.0 E4 (P21, mockup terminals.html §1): the full name; at
+            ≤ 480 px the tile shows "Same folder" instead, at ≤ 320 px the
+            dot only (`@container tile`). The button keeps its full name in
+            aria-label and title either way. */}
+        <span className="tile-chip-full">{chip}</span>
+        <span className="tile-chip-short" aria-hidden="true">
+          {SAME_FOLDER_SHORT}
+        </span>
+      </button>
+      {popover}
     </>
   );
 }

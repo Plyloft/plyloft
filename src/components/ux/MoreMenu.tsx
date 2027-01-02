@@ -17,6 +17,8 @@ export type MenuItem =
       /** Profile names are user text. Preserve them on every platform and
        *  keep focus attached to the same account across a settings refresh. */
       profile?: { id: string; detail: string };
+      /** The press leads to another list in the same menu (`page`). */
+      stays?: boolean;
       /** 1.187.0: the tooltip, for a label the menu cuts. */
       title?: string;
       /** GH #325: one of a set of choices (a menuitemradio) — true on the
@@ -29,6 +31,8 @@ export type MenuItem =
       /** v1.154.1: `checked` is an on/off switch (a menuitemcheckbox), not
        *  one of a set. */
       toggle?: boolean;
+      /** 1.193.0: a figure at the row's end, read in the item's name. */
+      value?: string;
       /** A small mark after the label ("New"). It is read in the item's
        *  name (N14 walk F13). */
       badge?: string;
@@ -65,8 +69,10 @@ export function MenuList({
   onClose,
   label,
   current,
+  wide = false,
 }: {
   id?: string;
+  wide?: boolean;
   items: MenuItem[];
   onClose: (refocus: boolean) => void;
   label: string;
@@ -194,7 +200,7 @@ export function MenuList({
           .filter(Boolean)
           .join(" ")}
         aria-current={current === item.label ? "page" : undefined}
-        aria-labelledby={item.hint ? `${hintId}-${i}-label` : undefined}
+        aria-labelledby={item.hint ? `${hintId}-${i}-label${item.value ? ` ${hintId}-${i}-value` : ""}` : undefined}
         aria-keyshortcuts={item.shortcut}
         aria-describedby={item.hint ? `${hintId}-${i}` : undefined}
         data-ply-tour={item.tour}
@@ -202,7 +208,7 @@ export function MenuList({
           // v1.154.1 (walk I5): an on/off switch (menuitemcheckbox) flips
           // in place — the menu stays open, so the press it qualifies
           // (a press beside an on/off choice) is still there.
-          if (!item.toggle) onClose(true);
+          if (!item.toggle && !item.stays) onClose(true);
           item.onSelect();
         }}
       >
@@ -223,11 +229,13 @@ export function MenuList({
                 {machineWords(item.hint)}
               </span>
             </span>
+            {item.value && <span id={`${hintId}-${i}-value`} className="ux-menu-value">{item.value}</span>}
             {item.shortcut && <kbd className="ux-menu-shortcut">{item.shortcut}</kbd>}
           </>
-        ) : item.shortcut || item.badge || item.profile ? (
+        ) : item.shortcut || item.badge || item.profile || item.value ? (
           <>
             <span className="ux-menu-item-label">{name}</span>
+            {item.value && <span className="ux-menu-value">{item.value}</span>}
             {item.shortcut && <kbd className="ux-menu-shortcut">{item.shortcut}</kbd>}
           </>
         ) : (
@@ -243,6 +251,7 @@ export function MenuList({
       ref={ref}
       className={[
         "ux-menu",
+        wide ? "ux-menu--wide" : "",
         place?.start ? "ux-menu--start" : "",
         place?.end ? "ux-menu--end" : "",
         place?.up ? "ux-menu--up" : "",
@@ -339,13 +348,22 @@ export function MoreMenu({
   icon = "more",
   dot,
   trigger,
+  page,
+  wide,
   onOpen,
+  onOpenChange,
 }: {
   items: MenuItem[];
+  /** As wide as its names need, one line each, their values at one edge. */
+  wide?: boolean;
   label?: string;
   /** 1.174.0 (DR3): the menu opens — the Board's ⋯ reads what Release Site…
    *  would carry then, not on every mount. */
   onOpen?: () => void;
+  /** Which list it shows, for one that has more: another starts from its own first row. */
+  page?: string;
+  /** 1.193.0: it opened, or closed in any way. */
+  onOpenChange?: (open: boolean) => void;
   /** 1.169.0 (C9): the caller draws the trigger (the sidebar's Help row,
    *  drawn like Board or Settings) from these props; the menu opens from
    *  its left edge (above it when there is no room below). */
@@ -373,6 +391,13 @@ export function MoreMenu({
     if (refocus) trigger_.current?.focus();
   };
   useDismiss(open, root, () => setOpen(false));
+  const changed = useRef(onOpenChange);
+  changed.current = onOpenChange;
+  useEffect(() => {
+    if (!open) return;
+    changed.current?.(true);
+    return () => changed.current?.(false);
+  }, [open]);
   const toggle = () => {
     if (!open) onOpen?.();
     setOpen(!open);
@@ -418,7 +443,7 @@ export function MoreMenu({
             {dot}
           </span>
         )}
-        {open && <MenuList id={menuId} items={items} label={label} onClose={close} />}
+        {open && <MenuList key={page} id={menuId} items={items} label={label} onClose={close} wide={wide} />}
       </span>
     );
   }
@@ -444,7 +469,7 @@ export function MoreMenu({
           </span>
         </>
       )}
-      {open && <MenuList id={menuId} items={items} label={label} onClose={close} />}
+      {open && <MenuList key={page} id={menuId} items={items} label={label} onClose={close} />}
     </span>
   );
 }

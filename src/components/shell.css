@@ -837,6 +837,10 @@
 .ws-shell-body:not(:has(> .shell-sidebar-slot[data-presentation="docked"])) .center-card-host {
   padding-top: 28px;
 }
+/* Opened from the Wall it has the Wall's bar, which makes room for them itself. */
+.ws-shell-body:not(:has(> .shell-sidebar-slot[data-presentation="docked"])) .center-card-host:has(.ux-card-page--simple) {
+  padding-top: 0;
+}
 /* Windows (W5): no traffic lights, so no strip for them and no room kept
    below them; the window is dragged by its own title bar. */
 :root[data-platform="windows"] .shell-titlebar {

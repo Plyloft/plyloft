@@ -48,6 +48,7 @@
 //! Team **Knowledge** stays live (§14 Q21): the `ply` sidecar still reads
 //! `library/knowledge/` from the clone on every call.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
@@ -754,8 +755,8 @@ fn write_file(path: &Path, bytes: &[u8], executable: bool) -> Result<(), String>
 // ── git ──────────────────────────────────────────────────────────────
 
 fn git_cmd(clone: &Path) -> std::process::Command {
-    let mut cmd = crate::platform::git_command();
-    cmd.current_dir(clone)
+    let mut cmd = crate::platform::git_command(clone);
+    cmd
         .env("GIT_TERMINAL_PROMPT", "0")
         // A clone's own config could name a pager or an fsmonitor hook;
         // nothing here needs either.
@@ -767,7 +768,7 @@ fn git_cmd(clone: &Path) -> std::process::Command {
 
 pub(crate) fn git(clone: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut cmd = git_cmd(clone);
-    cmd.args(args);
+    cmd.git_args(args);
     let out = crate::worktrees::run_bounded_output(&mut cmd, GIT_TIMEOUT)
         .map_err(|failure| format!("git {}: {failure:?}", args.join(" ")))?;
     if !out.status.success() {

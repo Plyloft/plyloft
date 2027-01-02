@@ -118,9 +118,51 @@ fn decode_code_page(bytes: &[u8], cp: u32) -> Option<String> {
 /// the probe found, or fails to spawn. On Windows it runs the git the probe
 /// found by its path while that is on disk (1.176.2 R1). Everywhere else it
 /// is `new_command("git")`, as before (`shell_env::git_program`).
-pub fn git_command() -> Command {
+///
+/// It runs in `dir`, and there only on the project's own repository when `dir`
+/// is in a copy ([`crate::copy_git`]).
+pub fn git_command(dir: impl AsRef<Path>) -> Command {
+    let mut command = git_without_folder();
+    in_folder(&mut command, dir.as_ref());
+    command
+}
+
+/// [`git_command`] for a folder on a disk that may be gone, only to read:
+/// starting in it would wait for the disk, with every other bounded command
+/// behind it (`worktrees::FetchRegistry`). Git goes there by itself, inside its
+/// time limit. What `copy_git` reads there comes before that: the caller runs
+/// this on a thread nobody waits for.
+pub fn git_command_from_afar(dir: impl AsRef<Path>) -> Command {
+    let mut command = git_command(&dir);
+    command.current_dir(std::env::temp_dir()).arg("-C").arg(dir.as_ref());
+    command
+}
+
+/// [`git_command`] for a git found already.
+pub fn git_command_by(program: &str, dir: impl AsRef<Path>) -> Command {
+    let mut command = new_command(program);
+    in_folder(&mut command, dir.as_ref());
+    command
+}
+
+fn in_folder(command: &mut Command, dir: &Path) {
+    command.current_dir(dir);
+    crate::copy_git::apply(command, dir);
+}
+
+/// A git about no repository: the person's own settings, a clone. Never one
+/// that is then given a folder (`every_git_names_its_folder`).
+pub fn git_without_folder() -> Command {
     let env = crate::shell_env::try_get();
     git_command_for(crate::shell_env::git_program(env.as_deref()))
+}
+
+/// Tests only: a git as a person or a chat runs it in `dir`, with none of
+/// what `copy_git` tells Plyloft's own.
+#[cfg(test)]
+pub(crate) fn git_as_a_person(dir: &Path, args: &[&str]) {
+    let done = git_without_folder().arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
 }
 
 /// [`git_command`] for a given [`crate::shell_env::GitProgram`] (testable
@@ -2288,7 +2330,7 @@ mod tests {
     #[test]
     fn no_git_a_test_runs_tidies_in_the_background() {
         let read = |key: &str| {
-            let out = git_command().args(["config", "--get", key]).output().unwrap();
+            let out = git_without_folder().args(["config", "--get", key]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         assert_eq!(read("maintenance.auto"), "false");

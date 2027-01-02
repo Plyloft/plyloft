@@ -1,3 +1,5 @@
+import { wouldAskVersions } from "./keepVersions";
+import { isNotNow } from "../lib/notNow";
 import { create } from "zustand";
 import {
   builderStart,
@@ -116,7 +118,7 @@ import {
 } from "../lib/reviewChanges";
 import { waitUntil } from "../lib/lineCommentSend";
 import { anyLiveBuilder, sameTrustAsking, trustAskingFrom, type TrustAsking } from "../lib/trustQuestion";
-import { sameSessionBlocks, sessionBlocksFrom, type SessionBlocks } from "../lib/sessionBlock";
+import { ACCOUNT_HOLDS, sameSessionBlocks, sessionBlocksFrom, type SessionBlocks } from "../lib/sessionBlock";
 import { builderSessionGone } from "../lib/needsYou";
 import { cardIdOfSessionKey, noChecksSetUp } from "../lib/buildBoth";
 import { builderSessionScreens, type BuilderSessionScreen } from "../lib/builderScreensIpc";
@@ -371,6 +373,8 @@ interface BuilderStore {
    *  Permissions warning or its usage limit, by session key — the same
    *  poll's other kinds (`pollSessionBlocks`). In memory. */
   sessionBlocks: SessionBlocks;
+  /** 1.193.0: when each was first seen, by the same key. */
+  blockSeenAt: Record<string, number>;
   setSessionBlocks: (next: SessionBlocks) => void;
   /** v1.154.1 (J5): when work last went into each card's session — a Fix
    *  paste, line comments, a hand-over, the person typing — so a session
@@ -523,7 +527,7 @@ interface BuilderStore {
 }
 
 /** 1.191.0: how a Start build ended. `asked`: it waits for an answer of the
- *  person's (an area, the `.env` files, an issue somebody else holds). */
+ *  person's (an area, the `.env` files, the folder's first version, an issue somebody else holds). */
 export type StartOutcome = "started" | "refused" | "asked";
 
 /** What a start nobody watches would ask, read without asking it. A reading
@@ -531,6 +535,7 @@ export type StartOutcome = "started" | "refused" | "asked";
 async function startWouldAsk(workspaceId: string, cardId: string): Promise<boolean> {
   const files = await worktreeEnvProposal(workspaceId, cardId).catch(() => []);
   if (Array.isArray(files) && files.length > 0) return true;
+  if (await wouldAskVersions(workspaceId)) return true;
   const ws = useWorkspaces.getState().workspaces.find((w) => w.id === workspaceId);
   if (ws?.kanbanSyncMode !== "githubIssues") return false;
   const read = await kanbanCardClaimState(workspaceId, cardId).catch(() => null);
@@ -1456,9 +1461,13 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     if (!sameTrustAsking(get().trustAsking, next)) set({ trustAsking: next });
   },
   sessionBlocks: {},
+  blockSeenAt: {},
   setSessionBlocks: (read) => {
     const next = beforeItsQuestion(read, get().byCard);
-    if (!sameSessionBlocks(get().sessionBlocks, next)) set({ sessionBlocks: next });
+    const { sessionBlocks: was, blockSeenAt: seen } = get();
+    if (sameSessionBlocks(was, next)) return;
+    const same = (key: string) => was[key] && sameSessionBlocks({ [key]: was[key] }, { [key]: next[key] });
+    set({ sessionBlocks: next, blockSeenAt: Object.fromEntries(Object.keys(next).map((key) => [key, (same(key) && seen[key]) || Date.now()])) });
   },
   errorByCard: {},
   noteSetUpNeeded: (cardId, press, cause) =>
@@ -1908,7 +1917,10 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         // claimed.
         beforeClaim: () => offerWorktreeEnvCopy(workspaceId, cardId),
         // n16: a repository not set up is set up once, then the start goes on.
-        autoSetUp: () => autoSetUpForStart(workspaceId, cardId),
+        autoSetUp: () => autoSetUpForStart(workspaceId, cardId).catch((e) => {
+          leftIt ||= isNotNow(e);
+          throw e;
+        }),
         onPlanRefusal: (e) => showPlanRefusal(e),
         claimStep: async () => {
           const claim = await useKanban.getState().claimBeforeBuild(workspaceId, cardId);
@@ -1969,6 +1981,12 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
 
   done: async (workspaceId, cardId, opts) => {
     if (get().doneBusy[cardId]) return null;
+    // Claude asks about the account of this conversation: nothing goes on
+    // from here, however it was asked for (`builder::done` holds it too).
+    if (get().sessionBlocks[cardId]?.kind === "account") {
+      pushToast({ kind: "info", title: "Finish and check waits", body: ACCOUNT_HOLDS });
+      return null;
+    }
     const skipReview = skipReviewFor(get().skipReviewPref, cardId);
     // ADR 0006 (third card): the self-check comes before Verify and the
     // Challenger, so it runs only when the review will, into a live

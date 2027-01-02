@@ -2,24 +2,34 @@
 //! which starts the package's own `codex.exe`. That last one is the program a
 //! chat's helper has to come from, so it must be the only one the launcher
 //! could start, and the launcher the one its version was asked through.
+//! On a Mac (`compatibility/mac.rs`) the launcher is the script itself, and a
+//! newer `node` becomes the program instead of starting it.
 use super::*;
 
-/// The package's files, and the program behind them.
+/// What a launcher reads, and the program behind it: Codex from npm, or
+/// either from Scoop (`scoop`).
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::connect) struct Behind {
     /// What `node` reads. Unlike a program, a script can be written while it
     /// runs: any difference in these is another package.
     read: Vec<(PathBuf, FileStamp)>,
     pub(in crate::connect) native: PathBuf,
-    pub(super) native_stamp: FileStamp,
-    pub(in crate::connect) version: String,
+    pub(in crate::connect::compatibility) native_stamp: FileStamp,
+    /// What npm's package says it is.
+    pub(in crate::connect) version: Option<String>,
 }
 
+#[cfg(windows)]
 const NATIVE: [(&str, &str); 2] = [("arm64", "aarch64-pc-windows-msvc"), ("x64", "x86_64-pc-windows-msvc")];
+#[cfg(target_os = "macos")]
+const NATIVE: [(&str, &str); 2] = [("arm64", "aarch64-apple-darwin"), ("x64", "x86_64-apple-darwin")];
+/// What npm calls this system.
+const SYSTEM: &str = if cfg!(windows) { "win32" } else { "darwin" };
+const PROGRAM: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
 
 impl Behind {
     /// `script`: what `node` is started with, and nothing else.
-    pub(super) fn read(script: &Path) -> Option<Self> {
+    pub(in crate::connect::compatibility) fn read(script: &Path) -> Option<Self> {
         // What the version is asked with. The tile's own is checked at its spawn
         // (`Launch::validate_before_spawn`): it has the registry's of that moment.
         if std::env::var_os("NODE_OPTIONS").is_some_and(|with| with.to_str().is_none_or(runs_more)) {
@@ -40,10 +50,10 @@ impl Behind {
         }
         let mut found = vec![];
         for (arch, triple) in NATIVE {
-            let name = Path::new("node_modules").join("@openai").join(format!("codex-win32-{arch}"));
+            let name = Path::new("node_modules").join("@openai").join(format!("codex-{SYSTEM}-{arch}"));
             // Where `node` looks, from the launcher's folder up.
             for dir in script.ancestors().skip(1).map(|dir| dir.join(&name)).filter(|dir| dir.exists()) {
-                found.push((dir, triple, Some(format!("{version}-win32-{arch}"))));
+                found.push((dir, triple, Some(format!("{version}-{SYSTEM}-{arch}"))));
             }
             // An older package has its programs inside.
             if root.join("vendor").join(triple).exists() {
@@ -61,18 +71,31 @@ impl Behind {
             }
             read.push(its);
         }
-        let native = dir.join("vendor").join(triple).join("bin").join("codex.exe");
+        let native = dir.join("vendor").join(triple).join("bin").join(PROGRAM);
         // The file itself, not a link to one elsewhere.
         if crate::platform::canonicalize(&native).ok()? != native || native.with_extension("shim").exists() {
             return None;
         }
         let native_stamp = FileStamp::of(&native).filter(|stamp| !stamp.directory)?;
         let read = read.into_iter().map(|path| FileStamp::of(&path).map(|stamp| (path, stamp))).collect::<Option<_>>()?;
-        Some(Self { read, native, native_stamp, version })
+        Some(Self { read, native, native_stamp, version: Some(version) })
+    }
+
+    /// `launcher`: Scoop's.
+    #[cfg(windows)]
+    pub(in crate::connect::compatibility) fn scoop(launcher: &Path) -> Option<Self> {
+        let (its, native) = super::scoop::behind(launcher)?;
+        Some(Self {
+            read: vec![(its.clone(), FileStamp::of(&its)?)],
+            native_stamp: FileStamp::of(&native).filter(|stamp| !stamp.directory)?,
+            native,
+            version: None,
+        })
     }
 
     /// Only the program's date of change moved.
-    pub(super) fn same_but_touched(&self, since: &Self) -> bool {
+    #[cfg(windows)]
+    pub(in crate::connect::compatibility) fn same_but_touched(&self, since: &Self) -> bool {
         (&self.read, &self.native, &self.version) == (&since.read, &since.native, &since.version)
             && (self.native_stamp == since.native_stamp || self.native_stamp.only_touched(&since.native_stamp))
     }
@@ -99,5 +122,5 @@ pub(in crate::connect) fn runs_more(options: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(in crate::connect) mod checks;

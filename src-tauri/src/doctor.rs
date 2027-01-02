@@ -4072,9 +4072,8 @@ github.com
         assert!(!row.detail.contains("!/.claude/skills/ and"), "{}", row.detail);
 
         let ignored = |path: &str| {
-            crate::platform::git_command()
+            crate::platform::git_command(top)
                 .args(["check-ignore", "-q", "--", path])
-                .current_dir(top)
                 .status()
                 .unwrap()
                 .success()

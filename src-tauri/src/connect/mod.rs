@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 #[cfg(any(target_os = "macos", windows))]
-mod caller;
+pub(crate) mod caller;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) mod compatibility;
 mod launch;
@@ -36,7 +36,7 @@ mod said;
 #[cfg(test)]
 mod tests;
 #[cfg(any(target_os = "macos", windows))]
-mod transport;
+pub(crate) mod transport;
 #[cfg(target_os = "macos")]
 pub(crate) use {caller::process_path, ply_channel::peer_pid};
 #[cfg(windows)]
@@ -286,7 +286,6 @@ struct Item {
     // The person queued it again after a restart: the chat may have begun.
     resumed: bool,
     // It started its chat again once, and never does twice.
-    #[serde(skip)]
     woken: bool,
     // The place of its chat in a run, also once that chat is gone.
     #[serde(skip)]
@@ -449,13 +448,21 @@ pub(crate) enum Action {
     BringBack {
         slot: String,
     },
+    /// The person's answer about a task that stopped. Only through
+    /// `Hub::unblock`, which reads its folder first.
+    #[serde(skip)]
+    Unblock {
+        task: String,
+        mark: String,
+        way: run::block::Way,
+    },
     PauseRun,
     ResumeRun {
         #[serde(default)]
         more: Option<run::More>,
         #[serde(default)]
         trials: HashMap<String, run::Trial>,
-        /// By place: another model for a chat whose own isn't there any more.
+        /// By place: another model or account for a chat whose own can't be used.
         #[serde(default)]
         chosen: HashMap<String, run::Chosen>,
     },
@@ -713,6 +720,7 @@ impl Room {
         self.enters.remove(id);
         self.woke.remove(id);
         self.half_woken.remove(id);
+        self.hold_cards(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
@@ -1035,6 +1043,7 @@ impl Room {
             Action::SlotState { slot, state, why, pty, copy } => self.set_slot(&slot, state, why, pty, copy)?,
             Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
             Action::BringBack { slot } => self.bring_back(&slot)?,
+            Action::Unblock { task, mark, way } => self.unblock(&task, &mark, way)?,
             Action::PauseRun => self.pause_run("person"),
             Action::ResumeRun { more, trials, chosen } => self.resume_run(more, trials, chosen)?,
             Action::EndRun => self.end_run(),
@@ -1343,8 +1352,8 @@ fn can_try(provider: &str, version: &str, windows: bool) -> bool {
 /// Whether Plyloft can tell which program this one runs.
 #[cfg(windows)]
 fn told(path: &str, all: &str) -> bool {
-    compatibility::codex_from_npm(path, all)
-        || matches!(crate::platform::launch_argv(path, all).as_slice(),
+    compatibility::behind_its_launcher(path, all)
+        || !compatibility::through_another(path, all) && matches!(crate::platform::launch_argv(path, all).as_slice(),
             [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
 }
 /// One that starts another program Plyloft can't tell is by hand, and asks nothing.
@@ -1662,15 +1671,21 @@ pub(crate) fn connect_control(
     app: tauri::AppHandle,
     registry: tauri::State<'_, crate::pty::PtyRegistry>,
     workspace_id: String,
-    action: Action,
+    mut action: Action,
     version: Option<u64>,
 ) -> Result<Option<Room>> {
     if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
-        evidence::APP.get_or_init(|| app);
+        evidence::APP.get_or_init(|| app.clone());
     }
-    match &action {
-        Action::StartRun { consent } => consent.available(&crate::model_catalog::current())?,
-        Action::ResumeRun { chosen, .. } => run::models::all_available(chosen, &crate::model_catalog::current())?,
+    match &mut action {
+        Action::StartRun { consent } => {
+            consent.available(&crate::model_catalog::current())?;
+            run::accounts::now_in(&app, |a| a.for_team(consent))?;
+        }
+        Action::ResumeRun { chosen, .. } => {
+            run::models::all_available(chosen, &crate::model_catalog::current())?;
+            run::accounts::now_in(&app, |a| a.for_resume(chosen))?;
+        }
         _ => {}
     }
     registry.connect.command(&workspace_id, action, version)

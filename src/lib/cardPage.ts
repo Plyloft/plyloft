@@ -24,6 +24,7 @@ import { twoAisActivityWords } from "./planExchangeView.ts";
 import { verifyNotNeeded } from "./skillCards.ts";
 import { copyChangedWords } from "./copyWords.ts";
 import type { ChangedFiles } from "./copies.ts";
+import type { CardSaid } from "./wallItems.ts";
 import { ownShipEntry, shipEntryWords, shippedWords } from "./shipVersion.ts";
 import { decodeTargetDirtyError, targetDirtyMessage } from "./shipPreflight.ts";
 import {
@@ -225,8 +226,18 @@ export function startFreshOffer(
   vendor: "claude" | "codex",
   /** The closed session's posture; kept only for the same vendor (#378 P3-3). */
   closedBypass = false,
+  /** The account it starts on, when the work so far was on another one. */
+  moves: { name: string; from: string | null; chosen: boolean } | null = null,
 ): { vendor: "claude" | "codex"; label: string; title: string; bypass: boolean } {
   const same = "Fresh session in the card's copy with the brief sent again; the work so far stays";
+  if (vendor === closedVendor && moves) {
+    return {
+      vendor,
+      label: `Start fresh on ${moves.name}`,
+      title: `Fresh session on ${moves.name}, ${moves.chosen ? "the account chosen for this card's Builder" : "the account new chats start on"}, with the brief sent again. The work so far${moves.from ? `, done on ${moves.from},` : ""} stays in the card's copy.`,
+      bypass: closedBypass,
+    };
+  }
   if (vendor === closedVendor) return { vendor, label: "Start fresh", title: same, bypass: closedBypass };
   return {
     vendor,
@@ -1054,7 +1065,16 @@ export const PUT_BACK_NOW = "Moved back to Ready to start — its branch keeps t
 export function nowFacts(
   state: CardPresentationState,
   card: NowCard,
-  context: { filesChanged: number | null; now: number; me?: string | null; copyChanges?: ChangedFiles | null },
+  context: {
+    filesChanged: number | null;
+    now: number;
+    me?: string | null;
+    copyChanges?: ChangedFiles | null;
+    /** What the simple page's sentence says already (card 3.7): not twice.
+     *  What it doesn't say (no checks set up, small notes, who overrode a
+     *  review) stays. */
+    said?: Pick<CardSaid, "checked" | "skipped"> | null;
+  },
 ): string | null {
   switch (state) {
     case "draft":
@@ -1072,30 +1092,34 @@ export function nowFacts(
     case "ready-to-ship": {
       const n = context.filesChanged;
       const files = n != null && n > 0 ? `${n} file${n === 1 ? "" : "s"} changed.` : null;
+      const { said } = context;
+      const checksSaid = said != null && (said.checked === true || said.skipped === "checks" || said.skipped === "both" || said.skipped === "noChecks");
+      const reviewSaid = said != null && (said.checked === true || said.skipped === "review" || said.skipped === "both");
       const checks =
         card.verifyStatus === "passed"
           ? verifyNotNeeded(card.verifyHistory)
             ? "only skill files changed, so there is nothing to verify"
             : cardHasNoChecks(card)
-            ? "no checks are set up"
-            : "checks passed"
+            ? said?.skipped === "noChecks" ? null : "no checks are set up"
+            : checksSaid ? null : "checks passed"
           : card.verifyStatus === "skipped"
-            ? "the checks were skipped"
+            ? checksSaid ? null : "the checks were skipped"
             : null;
       const review = card.builder?.review ?? null;
+      const notes = smallNotesPhrase(review);
       const reviewed =
         review?.status === "done" && (review.verdict === "approve" || review.verdict == null)
           ? // 1.171.0 C3 (CF25): the one approval word, its small notes counted.
-            `the Reviewer approved it${smallNotesPhrase(review) ? ` (${smallNotesPhrase(review)})` : ""}`
+            reviewSaid ? notes && `the Reviewer left ${notes}` : `the Reviewer approved it${notes ? ` (${notes})` : ""}`
           : review?.status === "skipped"
             ? pushbackAccepted(review)
               ? `${overriddenByWho(review.overriddenBy, context.me)} overrode the requested changes`
-              : "the review was skipped"
+              : reviewSaid ? null : "the review was skipped"
             : null;
       const both = [checks, reviewed].filter(Boolean) as string[];
       const rest = both.length > 0 ? `${both.join(" and ")}.` : null;
       const line = [files, rest && rest[0].toUpperCase() + rest.slice(1)].filter(Boolean).join(" ");
-      return line || null;
+      return said ? line : line || null;
     }
     case "shipped": {
       // SL-1: a pull request read back from GitHub — open, or merged.

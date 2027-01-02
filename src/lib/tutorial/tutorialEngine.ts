@@ -166,10 +166,14 @@ export interface HereFacts {
   openCard: { id: string; section: CardPageSection | null } | null;
   /** 1.173.0 (B2): it has two areas or more — the area picker shows. */
   areas?: boolean;
+  /** A chat, a Map or Copies is in front of its Wall's tiles. */
+  wallCovered?: boolean;
 }
 
 export interface TutorialSnapshot {
   platform: Platform;
+  /** The Wall is on (`behavior.wall`). */
+  wall?: boolean;
   level: SetupLevel | null;
   /** Unknown (null) shows everything (OB-9). */
   workMode: WorkMode | null;
@@ -263,6 +267,7 @@ export type FinishingPhase = "self-check" | "saving";
 export interface SnapshotInput {
   record: TutorialProgress | null | undefined;
   platform: Platform;
+  wall?: boolean;
   level: SetupLevel | null;
   workMode: WorkMode | null;
   plan: TutorialSnapshot["plan"];
@@ -319,7 +324,7 @@ export interface SnapshotInput {
   /** TU-7: the active workspace's facts the optional chapters read; absent
    *  reads as nothing there. Its name and Try it in <project> come from
    *  `workspaces` and `tryRuns`. */
-  here?: Partial<Pick<HereFacts, "tiles" | "libraryPage" | "previewOpen" | "openCard" | "areas">> & {
+  here?: Partial<Pick<HereFacts, "tiles" | "libraryPage" | "previewOpen" | "openCard" | "areas" | "wallCovered">> & {
     /** TU-7 Mac walk (K3): the active project reads as a plain website — no
      *  start command saved and an index.html found (`tryRowState` of
      *  `project_try_command_get`, the Settings row's own reading). */
@@ -708,6 +713,7 @@ export function buildTutorialSnapshot(input: SnapshotInput): TutorialSnapshot {
 
   return {
     platform: input.platform,
+    wall: input.wall,
     level: input.level,
     workMode: input.workMode,
     plan: input.plan,
@@ -748,6 +754,7 @@ export function buildTutorialSnapshot(input: SnapshotInput): TutorialSnapshot {
         : false,
       openCard: input.here?.openCard ?? null,
       areas: input.here?.areas ?? false,
+      wallCovered: input.here?.wallCovered ?? false,
     },
     palette: input.palette ?? null,
   };
@@ -786,6 +793,7 @@ export function stepApplies(step: TutorialStep, s: TutorialSnapshot): boolean {
   if (a.ai === "one" && s.ai.claude === s.ai.codex) return false;
   // 1.173.0 (B2): the area picker's step, only where the picker shows.
   if (a.areas && !s.here?.areas) return false;
+  if (a.wall && !s.wall) return false;
   return true;
 }
 

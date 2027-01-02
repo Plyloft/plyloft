@@ -562,8 +562,8 @@ fn origin_needs_account(url: &str) -> bool {
 }
 
 fn origin_url(repo: &std::path::Path) -> Option<String> {
-    let mut git = crate::platform::git_command();
-    git.arg("-C").arg(repo).args(["remote", "get-url", "origin"]);
+    let mut git = crate::platform::git_command(repo);
+    git.args(["remote", "get-url", "origin"]);
     let ran = crate::project_setup::run(&mut git, GH_LOCAL_READ).ok()?;
     ran.ok().then(|| ran.out())
 }

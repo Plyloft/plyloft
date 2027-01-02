@@ -280,7 +280,7 @@ describe("Settings › Appearance › When I close the window", () => {
     const { user } = renderUi(<AppearancePage scope="this-mac" />, { fixtures });
     expect(screen.getByText("When I close the window")).toBeTruthy();
     // Reset this page says it puts the close choice back too.
-    expect(screen.getByText(/where a workspace opens, what closing the window does and the question before quitting go back/)).toBeTruthy();
+    expect(screen.getByText(/where a workspace opens, the Wall, what closing the window does and the question before quitting go back/)).toBeTruthy();
     const select = screen.getByRole("combobox", { name: "When I close the window" });
     expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
       "Ask every time",

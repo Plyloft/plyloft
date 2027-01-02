@@ -13,7 +13,7 @@
 //  4. The card says where it started: "Started from main on this Mac…".
 import { describe, expect, it, vi } from "vitest";
 import { OutcomeScreen } from "../components/OutcomeScreen";
-import { StartedLocalLine } from "../components/CardDetailPanel";
+import { StartedLocalLine } from "../components/StartedLocalLine";
 import type { KanbanCard, LocalCommits, ShipOutcome } from "../ipc";
 import { useWorkspaces } from "../store/workspaceStore";
 import { useKanban } from "../store/kanbanStore";

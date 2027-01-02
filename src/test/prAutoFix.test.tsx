@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CardShipStep } from "../components/CardShipStep";
 import { CardAutoFixPick, autoFixPickShown } from "../components/CardAutoFixPick";
 import type { BuildDone, KanbanCard, PrFixMessage, PrStatus, PushUpdateResult } from "../ipc";
+import { useArchive } from "../store/archiveStore";
 import { useKanban } from "../store/kanbanStore";
 import { useVerify } from "../store/verifyStore";
 import { isBuilderObserved, setBuilderObserved, useBuilder } from "../store/builderStore";
@@ -237,6 +238,17 @@ describe("G7: Fix failing checks by itself", () => {
     // The stop stands for that head: nothing more.
     await stepCard(current());
     expect(tauri().callsOf("card_pr_auto_fix_stop")).toHaveLength(1);
+  });
+
+  it("2.10: while its project is being archived it does nothing, and records no stop", async () => {
+    seed(card({ builder: builder(["aaa"], null) }));
+    useArchive.setState({ busy: WS });
+    await stepCard(current());
+    useArchive.setState({ busy: null, projects: [{ id: WS }] as never });
+    await stepCard(current());
+    useArchive.setState({ projects: [] });
+    expect(tauri().callsOf("card_pr_auto_fix_begin")).toHaveLength(0);
+    expect(tauri().callsOf("card_pr_auto_fix_stop")).toHaveLength(0);
   });
 
   it("waits for a live Builder whose card isn't shown, and starts once it is", async () => {

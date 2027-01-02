@@ -6,10 +6,9 @@ use super::*;
 use std::cell::RefCell;
 
 fn run(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(dir)
         .output()
         .expect("git runs");
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -57,9 +56,8 @@ impl Hub for FakeHub {
         if !bare.is_dir() {
             return Ok(RepoState::Missing);
         }
-        let heads = crate::platform::git_command()
+        let heads = crate::platform::git_command(&bare)
             .args(["rev-parse", "--verify", "-q", "HEAD"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         if !heads.status.success() {
@@ -994,9 +992,8 @@ fn my_library_commits_skip_signing_and_hooks_and_are_chore_library() {
     run(&a.dir, &["config", "core.hooksPath", &hooks.to_string_lossy()]);
     // The way git itself would commit here: refused.
     std::fs::write(a.dir.join("scratch.txt"), "x").unwrap();
-    let plain = crate::platform::git_command()
+    let plain = crate::platform::git_command(&a.dir)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"])
-        .current_dir(&a.dir)
         .output()
         .unwrap();
     assert!(!plain.status.success(), "the setup must bite");

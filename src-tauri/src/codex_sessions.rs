@@ -202,7 +202,7 @@ fn uuid_v7_ms(id: &str) -> Option<i64> {
 /// `rollout-<local start>-<uuid>.jsonl` says it started before `floor`: by
 /// the UUIDv7 when it is one, else by its date a day early (the name's time
 /// is local).
-fn started_before(name: &str, floor: i64) -> bool {
+pub(crate) fn started_before(name: &str, floor: i64) -> bool {
     let stem = name.trim_end_matches(".jsonl");
     if stem.len() >= 36 {
         if let Some(ms) = stem.get(stem.len() - 36..).and_then(uuid_v7_ms) {

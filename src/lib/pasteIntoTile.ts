@@ -17,6 +17,7 @@ import {
   codexScreenHelp,
   pasteBodyBytes,
   pasteBytes,
+  pasteClean,
   plainForKeys,
   writePasteThenSubmit,
 } from "./builderInject.ts";
@@ -56,6 +57,9 @@ export interface PasteTileOptions {
   /** With a first part of the text in the box, all of `readMaxMs` is waited,
    *  also while Codex draws nothing (`PasteSubmitDeps.pastePartShown`). */
   patient?: boolean;
+  /** Codex, Send: the paths of pictures, each a paste of its own before the
+   *  text, as it makes a picture of no other (`codexMessage`). */
+  pictures?: readonly string[];
 }
 
 export type PasteTileResult =
@@ -64,37 +68,81 @@ export type PasteTileResult =
   | { ok: false; written: false; words: string }
   /** The first write failed: nothing reached the tile. */
   | { ok: false; written: false; words: string; failed: true }
-  /** Something reached the tile's box and the rest failed. */
-  | { ok: false; written: true; words: string };
+  /** Something reached the tile's box and the rest failed. `part`: pictures of
+   *  it, and never its words: an Enter there would send only those. */
+  | { ok: false; written: true; words: string; part?: true };
 
 const encoder = new TextEncoder();
+/** Codex copies a picture before it shows it. */
+const PICTURE_MAX_MS = 15_000;
+const PICTURE_LOOK_MS = 150;
+/** Keys of a paste are over, and an Enter isn't one of them. */
+const PICTURE_REST_MS = 500;
 
-/** Write `text` (already `comparePreparePaste`'s) into the tile's PTY. */
+/** In one write, so that nothing comes between them. */
+function withPictures(pictures: readonly string[], text: string): Uint8Array {
+  const pastes = [...pictures, ...(text ? [` ${text}`] : [])];
+  return encoder.encode(`${pastes.map((p) => PASTE_START + p + PASTE_END).join("")}\r`);
+}
+
+/** Write the text, cleaned (`pasteClean`), into the tile's PTY. */
 export async function pasteIntoTile(
-  text: string,
+  raw: string,
   options: PasteTileOptions,
   deps: PasteTileDeps,
 ): Promise<PasteTileResult> {
+  const text = pasteClean(raw);
+  const pictures = options.pictures ?? [];
+  // What Codex's box shows of them, before the text.
+  let before = "";
+  // Codex puts a space after a picture, and none after a path.
+  const gap = () => (before && !before.endsWith("] ") ? " " : "");
   const refused = options.guard();
   if (refused) return { ok: false, written: false, words: refused };
   let wrote = false;
+  let part = false;
   let pasteStart = 0;
   let odd = 0;
   // No Enter if the member typed into the tile since the paste began: it would
   // submit their keys with ours (ConPTY interleaves them). 1.184.2: nor when a
   // question came since: that Enter would answer it.
-  const whole = (s: TileScreenNow | null) => boxShowsWholePaste((s?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text)));
+  const whole = (s: TileScreenNow | null) => boxShowsWholePaste((s?.blockTail ?? "").split("\n"), before + gap() + composerSafe(plainForKeys(text)));
   const enterWanted = () => {
     const s = deps.screen();
     // A box of more than 20 rows reads as none, and `holds` sees its end only:
     // all of the text there, and no more, is the proof of it as well.
-    if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true && !whole(s))) return false;
+    if (!s || s.decision || (s.boxDrawn === false && s.holds(before + plainForKeys(text)) !== true && !whole(s))) return false;
     return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
   };
   const write = async (bytes: Uint8Array) => {
     // The first bytes need a free box, the Enter one that holds them.
     await deps.write(bytes, wrote ? () => (enterWanted() ? null : reachedNotSentWords(options.vendor)) : options.guard);
     wrote = true;
+  };
+  const interrupted = () => {
+    if (options.ended?.()) return true;
+    const s = deps.screen();
+    if (s && s.lastInputAt > pasteStart) return true;
+    // One look may be at a frame half drawn.
+    odd = !s || s.decision === true ? odd + 1 : 0;
+    return odd > 1;
+  };
+  const pictureTaken = async (path: string, mark: string) => {
+    const apart = gap();
+    await write(pasteBodyBytes(apart + path));
+    part = true;
+    odd = 0;
+    for (const since = deps.now(); deps.now() - since < PICTURE_MAX_MS; ) {
+      await deps.sleep(PICTURE_LOOK_MS);
+      if (interrupted()) break;
+      if (!enterWanted()) continue;
+      const rows = (deps.screen()?.blockTail ?? "").split("\n");
+      const shown = [mark, path].find((as) => boxShowsWholePaste(rows, before + as));
+      if (!shown) continue;
+      before += shown === mark ? `${mark} ` : apart + path;
+      return shown === mark;
+    }
+    throw new Error("The picture isn't in the box.");
   };
   try {
     if (options.vendor === "codex" && options.windows) {
@@ -104,25 +152,30 @@ export async function pasteIntoTile(
         await write(pasteBodyBytes(text));
       } else {
         pasteStart = deps.now();
-        await writePasteThenSubmit(text, {
-          write,
+        let taken = 0;
+        for (const path of pictures) taken += Number(await pictureTaken(path, `[Image #${taken + 1}]`));
+        if (pictures.length > 0 && text === "") {
+          await deps.sleep(PICTURE_REST_MS);
+          part = false;
+          await write(encoder.encode("\r"));
+          return { ok: true };
+        }
+        odd = 0;
+        await writePasteThenSubmit(gap() + text, {
+          write: async (bytes) => {
+            await write(bytes);
+            part = false;
+          },
           lastOutputAt: async () => deps.screen()?.lastOutputAt ?? null,
-          composerHoldsPaste: () => deps.screen()?.holds(plainForKeys(text)) ?? null,
+          composerHoldsPaste: () => deps.screen()?.holds(before + plainForKeys(text)) ?? null,
           overlayOpen: () => {
             const s = deps.screen();
             return s ? s.overlay : null;
           },
           pasteShown: () => whole(deps.screen()),
-          pastePartShown: options.patient ? () => boxShowsPartOfPaste((deps.screen()?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text))) : undefined,
+          pastePartShown: options.patient ? () => boxShowsPartOfPaste((deps.screen()?.blockTail ?? "").split("\n"), before + gap() + composerSafe(plainForKeys(text))) : undefined,
           readMaxMs: options.readMaxMs,
-          interrupted: () => {
-            if (options.ended?.()) return true;
-            const s = deps.screen();
-            if (s && s.lastInputAt > pasteStart) return true;
-            // One look may be at a frame half drawn.
-            odd = !s || s.decision === true ? odd + 1 : 0;
-            return odd > 1;
-          },
+          interrupted,
           stillWanted: enterWanted,
           now: deps.now,
           sleep: deps.sleep,
@@ -130,7 +183,7 @@ export async function pasteIntoTile(
       }
     } else {
       await write(
-        options.submit ? pasteBytes(text) : encoder.encode(`${PASTE_START}${composerSafe(text)}${PASTE_END}`),
+        options.submit ? (pictures.length > 0 ? withPictures(pictures, text) : pasteBytes(text)) : encoder.encode(`${PASTE_START}${composerSafe(text)}${PASTE_END}`),
       );
     }
     return { ok: true };
@@ -138,7 +191,7 @@ export async function pasteIntoTile(
     if (!wrote && e instanceof HeldBack) return { ok: false, written: false, words: e.message };
     const message = e instanceof Error ? e.message : "";
     const help = codexScreenHelp(message, false);
-    if (wrote) return { ok: false, written: true, words: help ?? reachedNotSentWords(options.vendor) };
+    if (wrote) return { ok: false, written: true, words: help ?? reachedNotSentWords(options.vendor), ...(part ? { part } : {}) };
     return { ok: false, written: false, failed: true, words: help ?? notReachedWords(options.vendor) };
   }
 }

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useCardFacts } from "./cardFactsStore";
 import type { ItemKind } from "../lib/sharedLibrary";
 import { shipPendingRelease, type LocalBranchReport, type UnpublishedRelease } from "../ipc";
 import {
@@ -277,6 +278,8 @@ export function observeShipAttempt(
     | { passedGate: boolean; shipped?: boolean; fastForwarded?: boolean },
 ): boolean {
   const store = useErrorBlocks.getState();
+  // Shipped again, from wherever: the one that failed before isn't the last word.
+  for (const id of cardIds) useCardFacts.getState().setShipFailure({ workspaceId, id }, null);
   if ("refused" in result) {
     // GH #222: a release committed here whose push was stopped — on its cards'
     // Ship step until it is published, announced once. The dialog closes so

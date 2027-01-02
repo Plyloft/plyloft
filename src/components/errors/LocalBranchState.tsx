@@ -12,7 +12,7 @@ import {
   type LocalBranchPress,
 } from "../../lib/worktreeBase";
 import { machineWords } from "../../lib/platform";
-import { folderSummary, type BoardNoteView } from "../../lib/boardNotices";
+import { folderSummary, type BoardNoteView, type NoteSaid } from "../../lib/boardNotices";
 
 /**
  * E3 (owner, 2026-10-28): the local branch's lasting state, on the pages it
@@ -82,15 +82,7 @@ export function LocalBranchState({
   );
 }
 
-/**
- * 1.174.0 (A4): the project folder's state as a note for the Board's one
- * slot (BoardNotices), or null — what the Board's Sync can help with: changes
- * in the folder, open in another folder, couldn't update, and the folder's
- * ask until it is answered. Both moved stays on Settings › Board and
- * worktrees. Its presses are bordered: the Board's one filled button is New
- * card (mockups/board.html §3: "Bring it up to date" was filled).
- */
-export function useLocalBranchNotice(workspaceId: string): BoardNoteView | null {
+function useBoardState(workspaceId: string) {
   const report = useErrorBlocks((s) => s.byWorkspace[workspaceId]?.localState ?? null);
   const dontWorkHere = useWorkspaces((s) => s.workspaces.find((w) => w.id === workspaceId)?.dontWorkHere ?? false);
   const answered = useAnsweredAsk(workspaceId);
@@ -99,18 +91,39 @@ export function useLocalBranchNotice(workspaceId: string): BoardNoteView | null 
   if (!report || !said) return null;
   if (report.outcome.kind === "diverged") return null;
   if (ask && (dontWorkHere || answered === localBranchStateKey(report))) return null;
+  return { report, ask, said };
+}
+
+/**
+ * 1.174.0 (A4): the project folder's state as a note for the Board's one
+ * slot (BoardNotices), or null — what the Board's Sync can help with: changes
+ * in the folder, open in another folder, couldn't update, and the folder's
+ * ask until it is answered. Both moved stays on Settings › Board and
+ * worktrees. Its presses are bordered: the Board's one filled button is New
+ * card (mockups/board.html §3: "Bring it up to date" was filled).
+ */
+export function useLocalBranchNotice(workspaceId: string): (BoardNoteView & NoteSaid & { details: string | null }) | null {
+  const its = useBoardState(workspaceId);
+  if (!its) return null;
+  const { report, ask, said } = its;
   const presses = (said.presses ?? []).map((p) => localBranchAction(workspaceId, p.kind, p.label));
+  const title = machineWords(said.title);
+  const text = machineWords(said.body);
   return {
     id: "folder",
     kind: "folder",
     summary: machineWords(folderSummary(!!ask, said.title)),
+    title,
+    text,
+    choices: presses,
+    details: said.details ?? null,
     body: (
       <div data-ply-folder-state={ask ? "ask" : report.outcome.kind}>
         <Callout
           kind="info"
           iconTone={said.kind === "warn" ? "warn" : undefined}
-          title={machineWords(said.title)}
-          text={machineWords(said.body)}
+          title={title}
+          text={text}
           actions={
             presses.length > 0 ? (
               <>

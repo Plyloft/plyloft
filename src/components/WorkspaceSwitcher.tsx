@@ -8,6 +8,7 @@ import { workspaceAccentColor } from "../lib/workspaceColor";
 import { sharedNameIds, switcherFolder } from "../lib/workspacePath";
 import { isWindows } from "../lib/platform";
 import { ADD_PROJECT_LABEL, useAddProject } from "../store/addProjectStore";
+import { openArchived, useArchive } from "../store/archiveStore";
 import { CBtn, Icon, MoreMenu, Popover, Sheet } from "./ux";
 import { WorkspaceIconChip } from "./WorkspaceIconChip";
 import { WorkspaceIconPicker } from "./WorkspaceIconPicker";
@@ -39,6 +40,7 @@ export function WorkspaceSwitcher({ now }: { now: number }) {
   const activeId = useWorkspaces((s) => s.activeId);
   const refresh = useWorkspaces((s) => s.refresh);
   const active = workspaces.find((w) => w.id === activeId) ?? null;
+  const archived = useArchive((s) => s.projects.length);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -406,6 +408,19 @@ export function WorkspaceSwitcher({ now }: { now: number }) {
           <Icon name="add" />
           <span className="shell-switcher-name">{ADD_PROJECT_LABEL}…</span>
         </button>
+        {archived > 0 && (
+          <button
+            type="button"
+            className="shell-switcher-item shell-switcher-new"
+            onClick={() => {
+              close(false);
+              openArchived();
+            }}
+          >
+            <Icon name="history" />
+            <span className="shell-switcher-name">{`Archived projects (${archived})`}</span>
+          </button>
+        )}
       </Popover>
       {iconPicker && iconPickerWs && (
         <WorkspaceIconPicker

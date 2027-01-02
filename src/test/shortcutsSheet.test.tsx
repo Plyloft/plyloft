@@ -6,12 +6,27 @@ import { CommandPalette } from "../components/CommandPalette";
 import { ShortcutsSheet } from "../components/ShortcutsSheet";
 import { LISTED_SHORTCUTS, SHORTCUT_GROUPS } from "../lib/shortcuts";
 import { setPlatformForTests } from "../lib/platform";
+import { DEFAULT_SETTINGS, useSettings } from "../store/settingsStore";
 import { useUi } from "../store/uiStore";
 import { act, nextFrame, renderUi, screen, waitFor, within } from "./render";
 
+const wallIsOn = { ...DEFAULT_SETTINGS, behavior: { ...DEFAULT_SETTINGS.behavior, wall: true } };
+
 describe("the shortcuts sheet", () => {
+  it("names the Wall's keys only where the Wall is on", async () => {
+    renderUi(<ShortcutsSheet />);
+    act(() => useUi.getState().setShortcutsOpen(true));
+    await nextFrame();
+    expect(screen.queryByText("Move the tile (on the Wall)")).toBeNull();
+    act(() => useSettings.setState({ settings: wallIsOn }));
+    expect(screen.getByText("Move the tile (on the Wall)")).toBeTruthy();
+    expect(screen.getByText("Next chat (on the Wall and in Terminals)")).toBeTruthy();
+    expect(screen.queryByText("Next tile (in Terminals)")).toBeNull();
+  });
+
   it("lists every shortcut in the list, by group", async () => {
     renderUi(<ShortcutsSheet />);
+    act(() => useSettings.setState({ settings: wallIsOn }));
     act(() => useUi.getState().setShortcutsOpen(true));
     await nextFrame();
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -25,7 +40,7 @@ describe("the shortcuts sheet", () => {
       row.querySelector("kbd")?.textContent,
     ]);
     expect(drawn).toEqual(
-      SHORTCUT_GROUPS.flatMap((g) => LISTED_SHORTCUTS.filter((s) => s.group === g).map((s) => [s.label, s.keys])),
+      SHORTCUT_GROUPS.flatMap((g) => LISTED_SHORTCUTS.filter((s) => s.group === g).map((s) => [s.wallLabel ?? s.label, s.keys])),
     );
     expect(drawn).toContainEqual([
       "Keyboard shortcuts (outside the editor; from anywhere, Search and commands › Keyboard shortcuts)",

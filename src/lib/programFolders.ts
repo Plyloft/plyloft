@@ -167,6 +167,11 @@ export function findsLine(v: ProgramFoldersVerdict): string {
   return parts.join(" ");
 }
 
+/** Whether that line names something missing. */
+export function findsLineWarns(v: ProgramFoldersVerdict): boolean {
+  return v.missing.length > 0 || v.entries.some((e) => e.state.kind === "missing") || leftOutLine(v) !== null;
+}
+
 /** What a save of a typed value does: store `value` now, ask first, or not
  *  save it as typed. */
 export type SaveDecision =

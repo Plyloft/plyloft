@@ -1,8 +1,9 @@
+import { teamNameNow } from "../../store/teamNames";
 import { useState } from "react";
 import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts, TeamRun } from "../../lib/connectIpc";
 import { modelWords } from "../../lib/connectModels";
-import { afterOf, unanswered, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
-import { afterWords, SLOT_WAITS } from "../../lib/teamRunWords";
+import { afterOf, unanswered, PART, inHand, placeName, placeWords, runNeeds, runReports, taskWords, wokenOnly, type NeedPress, type RunNeed } from "../../lib/connectRunView";
+import { afterWords, asksChecksWords, NO_TOOLS_NEXT, SLOT_WAITS, WOKEN } from "../../lib/teamRunWords";
 import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { ChecksSheet } from "./ChecksToAllow";
 import { RunCopies } from "./RunCopies";
@@ -10,12 +11,15 @@ import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
+import { accountWords } from "../../lib/connectAccounts";
+import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { useModelCatalog } from "../../store/modelCatalogStore";
 import { useTiles } from "../../store/tileStore";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
 import { needsMessage, waitsForPerson, wakesItself } from "../../lib/connectWaking";
 import type { GraphNode } from "./Graph";
+import type { Call } from "../../lib/connectMapWords";
 import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
 import { WakingRow, type WakeHeld } from "./Waking";
@@ -53,12 +57,14 @@ type Props = TeamActions & {
   wakeHeld?: WakeHeld[];
 };
 
-const STAGE: Partial<Record<Item["status"], string>> = {
+export const STAGE: Partial<Record<Item["status"], string>> = {
   sent: "Queued", received: "Received", accepted: "Working on it",
   completed: "Reported completed", blocked: "Reported blocked", declined: "Declined",
   cancelled: "Cancelled", expired: "Expired", uncertain: "Receipt uncertain",
 };
-const CHAT: Record<string, string> = { working: "Working", yourTurn: "At its prompt", background: "At its prompt, with something still running", usageLimit: "At its usage limit" };
+/** In a team that works to the end, the words of its page and of the map. */
+const IN_TEAM = { sent: "Up next", received: "Working on it", accepted: "Working on it" };
+export const CHAT: Record<string, string> = { working: "Working", yourTurn: "At its prompt", background: "At its prompt, with something still running", usageLimit: "At its usage limit" };
 
 const until = (state: ConnectState, id: string) => {
   const at = state.waits?.[id]?.until;
@@ -91,37 +97,48 @@ export function TaskFactLines({ facts, ended, name }: {
   );
 }
 
-function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof TeamActions | "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
-  peer: ConnectState["nodes"][number]; facts: TeamFacts;
+function Member({ peer, call, state, nodes, facts, now, onFocus }: Omit<Props, keyof TeamActions | "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
+  peer: ConnectState["nodes"][number]; facts: TeamFacts; call?: Call;
 }) {
   const catalog = useModelCatalog();
+  const accounts = useClaudeAccountRows();
   const node = nodes.find((n) => n.id === peer.id);
   const name = (id: string) => nodeName(nodes, id);
   const open = openTasksOf(state, peer.id);
+  const place = state.run?.slots.find((s) => s.chat === peer.id);
   // Newest first in the room, so this is the last one it closed.
-  const task = open[0] ?? state.items.find((i) => i.kind === "task" && i.to[0] === peer.id);
+  const hand = state.run && place ? inHand(state.run, state, place.slot) : null;
+  const task = state.items.find((i) => i.id === hand?.item) ?? open[0] ?? state.items.find((i) => i.kind === "task" && i.to[0] === peer.id);
+  const others = open.filter((i) => i !== task).length;
   const at = task && since(task);
   const chat = node?.attention || (isListening(state, peer.id) ? until(state, peer.id) : CHAT[node?.chat ?? ""]);
   const folder = facts.chats[peer.id];
   const given = peer.orchestrator ? state.items.filter((i) => i.kind === "task" && i.from === peer.id) : [];
   const running = given.filter(taskOpen).length;
-  const place = state.run?.slots.find((s) => s.chat === peer.id);
   const after = afterOf(state.run, task?.id);
-  const plyloft = state.run && after ? afterWords(after, state.run.limits.rounds) : "";
-  const status = state.run?.finishing.includes(peer.id) ? "Finishing its turn"
-    : place && place.state !== "on" ? placeWords(place) : chat;
+  // What the person is needed for stands in the place of what it does.
+  const held = !!call && !!task && taskOpen(task) && (!call.task || call.task === task.id || (!!after && afterOf(state.run, call.task) === after));
+  // As on the map: stopped, unless it still ends its turn.
+  const stands = state.run?.state === "paused" && !!place && place.part !== "lead" && !state.run.finishing.includes(peer.id) && !call;
+  const stage = !task ? "" : held ? call.say : stands && taskOpen(task) ? "Paused" : unanswered(state.run, task.id) ? "No answer" : wokenOnly(state.items, task.id) ? WOKEN
+    : (place && (place.part === "reviewer" ? { ...IN_TEAM, received: "Reviewing", accepted: "Reviewing" } : IN_TEAM)[task.status as "sent"]) || STAGE[task.status];
+  const step = state.run && after ? stands && hand && !taskOpen(task!) ? "Paused" : afterWords(after, state.run, wokenOnly(state.items, task?.id, after)) : "";
+  // The fix is this chat's own task: said once.
+  const plyloft = step === stage || step === call?.say ? "" : step;
+  const status = call && !held ? call.say : state.run?.finishing.includes(peer.id) ? "Finishing its turn"
+    : place && place.state !== "on" && !stands ? placeWords(place) : chat;
   return (
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place && modelWords(catalog, place), place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
+        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place && accountWords(accounts, place), place && modelWords(catalog, place), place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>
             <p className="ux-connect-team-task">{task.text}</p>
             <p>
-              {unanswered(state.run, task.id) ? "No answer" : STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
-              {open.length > 1 && ` · ${open.length - 1} more open`}
+              {stage}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
+              {others > 0 && ` · ${others} more open`}
             </p>
             {plyloft && <p>Plyloft · {plyloft}</p>}
             {(task.status === "received" || task.status === "accepted" || task.status === "completed" || task.status === "blocked") &&
@@ -152,7 +169,8 @@ export function chatOf(run: TeamRun, slot: RunSlot, nodes: GraphNode[], ws?: str
   if (slot.chat && nodes.some((n) => n.id === slot.chat)) return nodeName(nodes, slot.chat);
   const tile = slot.pty && useTiles.getState().byWorkspace[ws ?? ""]?.tiles.find((t) => (t.ptyId ?? t.wantedPty) === slot.pty);
   if (!tile) return placeName(run, slot);
-  return tile.sessionNumber == null ? tile.label : `#${tile.sessionNumber} ${tile.label}`;
+  const label = teamNameNow(tile) ?? tile.label;
+  return tile.sessionNumber == null ? label : `#${tile.sessionNumber} ${label}`;
 }
 
 /** Open while a chat still needs its message. Then it is the person's: it
@@ -173,7 +191,23 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
 }
 
 /** `item`: the task, where that isn't the chat's own. */
-export type Waiting = { why?: string; key: string; item?: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
+export type Waiting = {
+  /** Whose row it is, and the same in a few words, for the map and beside its
+   *  task. Null: of nobody here. `task`: what it is about. */
+  chat: string | null; say: string; task?: string | null;
+  /** For the Inbox, where nothing else puts it there. */
+  inbox?: string;
+  why?: string; key: string; item?: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
+
+/** All a wake waits for the person with is "send it something, or clear it". */
+export const WAITS = "Waits for you";
+/** On the chat that plans, for a row whose own chat isn't on the map. */
+const ELSEWHERE = "Something waits for you";
+/** The first clause: what is the matter, without what to do. */
+const short = (what: string) => what.split(/[.:](?: |$)| since /)[0];
+/** A box on the map cuts longer words, and what is left has to say that the
+ *  person is needed. The row has them in full. */
+const brief = (words: string) => (words.length > 20 && !/^(Asks|Needs) /.test(words) ? WAITS : words);
 
 /** The empty tab: the one press that makes a whole team. */
 function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
@@ -213,16 +247,26 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
     else if (what === "seeChecks") setAllowing(true);
     else if (what === "read" && need.task) onOpen(need.task);
   };
-  const needs = run ? runNeeds(run) : [];
+  const signIns = useClaudeAccountRows();
+  const needs = run ? runNeeds(run, signIns) : [];
   const needRows: Waiting[] = needs.map((need) => {
     const slot = run!.slots.find((s) => s.slot === need.slot);
     const who = slot ? chatOf(run!, slot, nodes, ws) : "Your team";
     // A task the person can't open here any more: its chat, if it is there.
-    const presses = need.press.flatMap((p) => p.do === "read" && !state.items.some((i) => i.id === need.task)
+    // It isn't free: first the chat, then Try again.
+    const now = slot?.state === "held" && need.key.startsWith("place-") ? said?.[slot.slot] : undefined;
+    const noTools = slot?.state === "held" && slot.why === "noTools";
+    const offered: RunNeed["press"] = noTools && now && now !== NO_TOOLS_NEXT.fresh && now !== NO_TOOLS_NEXT.same ? [{ do: "open", label: "Open chat" }, ...need.press.filter((p) => p.do === "again")] : need.press;
+    const presses = offered.flatMap((p) => p.do === "read" && !state.items.some((i) => i.id === need.task)
       ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
     const [first, second] = presses;
+    const about = need.key.startsWith("look-") && need.task ? afterOf(run, need.task) : undefined;
+    const words = need.key.startsWith("checks-") ? asksChecksWords(need.task ? afterOf(run!, need.task) : undefined)
+      : need.key.startsWith("still-") ? WAITS
+      : about ? taskWords(run!, about.task, state.items.find((i) => i.id === about.task)?.status, about).words : short(need.what);
     return {
-      key: need.key, why: slot?.state === "held" ? slot.why ?? undefined : need.key.startsWith("look-") ? need.key.split("-")[2] : undefined, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
+      chat: slot?.chat ?? null, say: brief(words), task: need.task,
+      key: need.key, why: slot?.state === "held" ? slot.why ?? undefined : need.key.startsWith("look-") ? need.key.split("-")[2] : undefined, who, what: [need.what, now].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
       ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
     };
   });
@@ -237,22 +281,25 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
   const told = listening.stopped.length + listening.soon.length > 0 ? 1 : 0;
   const waiting: Waiting[] = [
     ...needRows,
-    ...stuck.map((h) => ({ key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : h.why === "still" ? h.words : `Something waits for it. ${h.why === "unclear" ? SLOT_WAITS.unclear : h.words}`, item: h.item, button: "Open chat", open: () => onFocus([h.to]) })),
+    ...stuck.map((h) => ({ chat: h.to, say: WAITS, task: null, inbox: short(h.why === "draft" ? SLOT_WAITS.text : h.why === "unclear" ? SLOT_WAITS.unclear : h.words), key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : h.why === "still" ? h.words : `Something waits for it. ${h.why === "unclear" ? SLOT_WAITS.unclear : h.words}`, item: h.item, button: "Open chat", open: () => onFocus([h.to]) })),
     ...team.flatMap((p) => {
       if (placed.has(p.id)) return [];
       const words = nodes.find((n) => n.id === p.id)?.attention;
       // One question, one name: as a place that is held on it says it.
       const trust = words === tileQuestionWords(p.provider === "Codex" ? "codex" : "claude", "trust");
-      return words ? [{ key: "ask-" + p.id, why: trust ? "trust" : undefined, who: name(p.id), what: trust ? SLOT_WAITS.trust : words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
+      return words ? [{ chat: p.id, say: words, key: "ask-" + p.id, why: trust ? "trust" : undefined, who: name(p.id), what: trust ? SLOT_WAITS.trust : words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
     }),
     ...state.items.filter((i) => i.status === "manual" && [i.from, ...i.to].some(member)).map((i) => ({
+      chat: i.from, say: "Needs your decision", task: i.id,
       key: i.id, who: name(i.from), what: "Needs your decision", button: "Decide", open: () => onOpen(i.id),
     })),
     ...openProposals(state).map((p) => ({
+      chat: p.from, say: brief(proposes(p)),
       key: p.id, who: proposer(p, name), what: proposes(p), button: "Review", open: () => onReview?.(p.id),
     })),
     ...[...reports].sort((a, b) => Number(b.status !== "completed") - Number(a.status !== "completed") || reportedAt(a) - reportedAt(b))
       .map((i) => ({
+        chat: i.to[0], say: STAGE[i.status] ?? WAITS, task: i.id,
         key: i.id, who: name(i.to[0]), what: `${STAGE[i.status]} · ${age(reportedAt(i), now)} ago`,
         button: "Read", open: () => onOpen(i.id),
       })),
@@ -262,6 +309,7 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
       const queued = state.items.filter((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
       if (!queued.length || wakesItself(state, wakeHeld ?? [], p.id, queued, now) || quiet(p.id) || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
       return [{
+        chat: p.id, say: "Has a report waiting",
         key: "report-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
         what: "Has a report to pick up and isn’t listening. Send it the orchestrator message",
       }];
@@ -277,24 +325,37 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
       // At work, a message would only wait behind it.
       if (queued ? node?.chat === "working" || wakesItself(state, wakeHeld ?? [], p.id, open, now) : node?.chat !== "yourTurn") return [];
       return [{
+        chat: p.id, say: queued ? "Has a task waiting" : WAITS,
         key: "idle-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
         what: queued ? "Has a task waiting and isn’t listening. Send it the tasks message" : "At its prompt with a task still open",
       }];
     }),
   ];
-  return { waiting, told, reports, see, refused, allowing, setAllowing };
+  // One for each chat that has a row, so that the map can't leave one out.
+  const here = (id: string | null) => !!id && nodes.some((n) => n.id === id);
+  const plans = run?.slots.find((s) => s.part === "lead")?.chat ?? null;
+  const all: Call[] = [
+    // What its terminal asks stands on its box before anything else.
+    ...[...waiting].sort((a, b) => Number(b.key.startsWith("ask-")) - Number(a.key.startsWith("ask-"))).flatMap((w) => (here(w.chat) ? [{ chat: w.chat!, task: w.task ?? w.item ?? null, say: w.say }] : [])),
+    ...listening.stopped.map((s) => ({ chat: s.id, task: null, say: "Stopped listening" })),
+    ...listening.soon.map((s) => ({ chat: s.id, task: null, say: "Stops listening soon" })),
+    ...waiting.flatMap((w) => (!here(w.chat) && plans ? [{ chat: plans, task: null, say: w.key === "allow" ? w.say : ELSEWHERE }] : [])),
+  ];
+  const calls = all.filter((c, i) => all.findIndex((x) => x.chat === c.chat) === i);
+  return { waiting, calls, told, reports, see, refused, allowing, setAllowing };
 }
 
 export function TeamView(props: Props) {
   const { ws, shown = false, state, nodes, now, onFocus, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, onStartTeam, onSlot, onOpenCopies } = props;
   const run = state.run ?? null;
   const facts = useTeamFacts(ws, shown);
+  const accounts = useClaudeAccountRows();
   const catalog = useModelCatalog();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
   const leads = orchestrators(state);
   const placeOf = (id: string) => run?.slots.find((s) => s.chat === id);
-  const { waiting, told, reports, see, refused, allowing, setAllowing } = useTeamWaiting(props);
+  const { waiting, calls, told, reports, see, refused, allowing, setAllowing } = useTeamWaiting(props);
   const away = (run?.slots ?? []).filter((s) => !s.chat || !team.some((p) => p.id === s.chat));
   const byHand = leads.filter((lead) => !placeOf(lead.id) && takersOf(state, lead.id).length > 0);
   if (!run && !leads.length && onStartTeam) return <NoTeam onStartTeam={onStartTeam} />;
@@ -323,12 +384,12 @@ export function TeamView(props: Props) {
       <section className="ux-connect-panel-list" aria-label="Team">
         <h3>Team</h3>
         <ul className="ux-connect-team-rows">
-          {team.map((p) => <Member key={p.id} peer={p} state={state} nodes={nodes} facts={facts} now={now} onFocus={onFocus} />)}
+          {team.map((p) => <Member key={p.id} peer={p} call={calls.find((c) => c.chat === p.id)} state={state} nodes={nodes} facts={facts} now={now} onFocus={onFocus} />)}
           {away.map((s) => (
             <li key={s.slot} className="ux-connect-team-row">
               <div>
                 <b>{chatOf(run!, s, nodes, ws)}</b>
-                <small>{[PART[s.part], s.role, modelWords(catalog, s), s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
+                <small>{[PART[s.part], s.role, accountWords(accounts, s), modelWords(catalog, s), s.byLead && "Joined later", run!.state === "finished" ? "Not open" : placeWords(s)].filter(Boolean).join(" · ")}</small>
               </div>
               {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${chatOf(run!, s, nodes, ws)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
             </li>

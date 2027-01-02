@@ -95,7 +95,16 @@ function onlyInHint(
   return [head, note].filter(Boolean).join(" ") || undefined;
 }
 
-export function WorkspaceModelsSection({ app: appRows, vendor }: { app: RoleModels; vendor: AgentVendor }) {
+export function WorkspaceModelsSection({
+  app: appRows,
+  vendor,
+  title,
+}: {
+  app: RoleModels;
+  vendor: AgentVendor;
+  /** Card 6.4: on the project's own page, the AI. */
+  title?: string;
+}) {
   const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === s.activeId));
   const catalog = useModelCatalog();
   // 1.169.0 (A2): the team's suggestions, under this workspace's own rows.
@@ -104,7 +113,7 @@ export function WorkspaceModelsSection({ app: appRows, vendor }: { app: RoleMode
   // Scene 6: with no project open there is no Only in … at all.
   if (!ws) return null;
   return (
-    <Section title={onlyInTitle(ws.name)} scope="this-mac">
+    <Section title={title ?? onlyInTitle(ws.name)} scope="this-mac">
       <Group>
         <Row kind="text" label="Builder" hint={onlyInHint(ws, app, catalog, vendor, "builder")}>
           <Captioned caption="Model">

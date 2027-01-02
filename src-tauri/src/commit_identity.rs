@@ -143,7 +143,7 @@ fn active_login() -> Option<String> {
 fn active_login() -> Option<String> {
     let env = crate::shell_env::try_get()?;
     let tools = crate::project_setup::Tools {
-        git: std::sync::Arc::new(crate::platform::git_command),
+        git: std::sync::Arc::new(crate::platform::git_without_folder),
         gh: env.gh_path.clone(),
         path: env.path.clone(),
     };
@@ -179,7 +179,7 @@ fn active_user_json() -> Result<String, String> {
 fn active_user_json() -> Result<String, String> {
     let env = crate::shell_env::try_get().ok_or_else(|| "no shell environment yet".to_string())?;
     let tools = crate::project_setup::Tools {
-        git: std::sync::Arc::new(crate::platform::git_command),
+        git: std::sync::Arc::new(crate::platform::git_without_folder),
         gh: env.gh_path.clone(),
         path: env.path.clone(),
     };
@@ -225,9 +225,7 @@ pub fn publishes_to_github(origin_url: &str) -> bool {
 
 /// `repo`'s origin URL, when it has one.
 fn origin_url(repo: &Path) -> Option<String> {
-    let out = crate::platform::git_command()
-        .arg("-C")
-        .arg(repo)
+    let out = crate::platform::git_command(repo)
         .args(["config", "--get", "remote.origin.url"])
         .stdin(std::process::Stdio::null())
         .output()

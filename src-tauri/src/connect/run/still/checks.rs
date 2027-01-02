@@ -49,6 +49,80 @@ fn whatever_holds_a_wake_it_ends_in_work_or_in_a_row() {
     }
 }
 
+/// A chat at its prompt over what it was given, in the driver's own beats and
+/// from its first moment. It is written to `after` (first, second wake) once
+/// that is due, or never. When it was named and when it was given up.
+fn tries(after: [Option<i64>; 2], state: impl Fn(i64) -> ChatState) -> (Option<i64>, Option<i64>) {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    let from = r.items.iter().find(|x| x.id == key).unwrap().created;
+    let (mut due, mut still) = ([Some(from + 15_000), None], None);
+    for n in 1..=40 * 60_000 / STEP {
+        let t = from + n * STEP;
+        for k in 0..2 {
+            if due[k].zip(after[k]).is_some_and(|(at, more)| t >= at + more) {
+                // As `wake_now` leaves it.
+                r.items.iter_mut().find(|x| x.id == key).unwrap().woken = true;
+                r.second_wake_done(&key);
+                r.states.remove(&worker);
+                r.tick_run(t);
+                due[k] = None;
+            }
+        }
+        r.states.insert(worker.clone(), (state(t - from), t));
+        r.tick_run(t);
+        if due[1].is_none() && r.second_wake_due(&key) {
+            due[1] = Some(t);
+        }
+        if still.is_none() && named(&r).iter().any(|w| matches!(w, What::Open | What::Background)) {
+            still = Some(t - from);
+        }
+        if r.items.iter().any(|x| x.id == key && x.status == "blocked") {
+            return (still, Some(t - from));
+        }
+    }
+    (still, None)
+}
+
+#[test]
+fn nobody_is_called_while_plyloft_still_tries_by_itself() {
+    let min = 60_000;
+    for first in [0, min, 5 * min] {
+        for second in [Some(0), Some(min), Some(5 * min), None] {
+            let (still, over) = tries([Some(first), second], |_| ChatState::YourTurn);
+            let over = over.expect("it is given up");
+            // Only one so late that it is over after a quarter of an hour.
+            assert_eq!(still, (over > CAP).then_some(CAP + STEP), "woken after {first} and {second:?}: given up at {over}");
+            // Its own steps, and nothing on top of them.
+            let took = first + 3 * min + second.map_or(6 * min, |s| s + 3 * min);
+            assert!(over <= took + min, "{first} {second:?}: {over}");
+        }
+    }
+}
+
+#[test]
+fn a_chat_plyloft_does_nothing_about_is_named_as_soon_as_before() {
+    let min = 60_000;
+    // Never written to, and nothing left to try.
+    assert_eq!(tries([None, None], |_| ChatState::YourTurn), (Some(STILL + STEP), None));
+    // Woken, and then nobody can tell what it does: no second wake is counted.
+    let (still, over) = tries([Some(0), None], |_| ChatState::Unknown);
+    assert!(over.is_none() && still.is_some_and(|at| at <= STILL + min), "{still:?}");
+}
+
+#[test]
+fn all_steps_together_never_hide_a_chat_for_longer_than_a_quarter_of_an_hour() {
+    let min = 60_000;
+    // Each step just in time to start the wait again, and then nobody can tell
+    // what the chat does.
+    for left in [ChatState::Unknown, ChatState::Background] {
+        let state = |at: i64| if at < 14 * min { ChatState::YourTurn } else { left };
+        let (still, over) = tries([Some(5 * min + 40_000), Some(5 * min + 40_000)], state);
+        assert_eq!((still, over), (Some(CAP + STEP), None), "{left:?}");
+    }
+}
+
 #[test]
 fn the_backend_s_own_reasons_end_in_a_row_too() {
     type Change = fn(&mut Room, &str);

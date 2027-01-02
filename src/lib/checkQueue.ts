@@ -48,12 +48,13 @@ function waitingWords(waiting: number, held: number): string | null {
 export function cardChecksLine(
   status: CheckQueueStatus | null,
   nameOf: (id: string) => string | undefined,
+  places = "workspaces",
 ): { running: string; waiting: string | null; title: string } | null {
   if (!status || (status.running.length === 0 && status.waiting === 0)) return null;
   const names = status.running.map(nameOf).filter((name) => name !== undefined);
   const count = status.running.length;
   return {
-    running: count > 1 ? `Card checks in ${count} workspaces` : names.length ? `Card checks in ${names[0]}` : "Card checks",
+    running: count > 1 ? `Card checks in ${count} ${places}` : names.length ? `Card checks in ${names[0]}` : "Card checks",
     waiting: waitingWords(status.waiting, status.held ?? 0),
     title:
       (names.length > 0 ? `Running now: ${names.join(", ")}. ` : "") +

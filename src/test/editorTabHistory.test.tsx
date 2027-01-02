@@ -15,7 +15,7 @@
 // One character is one transaction, and so exactly one undo step.
 //
 // `readOnlyFile.test.ts` keeps the source contract on the buffer loads.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { EditorPanel } from "../components/EditorPanel";
 import { useEditor } from "../store/editorStore";
@@ -265,5 +265,28 @@ describe("state lifetime (GH #170)", () => {
     undo(r.container);
     await nextFrame();
     expect(content(R)).toBe("second read\n");
+  });
+
+  it("the keyboard given back to the text brings the cursor, on a busy page too", async () => {
+    const r = await renderWith([[A, A_TEXT]], A);
+    const text = cm(r.container);
+    const v = view(r.container);
+    const dom = () => {
+      const s = getSelection()!;
+      return text.contains(s.anchorNode) ? [v.posAtDOM(s.anchorNode!, s.anchorOffset), v.posAtDOM(s.focusNode!, s.focusOffset)] : null;
+    };
+    for (const [anchor, head] of [[6, 6], [19, 12]]) {
+      act(() => v.dispatch({ selection: { anchor, head } }));
+      text.blur();
+      getSelection()!.removeAllRanges();
+      // As the shell and a closed sheet do, which know nothing of the editor.
+      text.focus({ preventScroll: true });
+      // The browser's own place for it, and the page busy drawing.
+      getSelection()!.collapse(text, 0);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300);
+      await new Promise((done) => setTimeout(done, 30));
+      clock.mockRestore();
+      expect([dom(), v.state.selection.main.anchor, v.state.selection.main.head]).toEqual([[anchor, head], anchor, head]);
+    }
   });
 });

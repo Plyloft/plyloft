@@ -46,6 +46,7 @@ export type ShortcutId =
   | "previousTilePage"
   | "expandTile"
   | "closeTile"
+  | "wallMoveTile"
   | "resume"
   | "comparePass"
   | "save"
@@ -99,6 +100,8 @@ export interface Shortcut {
   keys: string;
   /** What it does, in words. */
   label: string;
+  /** The same with the Wall on, where the key does it there too. */
+  wallLabel?: string;
   group: ShortcutGroup;
   /** The ⌘ chord App.tsx's global handler answers. Absent: the key is
    *  answered where it is used (a field, a list, a sheet). */
@@ -184,28 +187,30 @@ export const SHORTCUTS: readonly Shortcut[] = [
   // QoL 1.168 S1-1: ⌘W closes a file only while Code is on screen, and asks
   // first when it has unsaved changes (the tab's × path).
   // E5: from a terminal, Restore is the tile's Ctrl+Shift+M (expandTile).
-  { id: "closeTab", keys: "⌘W", label: "Restore an expanded tile, or close the file in Code", group: "Terminals and files", chord: { key: "w", shift: false, alt: "any" }, windowsInTerminal: { keys: "⌘⇧M" } },
+  { id: "closeTab", keys: "⌘W", label: "Restore an expanded tile, or close the file in Code", wallLabel: "Go back to the Wall (in Terminals, to the grid), or close the file", group: "Terminals and files", chord: { key: "w", shift: false, alt: "any" }, windowsInTerminal: { keys: "⌘⇧M" } },
   // QoL 1.168 (D8): tiles by keyboard, answered while Terminals is on
   // screen. Shift chords, so on Windows they still reach Plyloft from inside
   // a terminal (`terminalOwnsChord`); the brackets are matched on `code`,
   // the key beside P on any layout.
-  { id: "nextTile", keys: "⌘⇧]", label: "Next tile (in Terminals)", group: "Terminals and files", chord: { code: "BracketRight", shift: true, alt: false } },
-  { id: "previousTile", keys: "⌘⇧[", label: "Previous tile (in Terminals)", group: "Terminals and files", chord: { code: "BracketLeft", shift: true, alt: false } },
+  { id: "nextTile", keys: "⌘⇧]", label: "Next tile (in Terminals)", wallLabel: "Next chat (on the Wall and in Terminals)", group: "Terminals and files", chord: { code: "BracketRight", shift: true, alt: false } },
+  { id: "previousTile", keys: "⌘⇧[", label: "Previous tile (in Terminals)", wallLabel: "Previous chat (on the Wall and in Terminals)", group: "Terminals and files", chord: { code: "BracketLeft", shift: true, alt: false } },
   // Walk (Windows, Italian keyboard): brackets need AltGr there, so the
   // bracket chords cannot be typed. Page Down / Page Up work on any layout
   // (xterm's own scrolling is Shift+Page, without the modifier).
-  { id: "nextTilePage", keys: "⌘⇧PageDown", label: "Next tile, on any keyboard layout (in Terminals)", group: "Terminals and files", chord: { key: "pagedown", shift: true, alt: false } },
-  { id: "previousTilePage", keys: "⌘⇧PageUp", label: "Previous tile, on any keyboard layout (in Terminals)", group: "Terminals and files", chord: { key: "pageup", shift: true, alt: false } },
+  { id: "nextTilePage", keys: "⌘⇧PageDown", label: "Next tile, on any keyboard layout (in Terminals)", wallLabel: "Next chat, on any keyboard layout", group: "Terminals and files", chord: { key: "pagedown", shift: true, alt: false } },
+  { id: "previousTilePage", keys: "⌘⇧PageUp", label: "Previous tile, on any keyboard layout (in Terminals)", wallLabel: "Previous chat, on any keyboard layout", group: "Terminals and files", chord: { key: "pageup", shift: true, alt: false } },
   // Windows: Ctrl+Shift+Enter is PSReadLine's InsertLineBelow, so the tile
   // takes Ctrl+Shift+M (maximise) there.
-  { id: "expandTile", keys: "⌘⇧Enter", label: "Expand the tile, or show the grid (in Terminals)", group: "Terminals and files", chord: { key: "enter", shift: true, alt: false }, windows: { keys: "⌘⇧M", chord: { key: "m", shift: true, alt: false } } },
-  { id: "closeTile", keys: "⌘⇧W", label: "Close the tile (in Terminals; asks only if it is working)", group: "Terminals and files", chord: { key: "w", shift: true, alt: false } },
+  { id: "expandTile", keys: "⌘⇧Enter", label: "Expand the tile, or show the grid (in Terminals)", wallLabel: "Open the chat large, or go back to the Wall (in Terminals, to the grid)", group: "Terminals and files", chord: { key: "enter", shift: true, alt: false }, windows: { keys: "⌘⇧M", chord: { key: "m", shift: true, alt: false } } },
+  { id: "closeTile", keys: "⌘⇧W", label: "Close the tile (in Terminals; asks only if it is working)", wallLabel: "Close the chat (asks only if it is working)", group: "Terminals and files", chord: { key: "w", shift: true, alt: false } },
+  // Answered by a focused tile (`useWallMove`); Home and End do it too.
+  { id: "wallMoveTile", keys: "⌥↑ ⌥↓ ⌥← ⌥→", label: "Move the tile (on the Wall)", group: "Terminals and files" },
   // 1.177.0 Compare: opens the relay bar's composer for the direction on
   // offer (answered while Terminals shows its bar). ⌘⇧←/→ would collide with
   // extending a text selection by line in every field (the note, the editor)
   // and Ctrl+Shift+arrows with word selection on Windows; Y is free on both
   // (nothing binds ⌘⇧Y or Ctrl+Shift+Y here, in xterm, or in the editor).
-  { id: "comparePass", keys: "⌘⇧Y", label: "Compare: pass the last answer to the other tile (when Compare is on, in Terminals; with two pairs, in the pair you're working in)", group: "Terminals and files", chord: { key: "y", shift: true, alt: false }, windowsInTerminal: { keys: "⌘⇧Y", chord: { key: "y", shift: true, alt: false } } },
+  { id: "comparePass", keys: "⌘⇧Y", label: "Compare: pass the last answer to the other tile (when Compare is on, in Terminals; with two pairs, in the pair you're working in); on the Wall, ask another AI", group: "Terminals and files", chord: { key: "y", shift: true, alt: false }, windowsInTerminal: { keys: "⌘⇧Y", chord: { key: "y", shift: true, alt: false } } },
   { id: "resume", keys: "⌘⇧R", label: "Resume an earlier conversation", group: "Terminals and files", chord: { key: "r", shift: true, alt: false } },
   // QoL 1.168 E4: ⌘S anywhere in Code (the text answers it itself), and
   // Save all. ⌥ is matched on `code`: with it held, `key` is the alt letter.
@@ -235,7 +240,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   // works everywhere — Help › Keyboard Shortcuts on the Mac, Search and
   // commands (⌘K) › Keyboard shortcuts on Windows, where there is no menu.
   { id: "shortcutsInEditor", keys: "⌘⇧/", label: "Keyboard shortcuts from the editor, on a US keyboard (on any keyboard: Help › Keyboard Shortcuts)", group: "Window", macOnly: true },
-  { id: "renameWorkspace", keys: "F2", label: "Rename the workspace (in the switcher)", group: "Window" },
+  // With the Wall on there is no switcher: F2 answers on the project's ⋯.
+  { id: "renameWorkspace", keys: "F2", label: "Rename the workspace (in the switcher)", wallLabel: "Rename the project (on the ⋯ beside its name)", group: "Window" },
   { id: "escape", keys: "Esc", label: "Close a menu, a sheet or search", group: "Window" },
   // W4: Windows only — closing the window hides it to the tray, and there is
   // no app menu with a Quit. Answered by App.tsx (`isQuitChord`); the Mac's

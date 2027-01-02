@@ -29,7 +29,7 @@ const list = (names: string[]) => names.join(", ");
 
 /** The one step that names an orchestrator, and later changes its chats.
  *  Nothing is ticked for the person, and links that exist are kept. */
-function TeamStep({ peer, state, nodes, busy, act, onSelect, done }: Omit<Props, "onFocus"> & { done: () => void }) {
+function TeamStep({ peer, state, nodes, busy, act, onSelect, done, onCancel }: Omit<Props, "onFocus"> & { done: () => void; /** On the Wall: the sheet closes. */ onCancel?: () => void }) {
   const field = useId();
   const [topic, setTopic] = useState("Team work");
   const [topicOpen, setTopicOpen] = useState(false);
@@ -110,9 +110,9 @@ function TeamStep({ peer, state, nodes, busy, act, onSelect, done }: Omit<Props,
         </p>
       )}
       <div className="ux-connect-actions">
-        <CBtn type="button" onClick={done}>Cancel</CBtn>
+        <CBtn type="button" onClick={onCancel ?? done}>Cancel</CBtn>
         <CBtn type="submit" tone="strong" disabled={busy || !topic.trim() || tooLong || chosen.length > LIMIT}>
-          {peer.orchestrator ? `Save${makes}` : `Make orchestrator${makes}`}
+          {peer.orchestrator ? `Save${makes}` : `${onCancel ? "Let it give tasks" : "Make orchestrator"}${makes}`}
         </CBtn>
       </div>
     </form>
@@ -120,8 +120,8 @@ function TeamStep({ peer, state, nodes, busy, act, onSelect, done }: Omit<Props,
 }
 
 /** A chat's part in the team, in its panel. On Mac and Windows, like the tools. */
-export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, onFocus }: Props) {
-  const [editing, setEditing] = useState(false);
+export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, onFocus, onCancel }: Props & { /** Asked for already, in a sheet of its own. */ onCancel?: () => void }) {
+  const [editing, setEditing] = useState(!!onCancel && !peer.orchestrator);
   const [stopping, setStopping] = useState(false);
   // The step closes under the focus. Give it back to what opened it.
   const opener = useRef<HTMLDivElement>(null);
@@ -135,7 +135,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
   if (state.paused || !canJoinTeam(peer)) return null;
   const limits = approvalLimits(state, peer.id, Date.now());
   const done = () => { giveBack.current = true; setEditing(false); };
-  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} onSelect={onSelect} done={done} />;
+  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} onSelect={onSelect} done={done} onCancel={peer.orchestrator ? undefined : onCancel} />;
   const givers = tasksFrom(state, peer.id);
   // An orchestrator can take tasks from another one. Each part has its message.
   const taking = givers.length > 0 && (
@@ -197,6 +197,14 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
     </>);
   }
   const leads = orchestrators(state);
+  const says = leads.length
+    ? `${list(leads.map((p) => chatName(nodes, p.id)))} already has this role. One orchestrator is usually enough.`
+    : `It gives tasks to the chats you choose and collects their reports. ${limits}`;
+  if (onCancel) return <>
+    {taking}
+    <p className="ux-connect-panel-hint">{leads.length ? `${list(leads.map((p) => chatName(nodes, p.id)))} gives tasks already. One is usually enough.` : says}</p>
+    {step}
+  </>;
   const unlinked = leads.filter((p) => canJoinTeam(p) && !state.edges.some((e) => between(e, p.id, peer.id)));
   return (
     <>
@@ -209,11 +217,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
       ))}
       <details className="ux-connect-panel-help" open={editing} onToggle={(e) => setEditing(e.currentTarget.open)}>
         <summary ref={summary}>{leads.length ? "Make this another orchestrator" : "Make this the orchestrator"}</summary>
-        <p>
-          {leads.length
-            ? `${list(leads.map((p) => chatName(nodes, p.id)))} already has this role. One orchestrator is usually enough.`
-            : `It gives tasks to the chats you choose and collects their reports. ${limits}`}
-        </p>
+        <p>{says}</p>
         {editing && step}
       </details>
     </>

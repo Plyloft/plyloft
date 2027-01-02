@@ -28,11 +28,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // 1.176.0 R3: the PTY spawn's to src/lib/ptySpawnIpc.ts.
     // 1.176.0 R5: the Codex update's (now events) to src/lib/codexUpdateIpc.ts
     // (12274 lines then; a margin for a line or two of wiring).
-    ("src/ipc.ts", 12285),
+    // 1.193.0: the workspace templates' to src/lib/templatesIpc.ts (12252
+    // lines then, with the same margin).
+    ("src/ipc.ts", 12263),
     // 1.175.0 F8, F10: 5059 before; its errors went to `CardTroubles.tsx`,
     // its Change… panel to `CardPickers.tsx`; the immediacy merge: the Now
     // note to `CardNowNote.tsx`, `useCopyChanges` to `hooks/`.
-    ("src/components/CardDetailPanel.tsx", 4780),
+    // 1.193.0: the title to `ux/InlineTitle.tsx` (4755 lines then).
+    ("src/components/CardDetailPanel.tsx", 4759),
 ];
 
 #[test]

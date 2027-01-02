@@ -981,3 +981,10 @@ export function restoreTitle(
   if (cardLanded(card)) return "Put it back in Done";
   return "Put it back on the Board with its brief, plan and branch. Its copy comes back from the Trash while it is still there.";
 }
+
+/** 1.172.0 D2 (CP-29): the card page's last crumb — the Board column the
+ *  card sits in, or Archived. */
+export function columnCrumb(column: AttentionColumn | null): string {
+  if (column === null) return "Archived";
+  return ATTENTION_COLUMNS.find((c) => c.id === column)?.label ?? "Board";
+}

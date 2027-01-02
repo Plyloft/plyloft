@@ -35,6 +35,7 @@ import { publishTarget, publishTargetOfDraft,
   reviewLede,
   reviewTitle,
   readField,
+  currentValue,
   normalise,
   sameValue,
   readOnlyRowLine,
@@ -165,8 +166,9 @@ export interface RowMarkProps {
 export interface SubPage {
   title: string;
   lede: ReactNode;
-  /** The label of the way back (`← Build & release`). */
-  back: string;
+  /** The label of the way back (`← Build & release`). None: the surface around
+   *  the page has it (card 6.4). */
+  back?: string;
 }
 
 /** A `ProjectConfig` under the page's field names, so Undo can name the
@@ -239,7 +241,17 @@ export function RepositoryPage({
   afterReading = false,
   flowUp = false,
   onPublished,
+  subs,
+  quiet = subs !== undefined,
+  ledeWhen,
 }: {
+  /** Card 6.4: the surface around the page says which sub-page is open, and
+   *  where a changed field is (the publish bar's jumps). */
+  /** Card 6.4: the status line says only what isn't as usual. */
+  quiet?: boolean;
+  /** The lede once it is known whether the settings are shared. */
+  ledeWhen?: (shared: boolean) => string;
+  subs?: { open: string | null; go: (id: string | null) => void; of: (key: string) => string | null };
   workspaceId: string;
   order: readonly FieldKey[];
   title: string;
@@ -288,13 +300,16 @@ export function RepositoryPage({
   // props (F1, F3).
   const [session, setSession] = useState<DraftSession>(emptySession);
   const draft = session.draft;
-  const [sub, setSub] = useState<string | null>(null);
+  const [ownSub, setOwnSub] = useState<string | null>(null);
+  const sub = subs ? subs.open : ownSub;
+  const setSub = subs ? subs.go : setOwnSub;
+  const landsItself = subs === undefined;
   // DS4 round 1: a search or link lands on the page's own rows, so it
   // closes a sub-page (General's team models, Version files…) first. The
   // draft is kept.
   const landing = useLandingNonce();
   useEffect(() => {
-    if (landing !== null) setSub(null);
+    if (landing !== null && landsItself) setOwnSub(null);
   }, [landing]);
   // Local writes run one after another, in a queue that belongs to the
   // workspace rather than to this mount: a toast's Undo pressed after
@@ -578,7 +593,16 @@ export function RepositoryPage({
   );
 
   const set = useCallback(
-    (key: FieldKey, next: unknown) => setMany({ [key]: next }),
+    (key: FieldKey, next: unknown) => {
+      // Kept on this computer, a row saves as it is left: one left as it was
+      // writes nothing and says nothing. A shared row only joins the draft,
+      // which drops what didn't change by itself.
+      const { shared, readOnly, values } = latest.current;
+      if (!shared && !readOnly && sameValue(normalise(key, next), currentValue(key, values, draftRef.current))) {
+        return Promise.resolve(true);
+      }
+      return setMany({ [key]: next });
+    },
     [setMany],
   );
 
@@ -780,7 +804,7 @@ export function RepositoryPage({
               n: j.n,
               label: j.label,
               onSelect: () => {
-                setSub(null);
+                setSub(subs?.of(j.key) ?? null);
                 window.requestAnimationFrame(() =>
                   document
                     .getElementById(anchorOf(j.key))
@@ -912,7 +936,7 @@ export function RepositoryPage({
           <PageHeader
             scope={scope}
             title={loading ? title : (page?.title ?? title)}
-            lede={loading ? lede : (page?.lede ?? lede)}
+            lede={loading ? lede : (page?.lede ?? ledeWhen?.(repo.shared) ?? lede)}
             status={
               loading ? (
                 repo.error ? undefined : (
@@ -921,11 +945,11 @@ export function RepositoryPage({
               ) : sub ? undefined : (
                 <>
                   {hiddenNote && <StatusLine state="empty">{hiddenNote}</StatusLine>}
-                  <RepositoryStatus repo={repo} />
+                  <RepositoryStatus repo={repo} quiet={quiet} />
                 </>
               )
             }
-            back={!loading && page ? { label: page.back, onClick: () => setSub(null) } : undefined}
+            back={!loading && page?.back ? { label: page.back, onClick: () => setSub(null) } : undefined}
           />
         )}
         {/* QoL 1.168 block 8 (A5): the first read failed — the error shape,
@@ -1117,7 +1141,9 @@ function LeaveSheet({
   );
 }
 
-function RepositoryStatus({ repo }: { repo: RepositoryState }) {
+/** `quiet` (card 6.4): only what isn't as usual; the page's own line says the
+ *  rest. */
+function RepositoryStatus({ repo, quiet = false }: { repo: RepositoryState; quiet?: boolean }) {
   const view = statusLine(
     {
       branch: repo.branch,
@@ -1135,6 +1161,7 @@ function RepositoryStatus({ repo }: { repo: RepositoryState }) {
     },
     Date.now() / 1000,
   );
+  if (quiet && (view.state === "done" || (!repo.shared && !repo.removedFrom && repo.sharingWaits == null))) return null;
   if (view.kind === "readOnly" || view.kind === "local") {
     return <StatusLine state="empty">{view.text}</StatusLine>;
   }

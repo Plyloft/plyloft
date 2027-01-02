@@ -1514,8 +1514,9 @@ pub fn add_workspace_with(
     workspaces: &WorkspaceStore,
     clone: impl FnOnce(&str, &Path) -> Result<(), String>,
 ) -> Result<AddedWorkspace, String> {
-    // U31: already on this Mac elsewhere: there, never a second workspace.
-    let list = workspaces.snapshot().workspaces;
+    // U31: already on this Mac elsewhere: there, never a second workspace. An
+    // archived one is brought back below.
+    let list = workspaces.everything().workspaces;
     let dest = match workspace_of_repo(&entry.repo, &list) {
         Some(cwd) => PathBuf::from(cwd),
         None => resolve_destination(clone_root, entry)?,
@@ -1538,24 +1539,14 @@ pub fn add_workspace_with(
 
     let canonical = crate::platform::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
     let canonical_str = canonical.to_string_lossy().to_string();
-    let already = workspaces
-        .snapshot()
-        .workspaces
-        .iter()
-        .any(|w| w.cwd == canonical_str);
+    let already = list.iter().find(|w| w.cwd == canonical_str);
+    if let Some(ws) = already.filter(|w| w.archived_at.is_some()) {
+        crate::workspace_archive::bring_back(workspaces, &ws.id)?;
+    }
 
     let (name, registered) = match workspaces.import_default(&dest)? {
         Some(ws) => (ws.name, true),
-        None if already => (
-            workspaces
-                .snapshot()
-                .workspaces
-                .iter()
-                .find(|w| w.cwd == canonical_str)
-                .map(|w| w.name.clone())
-                .unwrap_or_else(|| entry.display_name()),
-            false,
-        ),
+        None if already.is_some() => (already.map_or_else(|| entry.display_name(), |w| w.name.clone()), false),
         // No manifest in the repo: register it under the team's name for it.
         None => {
             // Owner, 2026-10-20: the team's name, not one this person chose,
@@ -5421,9 +5412,8 @@ mod tests {
     // only way to prove the conflict path is the one git actually takes.
 
     fn git(dir: &Path, args: &[&str]) {
-        let output = crate::platform::git_command()
+        let output = crate::platform::git_command(dir)
             .args(args)
-            .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "Plyloft Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Plyloft Test")
@@ -5518,9 +5508,8 @@ mod tests {
         assert!(outcome.path.is_file());
 
         // The bare remote really received it.
-        let listed = crate::platform::git_command()
+        let listed = crate::platform::git_command(&bare)
             .args(["show", "--name-only", "--format=%s", "HEAD"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         let listed = String::from_utf8_lossy(&listed.stdout);
@@ -5606,9 +5595,8 @@ mod tests {
         assert!(retry.committed);
         assert!(retry.pushed);
 
-        let listed = crate::platform::git_command()
+        let listed = crate::platform::git_command(&bare)
             .args(["ls-tree", "-r", "--name-only", "HEAD"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         let listed = String::from_utf8_lossy(&listed.stdout);
@@ -5637,9 +5625,8 @@ mod tests {
         assert!(removed.committed);
         assert!(removed.pushed);
 
-        let listed = crate::platform::git_command()
+        let listed = crate::platform::git_command(&bare)
             .args(["ls-tree", "-r", "--name-only", "HEAD"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         let listed = String::from_utf8_lossy(&listed.stdout);
@@ -6103,9 +6090,8 @@ mod tests {
         assert_eq!(store.list(MemoryScope::Global, None).unwrap().len(), 1);
 
         // The removal really reached the remote.
-        let listed = crate::platform::git_command()
+        let listed = crate::platform::git_command(&bare)
             .args(["ls-tree", "-r", "--name-only", "HEAD"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         assert!(!String::from_utf8_lossy(&listed.stdout).contains("auth-flow.md"));
@@ -6173,9 +6159,8 @@ mod tests {
         // The entry is back, and the clone is clean.
         assert!(clone.join(&rel).is_file());
         assert_eq!(std::fs::read_to_string(clone.join(&rel)).unwrap(), "body");
-        let status = crate::platform::git_command()
+        let status = crate::platform::git_command(&clone)
             .args(["status", "--porcelain"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "");
@@ -6221,9 +6206,8 @@ mod tests {
         // A path HEAD has never seen cannot be checked out; removing what
         // `apply` created is the rollback.
         assert!(!clone.join(&rel).exists());
-        let status = crate::platform::git_command()
+        let status = crate::platform::git_command(&clone)
             .args(["status", "--porcelain"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "");
@@ -6810,9 +6794,8 @@ mod tests {
         let knowledge = clone.join("library").join("knowledge");
         std::fs::write(knowledge.join("auth-flow.md.a1b2c3.atelier-tmp"), "half").unwrap();
         std::fs::write(knowledge.join("other.md.atelier-tmp"), "half").unwrap();
-        let status = crate::platform::git_command()
+        let status = crate::platform::git_command(&clone)
             .args(["status", "--porcelain", "--untracked-files=all"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         let status = String::from_utf8_lossy(&status.stdout);
@@ -6856,9 +6839,8 @@ mod tests {
     }
 
     fn rev(dir: &Path, rev: &str) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(["rev-parse", rev])
-            .current_dir(dir)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -6896,18 +6878,16 @@ mod tests {
     }
 
     fn bare_has(bare: &Path, rel: &str) -> bool {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(bare)
             .args(["ls-tree", "-r", "--name-only", "main"])
-            .current_dir(bare)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).lines().any(|l| l == rel)
     }
 
     fn commits_on(bare: &Path) -> usize {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(bare)
             .args(["rev-list", "--count", "main"])
-            .current_dir(bare)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
@@ -6916,9 +6896,8 @@ mod tests {
     // ── H4 Challenger step 13: a push git couldn't sign in for ─────────
 
     fn porcelain(dir: &Path) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(["status", "--porcelain", "--untracked-files=all"])
-            .current_dir(dir)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -7499,9 +7478,8 @@ mod tests {
         assert!(!applied.get());
         assert!(!clone.join(&rel).exists());
         assert_eq!(rev(&clone, "HEAD"), head);
-        let heads = crate::platform::git_command()
+        let heads = crate::platform::git_command(&bare)
             .args(["for-each-ref", "--format=%(refname)", "refs/heads"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         assert_eq!(
@@ -7708,7 +7686,7 @@ mod tests {
 
     /// Red when any network git goes back to the unbounded `crate::git::run`
     /// (`.output()`, no bound, no exit kill, may prompt), or is spawned raw
-    /// with `git_command()` outside the bounded runner. No exceptions:
+    /// with `git_command(…)` outside the bounded runner. No exceptions:
     /// GH #222 bounded Ship's pushes and the PR-branch push
     /// (`worktrees::release_push`).
     #[test]
@@ -7748,7 +7726,7 @@ mod tests {
             }
             // Raw spawns: the builder that follows up to the end of the
             // enclosing function must hand the command to the bounded runner.
-            for (at, _) in code.match_indices("git_command()") {
+            for (at, _) in code.match_indices("platform::git_command(") {
                 let rest = &code[at..];
                 let body_end = ["\nfn ", "\n    fn ", "\npub", "\n    pub"]
                     .iter()
@@ -7774,7 +7752,7 @@ mod tests {
         }
         assert!(offenders.is_empty(), "unbounded network git: {offenders:#?}");
         // The raw path is exercised: shared_config's bounded `ls-remote`.
-        assert!(raw_seen >= 1, "the raw `git_command()` scan matched nothing");
+        assert!(raw_seen >= 1, "the raw `git_command(…)` scan matched nothing");
     }
 
     /// `source` without its inline `#[cfg(test)] mod <name> { … }` blocks —
@@ -7903,18 +7881,16 @@ mod tests {
     }
 
     fn backups(dir: &Path) -> Vec<String> {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(dir)
             .args(["for-each-ref", "--format=%(refname)", BACKUP_REF_PREFIX])
-            .current_dir(dir)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect()
     }
 
     fn bare_text(bare: &Path, rel: &str) -> String {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(bare)
             .args(["show", &format!("main:{rel}")])
-            .current_dir(bare)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).to_string()
@@ -8042,9 +8018,8 @@ mod tests {
             "an old backup is removed after a successful publish: {kept:?}"
         );
         // The backup stays on this Mac: only the branch was pushed.
-        let remote_refs = crate::platform::git_command()
+        let remote_refs = crate::platform::git_command(&bare)
             .args(["for-each-ref", "--format=%(refname)"])
-            .current_dir(&bare)
             .output()
             .unwrap();
         assert!(!String::from_utf8_lossy(&remote_refs.stdout).contains("refs/ply/"));
@@ -8263,10 +8238,9 @@ mod tests {
             StopAt::AfterTheFirstPick => "perl -0pi -e 's/\\A(pick[^\\n]*\\n)/$1break\\n/'",
             StopAt::Conflict => "true",
         };
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(clone)
             .args(["-c", "core.editor=true", "-c", &format!("sequence.editor={editor}")])
             .args(["rebase", "-i", "origin/main"])
-            .current_dir(clone)
             .output()
             .unwrap();
         assert!(rebase_in_progress(clone), "the rebase was meant to stop: {out:?}");
@@ -8450,10 +8424,9 @@ mod tests {
         let head = rev(&clone, "HEAD");
         let backup = record_backup(&clone, &head, chrono::Utc::now()).unwrap();
         write_reapply_marker(&clone, &backup, &head).unwrap();
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&clone)
             .args(["-c", "sequence.editor=perl -pi -e 's/^pick/edit/ if $. == 1'"])
             .args(["rebase", "-i", "origin/main"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         assert!(rebase_in_progress(&clone), "{out:?}");
@@ -8504,9 +8477,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (_bare, clone) = diverged(tmp.path(), (SAME, "my version"), (SAME, "their version"));
         reapply_with(&clone, std::time::Duration::from_secs(20)).unwrap();
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&clone)
             .args(["-c", "pull.rebase=true", "-c", "core.editor=true", "pull", "-q"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         assert!(!out.status.success() && rebase_in_progress(&clone));
@@ -8521,9 +8493,8 @@ mod tests {
         let (bare, clone) = diverged(tmp.path(), (SAME, "my version"), (SAME, "their version"));
         let theirs_tip = rev(&bare, "main");
         git(&clone, &["fetch", "--quiet"]);
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&clone)
             .args(["-c", "core.editor=true", "rebase", "origin/main"])
-            .current_dir(&clone)
             .output()
             .unwrap();
         assert!(!out.status.success());
@@ -8889,7 +8860,7 @@ mod tests {
             vec!["    crate::git::capture(dir, &[\"remote\", \"get-url\", \"origin\"])"],
             "only origin_of (a workspace checkout) may skip the library config"
         );
-        assert!(!code.contains("git_command()"), "no raw git spawn on a library clone");
+        assert!(!code.contains("git_command("), "no raw git spawn on a library clone");
         let network = &code[code.find("fn library_network_git(").unwrap()..];
         let network = &network[..network.find("\n}\n").unwrap()];
         assert!(network.contains("library_git_config(dir)"), "fetch and push carry it too");

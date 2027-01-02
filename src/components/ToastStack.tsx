@@ -5,6 +5,8 @@ import { usePageVisible } from "../hooks/usePageVisible";
 import { useOpenSheets } from "../store/sheetLayerStore";
 import { controlInUse, noticeOf } from "../lib/rowInUse";
 import { useUi } from "../store/uiStore";
+import { useSettings } from "../store/settingsStore";
+import { wallOn } from "../lib/settingsShape";
 
 /** Where a toast is drawn. 1.176.1 (owner, 1.176.0 walk): a toast raised
  *  while any sheet is open sits above every sheet (`--z-toast-sheet`) and at
@@ -138,6 +140,46 @@ function zoneIn(surface: Element): { zone: Rect | null; buttons: Rect[] } {
   return { zone, buttons: buttons.map((r) => ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right })) };
 }
 
+/** With the Wall on (`behavior.wall`) what the person writes in
+ *  is at the foot of every page, so a toast is at the top right, under the
+ *  page's bar. */
+export function wallToastPlace(barBottom: number, pageRight: number, gap = OVERLAY_TOAST_GAP, windowWidth = pageRight): { top: number; right: number; width: number } | null {
+  if (barBottom <= 0 || pageRight <= 0) return null;
+  return { top: Math.round(barBottom + gap), right: Math.round(windowWidth - pageRight + gap), width: Math.round(Math.min(480, pageRight - 2 * gap)) };
+}
+
+/** What a page says over the rest, with its presses: a toast stands under it. */
+const NOTICE_ROWS = ".wall-notice, .wall-map-top, .ux-connect-restore, .ux-connect-warning";
+
+/** Under each of those rows it would cover, while it still fits. */
+export function underRows<T extends { top: number; right: number; width: number }>(at: T, rows: readonly Rect[], win: { width: number; height: number }, height: number, gap = OVERLAY_TOAST_GAP): T {
+  const left = win.width - at.right - at.width;
+  let top = at.top;
+  for (const r of [...rows].sort((a, b) => a.top - b.top)) {
+    if (!hit({ top, bottom: top + height, left, right: left + at.width }, r)) continue;
+    const next = Math.round(r.bottom + gap);
+    if (next + height > win.height) break;
+    top = next;
+  }
+  return { ...at, top };
+}
+
+const shownRects = (of: string): DOMRect[] =>
+  [...document.querySelectorAll<HTMLElement>(of)].filter((el) => getComputedStyle(el).visibility !== "hidden").map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0);
+
+/** Under the bar of the page that shows (the other projects' are there,
+ *  hidden); beside an open chat's list, under the rows of chats side by side. */
+function onThePage(height: number): ReturnType<typeof wallToastPlace> {
+  const bottom = (of: string, from = 0) => Math.max(from, ...shownRects(of).filter((r) => from === 0 || r.top <= from + 4).map((r) => r.bottom));
+  const bar = bottom(".shell-stage-header");
+  if (bar <= 0) return null;
+  const head = bottom(".terminals-on-wall .wall-chat-bar", bar);
+  const side = shownRects(".wall-side")[0];
+  const narrow = side === undefined || side.left < window.innerWidth / 2;
+  const at = wallToastPlace(head, narrow ? window.innerWidth : side.left, OVERLAY_TOAST_GAP, window.innerWidth);
+  return at && underRows(at, shownRects(NOTICE_ROWS), { width: window.innerWidth, height: window.innerHeight }, height);
+}
+
 /** The topmost overlay: the last open sheet, else Settings' surface. */
 function topOverlay(layer: ToastLayer): { el: HTMLElement; box: OverlayBox } | null {
   const sel = layer === "sheet" ? ".ux-sheet" : layer === "modal" ? ".ux-surface" : null;
@@ -197,11 +239,12 @@ export function ToastStack({ overSetup = false }: { overSetup?: boolean }) {
   const settingsOpen = useUi((s) => s.settingsOverlayOpen);
   const layer = toastLayer({ sheetOpen, overSetup, settingsOpen, scope: toast?.scope });
   const waiting = useToasts((s) => s.queue.length);
+  const wall = useSettings((s) => wallOn(s.settings));
   const [edge, setEdge] = useState<"top" | "bottom">("top");
   const [anchor, setAnchor] = useState<{ top: number; right: number; width: number } | null>(null);
   const stack = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (layer !== "sheet" && layer !== "modal") {
+    if (layer === "setup" || (layer === "content" && !wall)) {
       setAnchor(null);
       return;
     }
@@ -217,7 +260,9 @@ export function ToastStack({ overSetup = false }: { overSetup?: boolean }) {
         watched = top.el;
         ro?.observe(watched);
       }
-      const next = !top
+      const next = layer === "content"
+        ? onThePage(height)
+        : !top
         ? null
         : layer === "sheet"
           ? sheetToastPlace(top.box, win, { width: Math.min(480, bar?.width || 480), height })
@@ -247,6 +292,8 @@ export function ToastStack({ overSetup = false }: { overSetup?: boolean }) {
     document.addEventListener("focusin", place);
     document.addEventListener("scroll", place, true);
     const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => place());
+    // A notice comes, or another page is opened, under a toast that is there.
+    const again = layer === "content" && wall && toast ? window.setInterval(place, 500) : undefined;
     const surface = layer === "modal" ? document.querySelector(".ux-surface") : null;
     if (surface) mo?.observe(surface, { childList: true, subtree: true });
     return () => {
@@ -255,9 +302,10 @@ export function ToastStack({ overSetup = false }: { overSetup?: boolean }) {
       window.removeEventListener("resize", place);
       document.removeEventListener("focusin", place);
       document.removeEventListener("scroll", place, true);
+      window.clearInterval(again);
       mo?.disconnect();
     };
-  }, [layer, toast?.id, sheetCount, settingsOpen]);
+  }, [layer, toast?.id, sheetCount, settingsOpen, wall]);
   // Challenger L3: the timers hold while the window is hidden, as
   // `usePageVisible` reads it (with Tauri's focus as the fallback).
   const visible = usePageVisible();

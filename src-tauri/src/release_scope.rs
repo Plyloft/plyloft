@@ -63,6 +63,7 @@
 //!
 //! Nothing here writes to GitHub; nothing persisted.
 
+use crate::copy_git::GitArgs as _;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -289,7 +290,7 @@ pub(crate) fn scope_folders(
 // ── git ────────────────────────────────────────────────────────────────
 
 fn git_out(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = crate::platform::git_command().args(args).current_dir(repo).output().ok()?;
+    let out = crate::platform::git_command(repo).git_args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
@@ -312,9 +313,8 @@ pub(crate) fn first_parent_log(repo: &Path, since: Option<&str>, rev: &str, spec
     let format = "--format=%H%x1f%P%x1f%an%x1f%cn <%ce>%x1f%ct%x1f%s%x1f%b%x1e";
     let mut args: Vec<&str> = vec!["log", "--first-parent", "--no-color", format, &range, "--"];
     args.extend(specs.iter().map(String::as_str));
-    let out = crate::platform::git_command()
-        .args(&args)
-        .current_dir(repo)
+    let out = crate::platform::git_command(repo)
+        .git_args(&args)
         .output()
         .map_err(|e| format!("git log: {e}"))?;
     if !out.status.success() {
@@ -350,9 +350,8 @@ fn authors_of(repo: &Path, shas: &[String]) -> HashMap<String, String> {
     if shas.is_empty() {
         return HashMap::new();
     }
-    let child = crate::platform::git_command()
+    let child = crate::platform::git_command(repo)
         .args(["log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%an"])
-        .current_dir(repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

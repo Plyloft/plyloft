@@ -11,16 +11,21 @@ import { FirstProjectStep } from "./setup/FirstProjectStep";
 import type { Registered } from "./setup/ProjectFromFolder";
 import type { StepPrimary } from "./setup/GitStep";
 import { ADD_PROJECT_LABEL, useAddProject } from "../store/addProjectStore";
+import { newProjectMode } from "../store/projectsPage";
 import { useGithubStatus } from "../store/githubStatusStore";
 import { useSetupRun } from "../store/setupRunStore";
 import { useSetup } from "../store/setupStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { openCenterMode } from "../store/uiStore";
 import { pushToast } from "../store/toastStore";
-import { focusActivePane } from "../store/tileActions";
+import { currentTileId, focusActivePane, focusWallBox } from "../store/tileActions";
 import { githubConnected } from "../lib/githubStep";
 import { autoSetUp, autoSetUpAdded } from "../lib/autoSetUp";
 import { platform } from "../lib/platform";
+import { wallOn } from "../lib/settingsShape";
+import { useSettings } from "../store/settingsStore";
+import { WallButton, WallSheet } from "./wall";
+import { FolderWays } from "./wallPage/WallFirst";
 
 /** The sheet's lede, with the machine's word ("Mac", "PC") as step 8's
  *  ways use it. */
@@ -41,11 +46,21 @@ export function addedToast(name: string): string {
 
 export function AddProjectSheetHost() {
   const open = useAddProject((s) => s.open);
+  const way = useAddProject((s) => s.way);
+  const wall = useSettings((s) => wallOn(s.settings));
   if (!open) return null;
-  return <AddProjectSheet onClose={() => useAddProject.getState().closeAddProject()} />;
+  const close = () => useAddProject.getState().closeAddProject();
+  if (wall && !way) {
+    return (
+      <WallSheet title={ADD_PROJECT_LABEL} size="confirm" onClose={close} actions={<WallButton look="quiet" onClick={close}>Cancel</WallButton>}>
+        <FolderWays onDone={close} onLeave={close} />
+      </WallSheet>
+    );
+  }
+  return <AddProjectSheet only={way} onClose={close} />;
 }
 
-export function AddProjectSheet({ onClose }: { onClose: () => void }) {
+export function AddProjectSheet({ onClose, only = null }: { onClose: () => void; only?: "github" | null }) {
   const status = useGithubStatus((s) => s.status);
   useEffect(() => {
     void useGithubStatus.getState().refresh(false);
@@ -70,10 +85,12 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
         .setActive(ws.id)
         .catch(() => {})
         .then(() => {
-          openCenterMode(ws.id, "board");
+          openCenterMode(ws.id, newProjectMode());
           // Lane 1 (QoL 1.168 A1): the keyboard goes into the new project's
           // page, as after any workspace switch.
           focusActivePane(ws.id);
+          // On an empty Wall, in its box.
+          if (newProjectMode() === "wall" && !currentTileId(ws.id)) focusWallBox(ws.id);
           // N14 walk F9 (was `pickAndCreateWorkspace`): the plain proposal, so
           // the first Start build isn't stopped by "isn't set up yet". Quiet.
           void autoSetUp(ws.id, { justAdded: true }).catch(() => {});
@@ -94,8 +111,8 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet
-      title={ADD_PROJECT_LABEL}
-      lede={addProjectLede(platform() === "windows" ? "PC" : "Mac")}
+      title={only ? "Get a project from GitHub" : ADD_PROJECT_LABEL}
+      lede={only ? undefined : addProjectLede(platform() === "windows" ? "PC" : "Mac")}
       size="wide"
       onClose={onClose}
       canDismiss={!cloning}
@@ -114,6 +131,7 @@ export function AddProjectSheet({ onClose }: { onClose: () => void }) {
       }
     >
       <FirstProjectStep
+        only={only}
         githubConnected={connected}
         done={false}
         identityShown={false}

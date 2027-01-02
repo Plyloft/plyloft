@@ -1,0 +1,145 @@
+/* "Ask another AI" under an answer (card 6.2). Colours and sizes are
+   ../wall/wall.css's; it is as wide as the conversation it stands in. */
+.wall-ask-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--wall-gap);
+  color: var(--wall-soft);
+}
+/* Its words start where the answer's do. */
+.wall-ask-offer > .wall-act {
+  margin-left: -13px;
+}
+.wall-ask-offer > p,
+.wall-ask p {
+  margin: 0;
+}
+.wall-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--wall-pad);
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius-sheet);
+  background: var(--wall-tile);
+  color: var(--wall-soft);
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+}
+.wall-ask > h4 {
+  margin: 0;
+  color: var(--wall-ink);
+  font-size: inherit;
+  font-weight: var(--wall-strong);
+  overflow-wrap: anywhere;
+}
+.wall .wall-ask textarea {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 180px;
+  padding: 7px 10px;
+  border: 1px solid var(--wall-line);
+  border-radius: var(--wall-radius);
+  background: var(--wall-tile);
+  color: var(--wall-ink);
+  font: inherit;
+  line-height: inherit;
+  resize: none;
+  field-sizing: content;
+}
+.wall-ask textarea:focus-visible {
+  outline: 1px solid var(--wall-ink);
+  outline-offset: -1px;
+}
+.wall-ask-part {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wall-ask-with {
+  margin-block: -6px;
+}
+.wall-ask-with,
+.wall-ask-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wall-gap);
+}
+.wall-ask-with > p {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+/* On the right edge of the field over it. */
+.wall-ask-with > .wall-act--quiet {
+  margin-right: -13px;
+  color: var(--wall-ink);
+}
+.wall-ask-acts {
+  justify-content: flex-end;
+}
+.wall-ask-who {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin-left: -13px;
+}
+.wall-ask-pick {
+  display: flex;
+}
+.wall-ask-who .wall-act > span {
+  min-width: 0;
+  margin-inline-end: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wall-ask-who .wall-act:enabled {
+  color: var(--wall-ink);
+}
+.wall-ask-says {
+  color: var(--wall-ink);
+}
+.wall-ask--waits {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.wall-ask--waits > p {
+  flex: 1 1 240px;
+}
+/* Over the terminal, where Claude's plan waits for its answer. */
+.wall-ask-top {
+  position: relative;
+  z-index: var(--z-lift);
+  flex: none;
+  border-bottom: 1px solid var(--wall-line);
+  background: var(--wall-tile);
+}
+.wall-ask-top > .wall-ask {
+  border: 0;
+  border-radius: 0;
+}
+.wall.wall-ask-top .wall-ask textarea {
+  max-height: 96px;
+}
+.wall-ask-top > p {
+  margin: 0;
+  padding: 12px var(--wall-pad);
+}
+/* In the message another AI got: what went with the words. */
+.wall-chat-with {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  margin-top: 4px;
+  color: var(--wall-soft);
+}
+.wall-chat-with > .wall-act {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: var(--wall-ink);
+}

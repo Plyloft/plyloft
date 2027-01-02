@@ -724,13 +724,12 @@ struct NetworkFailure {
 fn landed_on_github(clone: &Path) -> bool {
     let Some(here) = head(clone) else { return false };
     let wanted = format!("refs/heads/{}", branch(clone));
-    let mut cmd = crate::platform::git_command();
+    let mut cmd = crate::platform::git_command(clone);
     if crate::github_account::apply_to_network_git(&mut cmd, clone).is_err() {
         return false;
     }
     cmd.args(crate::team::library_git_config(clone))
         .args(["ls-remote", "origin", &wanted])
-        .current_dir(clone)
         .env("GIT_TERMINAL_PROMPT", "0");
     match crate::worktrees::run_bounded_output(&mut cmd, landed_read_timeout()) {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)

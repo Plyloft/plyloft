@@ -151,6 +151,20 @@ impl Memory {
         }
     }
 
+    /// In a word, for a person, right after the reading it is made of.
+    /// Enough is said of a good reading only: a check may start on less.
+    pub fn word(self, total: u64, available: u64, pressure: Option<Pressure>) -> Option<Word> {
+        if total == 0 {
+            return None;
+        }
+        Some(match (self, judge(total, available, pressure)) {
+            (Memory::Short(_), _) if pressure == Some(Pressure::Critical) => Word::Critical,
+            (Memory::Short(_), _) => Word::Short,
+            (Memory::Enough, Reading::Good) => Word::Good,
+            _ => Word::Little,
+        })
+    }
+
     /// Short, and said so.
     pub fn is_short(self) -> bool {
         matches!(self, Memory::Short(_))
@@ -161,6 +175,38 @@ impl Memory {
     /// together.
     pub fn after_a_start(now: Duration) -> Self {
         Memory::Short(Shortage { last: now, good: None })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Word {
+    Good,
+    /// Not good, and not short for certain.
+    Little,
+    Short,
+    /// Short, and macOS says it can't make room any more.
+    Critical,
+}
+
+/// The word as it is told: near the bar it doesn't come and go. Little is
+/// told at once; good again only after [`GOOD_LOOKS`] in a row.
+#[derive(Debug, Default)]
+pub struct Told {
+    word: Option<Word>,
+    good: u32,
+}
+const GOOD_LOOKS: u32 = 3;
+
+impl Told {
+    /// `opened`: the person has just opened the figures. What was told before
+    /// that nobody read, so one good look is enough.
+    pub fn next(&mut self, word: Option<Word>, opened: bool) -> Option<Word> {
+        self.good = if word == Some(Word::Good) { self.good + 1 } else { 0 };
+        if opened || self.word != Some(Word::Little) || self.good == 0 || self.good >= GOOD_LOOKS {
+            self.word = word;
+        }
+        self.word
     }
 }
 

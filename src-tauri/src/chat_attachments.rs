@@ -194,10 +194,19 @@ pub(crate) const EXTRACTED_DIR: &str = "extracted";
 /// ESC and every other C0 control but `\n` and `\t`, DEL and the C1 controls
 /// are dropped (a pasted `ESC[201~` would end Claude's bracketed paste
 /// early, and a CR would submit what follows; Challenger round 1, P1-3).
+/// So is what hides or reorders text: bidi controls, the zero-width space and
+/// BOM. The joiners U+200C/U+200D stay: emoji and Persian or Indic text need
+/// them. U+2028/U+2029 are new lines. The window's own is `pasteClean`
+/// (src/lib/builderInject.ts), with the same characters.
 pub(crate) fn clean_text(text: &str) -> String {
     text.chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .map(|c| if matches!(c, '\u{2028}' | '\u{2029}') { '\n' } else { c })
+        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || hides(*c)))
         .collect()
+}
+
+fn hides(c: char) -> bool {
+    matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// An attachment checked and read, with nothing written yet

@@ -179,6 +179,7 @@ fn fixture(
             crate::commands::kanban_card_patch,
             crate::commands::kanban_card_set_builder_vendor_pref,
             crate::commands::kanban_card_set_builder_permissions,
+            crate::commands::kanban_card_set_account,
             crate::commands::kanban_card_set_models,
             crate::commands::card_line_comment_add,
             crate::commands::card_line_comment_update,
@@ -770,6 +771,18 @@ fn card_models_are_local_on_a_github_board() {
             serde_json::json!({"workspaceId": fixture.workspace_id, "cardId": "card-under-test", "models": null}),
         );
         assert!(cleared.get("models").is_none(), "{cleared}");
+
+        // Its accounts too; one that isn't listed is refused.
+        let account = |id: &str| {
+            serde_json::json!({"workspaceId": fixture.workspace_id, "cardId": "card-under-test",
+                "vendor": "claude", "role": "challenger", "account": id})
+        };
+        let out = invoke_ok(&fixture, "kanban_card_set_account", account("main"));
+        assert_eq!(out["accounts"], serde_json::json!({"claude": {"challenger": "main"}}));
+        assert!(invoke(&fixture.webview, "kanban_card_set_account", account("gone0000")).is_err());
+        let saved = card(&fixture, "card-under-test");
+        assert_eq!((saved.sync_pending, saved.updated_at), (before_card.sync_pending, before_card.updated_at));
+        assert!(crate::github::take_test_gh_invocations().is_empty());
     }
 }
 

@@ -10,7 +10,7 @@ use std::sync::Arc;
 const TOKEN: &str = "gho_ob7bFAKEtoken0123456789abcdefABCDEF";
 
 fn plain_git() -> Command {
-    let mut git = crate::platform::git_command();
+    let mut git = crate::platform::git_without_folder();
     git.env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null");
     git
@@ -163,7 +163,7 @@ fn outside_a_scope_gh_and_git_are_untouched() {
     let mut gh = crate::platform::new_command("gh");
     apply_to_gh(&mut gh).unwrap();
     assert_eq!(env_of(&gh, "GH_TOKEN"), None);
-    let mut git = crate::platform::git_command();
+    let mut git = crate::platform::git_without_folder();
     apply_to_network_git(&mut git, Path::new(".")).unwrap();
     assert!(args_of(&git).is_empty());
     assert_eq!(env_of(&git, "GH_TOKEN"), None);
@@ -188,7 +188,7 @@ fn inside_a_scope_gh_gets_the_token_and_git_the_credential_override() {
     assert_eq!(env_of(&gh, "GH_TOKEN"), Some(Some(TOKEN.to_string())));
     assert_eq!(env_of(&gh, "GITHUB_TOKEN"), Some(None), "an inherited GITHUB_TOKEN is dropped");
 
-    let mut git = crate::platform::git_command();
+    let mut git = crate::platform::git_without_folder();
     apply_to_network_git(&mut git, Path::new(".")).unwrap();
     git.args(["push", "origin", "x"]);
     assert_eq!(
@@ -575,10 +575,10 @@ fn a_failed_account_refuses_network_git_only_for_https_github_origins() {
     let ssh = repo("ssh", Some("git@github.com:o/r.git"));
     let ssh_url = repo("ssh-url", Some("ssh://git@github.com/o/r.git"));
     let _scope = enter(Some("ws"), Err("b isn't signed in".into()));
-    let mut git = crate::platform::git_command();
+    let mut git = crate::platform::git_without_folder();
     assert_eq!(apply_to_network_git(&mut git, &https).unwrap_err(), "b isn't signed in");
     for dir in [&ssh, &ssh_url] {
-        let mut git = crate::platform::git_command();
+        let mut git = crate::platform::git_without_folder();
         apply_to_network_git(&mut git, dir).unwrap();
         assert!(args_of(&git).is_empty(), "no override for an SSH origin");
     }
@@ -739,12 +739,11 @@ fn git_asks_gh_for_the_workspaces_token_instead_of_the_users_own_helper() {
     .unwrap();
     let fill = |scoped: bool| -> String {
         let _scope = scoped.then(|| enter(Some("ws"), Ok(Some(GhEnv::for_test("work-acct", TOKEN, &gh)))));
-        let mut git = crate::platform::git_command();
+        let mut git = crate::platform::git_command(dir.path());
         git.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", &global)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env_remove("GH_TOKEN")
-            .current_dir(dir.path());
+            .env_remove("GH_TOKEN");
         apply_to_network_git(&mut git, dir.path()).unwrap();
         git.args(["credential", "fill"])
             .stdin(std::process::Stdio::piped())

@@ -52,6 +52,33 @@ pub(crate) fn is_tiles(stream: &Stream, root: u32, helper: &Helper) -> bool {
     process_path(pid).as_deref() == Some(helper.path())
 }
 
+/// As above, and started by the very program whose version was checked, `cli`,
+/// which npm's `node` became or started: `root` itself, or its own child. A
+/// second one that something in this terminal started isn't the chat's.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_tiles_from(stream: &Stream, root: u32, helper: &Helper, cli: &Path, behind: bool) -> bool {
+    use super::compatibility::same_file;
+    let is_cli = |pid: u32| process_path(pid).is_some_and(|image| same_file(&image, cli));
+    let checked = || {
+        let pid = peer_pid(stream)?;
+        let by = parent_of(pid)?;
+        let its = is_cli(by) && (by == root || behind && parent_of(by)? == root && !is_cli(root));
+        // Still the same one: a number can pass to another process.
+        Some(its && parent_of(pid)? == by && peer_pid(stream)? == pid && is_tiles(stream, root, helper))
+    };
+    checked() == Some(true)
+}
+
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    // SAFETY: plain numbers, all of them valid as zero.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&info) as libc::c_int;
+    // SAFETY: a struct of the size given, for the kind asked.
+    let wrote = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (wrote == size && info.pbi_pid == pid).then_some(info.pbi_ppid)
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn process_path(pid: u32) -> Option<PathBuf> {
     if pid <= 1 || pid > i32::MAX as u32 {

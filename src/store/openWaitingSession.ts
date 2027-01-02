@@ -1,11 +1,18 @@
 import { readLostMessage } from "./heldMessages";
-import { useConnectAttention } from "./connectAttention";
+import { CARDS, useConnectAttention } from "./connectAttention";
+import { useCardRun } from "./cardRunStore";
+import { wallOn } from "../lib/settingsShape";
+import { useSettings } from "./settingsStore";
 import type { WaitingSession } from "../lib/needsYou";
 import { usePlanExchange } from "./planExchangeStore";
 import { useTileSeen } from "./tileSeenStore";
 import { useWorkspaces } from "./workspaceStore";
 import { openCenterMode, useUi } from "./uiStore";
+import { openProjectWall } from "./projectsPage";
+import { setWallOpen } from "./wallOpen";
 import { showTile } from "./tileActions";
+import { closeWallCopies, openTeamMap } from "./wallCopies";
+import { showWallMap, useWallMap } from "./wallMap";
 import { useBuildBoth } from "./buildBothStore";
 
 /** The Inbox's press on a card's waiting Builder, and the update's line. */
@@ -14,7 +21,7 @@ export const OPEN_THE_BUILDER = "Open the Builder";
 export const OPEN_SESSION = "Open session";
 
 /** What opening a waiting session needs to know. */
-export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode" | "connect" | "lost">;
+export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode" | "connect" | "lost" | "notSent">;
 
 /** Only a live request can move the user from the Inbox or sidebar. */
 export function openConnectRequest(ws: string, request: string): void {
@@ -26,21 +33,38 @@ export function openConnectRequest(ws: string, request: string): void {
   );
   if (!live) return;
   if (workspaces.activeId !== ws) void workspaces.setActive(ws);
-  openCenterMode(ws, "terminals");
+  // Over its tiles, with the same choices.
+  if (request === CARDS && wallOn(useSettings.getState().settings)) {
+    openProjectWall(ws);
+    setWallOpen(ws, null);
+    closeWallCopies();
+    showWallMap(ws, false);
+    return useCardRun.setState({ asked: ws });
+  }
+  // Its team is on the Wall: there, on its Map. Connect has the rest.
+  if (useWallMap.getState().team[ws] != null) {
+    openCenterMode(ws, "wall");
+    openTeamMap(ws);
+  } else openCenterMode(ws, "terminals");
   useConnectAttention.setState({ target: { ws, request } });
 }
 
 /**
- * Open a waiting session: its tile, expanded in Terminals, or its card.
+ * Open a waiting session: its tile (`showTile` says where), or its card.
  * The Inbox's row press (moved here from `InboxPanel.tsx` in 1.176.4, so the
  * update's "Waiting: …" line opens a session the same way).
  */
 export function openWaitingSession(s: WaitingSessionPlace): void {
   if (s.connect) return openConnectRequest(s.workspaceId, s.connect.request);
+  // Its text is in "New chat", on the project's Wall.
+  if (s.notSent?.inBox) {
+    openProjectWall(s.workspaceId);
+    return setWallOpen(s.workspaceId, null);
+  }
   if (s.lost) return void readLostMessage(s.lost);
-  const workspaces = useWorkspaces.getState();
-  if (workspaces.activeId !== s.workspaceId) void workspaces.setActive(s.workspaceId);
   if (s.target.kind === "card") {
+    const workspaces = useWorkspaces.getState();
+    if (workspaces.activeId !== s.workspaceId) void workspaces.setActive(s.workspaceId);
     useUi.getState().selectCard(s.workspaceId, s.target.cardId, true);
     // N14 walk F14: a stopped intake opens its card, where Now offers Plan
     // again and Cancel intake.

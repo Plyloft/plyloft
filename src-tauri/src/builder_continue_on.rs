@@ -138,6 +138,7 @@ pub(crate) fn request_for(card: &KanbanCard, live: Option<&LiveBuilder>, to: Opt
         conversation_id: Some(conversation),
         from: account_of(from.as_deref()),
         to: to.map(str::to_string),
+        record: false,
     })
 }
 

@@ -1,3 +1,6 @@
+import { TRADEMARKS } from "../../lib/trademarks";
+import { useSettings } from "../../store/settingsStore";
+import { wallOn } from "../../lib/settingsShape";
 import { useRef, useState } from "react";
 import { CBtn } from "../ui/primitives";
 import { Details } from "../ux/Page";
@@ -17,7 +20,10 @@ import {
   supportMailto,
 } from "../../lib/tutorial/whatsNew";
 import { openSupportMail, openWebLink } from "../../ipc";
-import { closeGetHelp, closeWhatsNew, tutorialReportNow, useHelp, type WhatsNew } from "../../store/helpStore";
+import { WALL_NEWS, WALL_NEWS_ALL, WALL_NEWS_DONE, WALL_NEWS_TITLE } from "../../lib/tutorial/wallNews";
+import { WallButton, WallSheet } from "../wall";
+import { closeGetHelp, closeWallNews, closeWhatsNew, tutorialReportNow, useHelp, type WhatsNew } from "../../store/helpStore";
+import { useSetup } from "../../store/setupStore";
 import { startQuickTour } from "../../store/quickTourStore";
 import { pushToast } from "../../store/toastStore";
 import { openGuide, tourNavigate } from "../../store/tutorialStore";
@@ -35,15 +41,45 @@ import { pushErrorToast } from "../../lib/errorToast";
 export function HelpSheets() {
   const whatsNew = useHelp((s) => s.whatsNew);
   const getHelp = useHelp((s) => s.getHelp);
+  // Never under Setup, where nothing of it could be pressed.
+  const setup = useSetup((s) => s.open);
+  const wallNews = useHelp((s) => s.wallNews) && !setup;
   return (
     <>
+      {wallNews && !whatsNew && !getHelp && <WallNewsSheet />}
       {whatsNew && <WhatsNewSheet news={whatsNew} />}
       {getHelp && <GetHelpSheet />}
     </>
   );
 }
 
+/** What changed, in one look: one button, and what was there is named. */
+function WallNewsSheet() {
+  const done = useRef<HTMLButtonElement>(null);
+  return (
+    <WallSheet
+      title={WALL_NEWS_TITLE}
+      size="confirm"
+      onClose={() => closeWallNews()}
+      initialFocusRef={done}
+      leadAction={<WallButton look="quiet" onClick={() => closeWallNews(true)}>{WALL_NEWS_ALL}</WallButton>}
+      actions={<WallButton ref={done} look="main" onClick={() => closeWallNews()}>{WALL_NEWS_DONE}</WallButton>}
+    >
+      <dl className="wall-news">
+        {WALL_NEWS.map(({ title, text }) => (
+          <div key={title}>
+            <dt>{title}</dt>
+            <dd>{text}</dd>
+          </div>
+        ))}
+      </dl>
+    </WallSheet>
+  );
+}
+
 function WhatsNewSheet({ news }: { news: WhatsNew }) {
+  // Card 6.4: with the Wall on, Settings has no row for it.
+  const wall = useSettings((s) => wallOn(s.settings));
   return (
     <Sheet
       title={WHATS_NEW_TITLE}
@@ -92,6 +128,7 @@ function WhatsNewSheet({ news }: { news: WhatsNew }) {
           ))}
         </>
       )}
+      {wall && <p className="ux-footnote">{TRADEMARKS}</p>}
     </Sheet>
   );
 }

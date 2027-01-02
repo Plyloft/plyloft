@@ -1,3 +1,4 @@
+import { useProjectWords } from "../hooks/useProjectWords";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { activityFeed, onKanbanChanged, type ActivityFeed, type ActivityRow, type ShellEnvInfo } from "../ipc";
 import { historyResult, typicalRun } from "../lib/historyWords";
@@ -89,6 +90,7 @@ export function ActivityView({ env }: { env?: ShellEnvInfo | null } = {}) {
   const visible = usePageVisible();
   const view = useUi((s) => s.historyView);
   const setView = useUi((s) => s.setHistoryView);
+  const words = useProjectWords();
   const workspaces = useWorkspaces((s) => s.workspaces);
   // A workspace that's gone leaves the filter rather than hiding everything.
   const wsFilter =
@@ -234,7 +236,7 @@ export function ActivityView({ env }: { env?: ShellEnvInfo | null } = {}) {
   };
 
   const workspaceOptions = [
-    { value: ALL, label: "All workspaces" },
+    { value: ALL, label: words("All workspaces") },
     ...workspaces.map((w) => ({ value: w.id, label: w.name })),
   ];
 

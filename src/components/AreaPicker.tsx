@@ -18,7 +18,9 @@ import { openAreasSettings, useAreas, useAreasView, useCurrentArea } from "../st
 import { useWorkspaces } from "../store/workspaceStore";
 import { pushToast } from "../store/toastStore";
 
-export function AreaPicker({ workspaceId }: { workspaceId: string }) {
+/** The area's choices, for its own menu and for the Wall's Show. Null: there
+ *  is nothing to choose. */
+export function useAreaItems(workspaceId: string): { items: MenuItem[]; current: ReturnType<typeof useCurrentArea> } | null {
   const view = useAreasView(workspaceId);
   const current = useCurrentArea(workspaceId);
   const defaultArea = useWorkspaces(
@@ -66,12 +68,30 @@ export function AreaPicker({ workspaceId }: { workspaceId: string }) {
       : []),
     { label: EDIT_AREAS, onSelect: () => openAreasSettings(workspaceId) },
   ];
-  const label = pickerLabel(current);
+  return { items, current };
+}
 
+export function AreaPicker({ workspaceId }: { workspaceId: string }) {
+  const its = useAreaItems(workspaceId);
+  if (!its) return null;
+  const label = pickerLabel(its.current);
+  return (
+    <ShowMenu
+      label={AREA_MENU_LABEL}
+      items={its.items}
+      says={label}
+      hint="choose an area"
+      title={its.current ? `${label} — ${cardsGoTo(its.current)}` : label}
+    />
+  );
+}
+
+/** The quiet row under the project's name, and its menu. */
+export function ShowMenu({ label, items, says, hint, title }: { label: string; items: MenuItem[]; says: string; hint: string; title: string }) {
   return (
     <div className="shell-area-row">
       <MoreMenu
-        label={AREA_MENU_LABEL}
+        label={label}
         items={items}
         tour="sidebar-area"
         trigger={({ ref, props }) => (
@@ -80,10 +100,10 @@ export function AreaPicker({ workspaceId }: { workspaceId: string }) {
             type="button"
             className="shell-area-trigger"
             {...props}
-            aria-label={`${label}, choose an area`}
-            title={current ? `${label} — ${cardsGoTo(current)}` : label}
+            aria-label={`${says}, ${hint}`}
+            title={title}
           >
-            <span className="shell-area-name">{label}</span>
+            <span className="shell-area-name">{says}</span>
             <Icon name="expand" size="sm" />
           </button>
         )}

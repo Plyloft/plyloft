@@ -623,8 +623,14 @@ pub fn platform_normalise() -> Normalise {
 }
 
 /// The repository's common git directory (a worktree's `.git` file points
-/// at its own, whose `commondir` names the shared one).
+/// at its own, whose `commondir` names the shared one). In a copy only the
+/// project's own ([`crate::copy_git`]), or none.
 pub(crate) fn git_dir(cwd: &Path) -> Option<PathBuf> {
+    match crate::copy_git::at(cwd) {
+        crate::copy_git::At::Copy(own) => return Some(own.common),
+        crate::copy_git::At::Changed | crate::copy_git::At::Forgotten(_) | crate::copy_git::At::Gone => return None,
+        crate::copy_git::At::Elsewhere => {}
+    }
     let cwd = &repo_top(cwd)?;
     let dot = cwd.join(".git");
     let meta = std::fs::metadata(&dot).ok()?;

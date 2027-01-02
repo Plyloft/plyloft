@@ -9,6 +9,7 @@
 //! `diff_hunks` / `parse_unified_diff` are new — they back the Cycle 1
 //! `card_review_diff` IPC. v1.31.0 (Cycle 1).
 
+use crate::copy_git::GitArgs;
 use serde::Serialize;
 use std::path::Path;
 
@@ -25,20 +26,12 @@ pub fn capture(repo: &Path, args: &[&str]) -> Result<String, String> {
 /// [`capture`] with `config` (`-c key=value` pairs) before the subcommand.
 /// An error names `args` only, exactly as [`capture`] would.
 pub fn capture_configured(repo: &Path, config: &[&str], args: &[&str]) -> Result<String, String> {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(repo)
         .args(config)
-        .args(args)
-        .current_dir(repo)
+        .git_args(args)
         .output()
         .map_err(|e| format!("spawn git {}: {e}", args.join(" ")))?;
-    if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    answered(repo, args, output)
 }
 
 /// F2 (Challenger 1): [`capture_configured`] bounded by `timeout`, with no
@@ -50,10 +43,20 @@ pub fn capture_configured_bounded(
     args: &[&str],
     timeout: std::time::Duration,
 ) -> Result<String, String> {
+    let mut cmd = crate::platform::git_command(repo);
+    cmd.args(config).git_args(args);
+    answer(repo, args, crate::worktrees::run_bounded_output_unparsed(&mut cmd, timeout), timeout)
+}
+
+/// What a bounded git run in `repo` said, or why it said nothing.
+pub(crate) fn answer(
+    repo: &Path,
+    args: &[&str],
+    ran: Result<std::process::Output, crate::worktrees::BoundedFailure>,
+    timeout: std::time::Duration,
+) -> Result<String, String> {
     use crate::worktrees::BoundedFailure;
-    let mut cmd = crate::platform::git_command();
-    cmd.args(config).args(args).current_dir(repo);
-    let output = crate::worktrees::run_bounded_output_unparsed(&mut cmd, timeout).map_err(|failure| {
+    let output = ran.map_err(|failure| {
         let why = match failure {
             BoundedFailure::TimedOut => format!("stopped after {}s", timeout.as_secs()),
             BoundedFailure::Spawn(e) => format!("couldn't start: {e}"),
@@ -62,12 +65,17 @@ pub fn capture_configured_bounded(
         };
         format!("git {} failed: {why}", args.join(" "))
     })?;
+    answered(repo, args, output)
+}
+
+fn answered(repo: &Path, args: &[&str], output: std::process::Output) -> Result<String, String> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(crate::copy_git::said(repo, &stderr)
+            .unwrap_or_else(|| format!("git {} failed: {}", args.join(" "), stderr.trim())));
+    }
+    if crate::copy_git::moves_a_branch(args) {
+        crate::copy_git::still_its_own(repo)?;
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
@@ -124,9 +132,8 @@ fn check_ignored_bounded(repo: &Path, paths: &[String]) -> Result<Vec<String>, C
     }
     #[cfg(test)]
     CHECK_IGNORE_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let mut child = crate::platform::git_command()
+    let mut child = crate::platform::git_command(repo)
         .args(["check-ignore", "--stdin", "-z"])
-        .current_dir(repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -355,8 +362,8 @@ fn registered_submodules(repo: &Path) -> Vec<String> {
 /// relative to `repo`. A submodule that is not checked out has no `.git` on
 /// disk, and git still refuses any path inside it. Empty when git can't say.
 pub fn gitlinks(repo: &Path, pathspecs: &[&str]) -> Vec<String> {
-    let mut cmd = crate::platform::git_command();
-    cmd.args(["ls-files", "--stage", "-z", "--"]).args(pathspecs).current_dir(repo);
+    let mut cmd = crate::platform::git_command(repo);
+    cmd.args(["ls-files", "--stage", "-z", "--"]).args(pathspecs);
     let Ok(out) = crate::worktrees::run_bounded_output(&mut cmd, CHECK_IGNORE_TIMEOUT) else {
         return Vec::new();
     };
@@ -626,6 +633,9 @@ pub enum CommitFailure {
     /// changing afterwards (something else writes the index), so it was
     /// left: the path.
     TimedOutLockKept(String),
+    /// A copy that isn't on its own branch, or whose link to its project
+    /// changed (`copy_git`): Plyloft's words.
+    NotItsOwn(String),
 }
 
 impl CommitFailure {
@@ -633,6 +643,7 @@ impl CommitFailure {
     pub fn text(&self) -> String {
         match self {
             CommitFailure::TimedOut => COMMIT_TIMED_OUT_WORDS.to_string(),
+            CommitFailure::NotItsOwn(why) => why.clone(),
             CommitFailure::HookRefused(said) => {
                 format!("{HOOK_REFUSED_WORDS}\n{said}\n\n{NOTHING_COMMITTED_WORDS}")
             }
@@ -672,8 +683,8 @@ pub fn commit_configured(repo: &Path, config: &[&str], args: &[&str]) -> Result<
     // Challenger MINOR 2: a commit whose `post-commit` hook hangs is made
     // already; the timeout then ends only the hook.
     let head_before = capture(repo, &["rev-parse", "-q", "--verify", "HEAD"]).ok();
-    let mut cmd = crate::platform::git_command();
-    cmd.args(config).arg("commit").args(args).current_dir(repo);
+    let mut cmd = crate::platform::git_command(repo);
+    cmd.args(config).git_args(["commit"].iter().chain(args));
     let out = match crate::worktrees::run_bounded_output_unparsed(&mut cmd, timeout) {
         Ok(out) => out,
         Err(crate::worktrees::BoundedFailure::TimedOut) => {
@@ -703,9 +714,13 @@ pub fn commit_configured(repo: &Path, config: &[&str], args: &[&str]) -> Result<
         }
     };
     if out.status.success() {
-        return Ok(());
+        // Told, though the commit is made: what follows it must not go on.
+        return crate::copy_git::own_branch(repo).map_err(CommitFailure::NotItsOwn);
     }
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    if let Some(why) = crate::copy_git::said(repo, &stderr) {
+        return Err(CommitFailure::NotItsOwn(why));
+    }
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     Err(classify_commit_failure(&stdout, &stderr, commit_hook_present(repo)))
 }

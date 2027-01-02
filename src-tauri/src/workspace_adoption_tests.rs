@@ -792,9 +792,8 @@ fn after_the_rewrite_git_tracks_the_shared_files_and_ignores_the_rest() {
         let fixed = fix_gitignore(Some(shape)).unwrap();
         std::fs::write(dir.path().join(".gitignore"), &fixed).unwrap();
         let ignored = |path: &str| {
-            crate::platform::git_command()
+            crate::platform::git_command(dir.path())
                 .args(["check-ignore", "-q", "--no-index", path])
-                .current_dir(dir.path())
                 .status()
                 .unwrap()
                 .success()
@@ -1324,10 +1323,9 @@ fn branch_discovery_sees_every_branch_of_origin() {
     )
     .unwrap();
     git(&seed, &["add", "."]);
-    crate::platform::git_command()
+    crate::platform::git_command(&seed)
         .args(["commit", "-q", "-m", "definition"])
         .env("GIT_COMMITTER_DATE", "2020-01-02T00:00:00")
-        .current_dir(&seed)
         .status()
         .unwrap();
     git(&seed, &["push", "-q", "origin", "staging"]);
@@ -1726,9 +1724,8 @@ fn a_queue_from_before_r14_loads_unchanged_and_keeps_its_board() {
 // ── Share, end to end on real git ─────────────────────────────────────
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();
@@ -1970,9 +1967,8 @@ fn share_while_origin_is_unreachable_seeds_nothing() {
     assert!(load_queue(&f.configs, &f.ws_id).is_empty());
     let origin = dir.path().join("origin.git");
     assert!(
-        crate::platform::git_command()
+        crate::platform::git_command(&origin)
             .args(["cat-file", "-e", &format!("main:{DEFINITION_PATH}")])
-            .current_dir(&origin)
             .status()
             .map(|s| !s.success())
             .unwrap(),
@@ -2107,7 +2103,7 @@ fn the_plan_decides_the_board_end_to_end() {
             Ok(stores.github_board_allowed)
         })
         .unwrap();
-        let action = app_status(handle, &ws).unwrap().action;
+        let action = app_status(handle, &ws, false).unwrap().action;
         if case.team_allowed() {
             assert_eq!(action, AdoptionAction::SwitchBoard { local_cards: 0 }, "{case:?}");
             assert!(runs_here, "{case:?}");
@@ -2130,7 +2126,7 @@ fn a_share_that_fails_does_not_record_the_move() {
     let sharing = app.state::<crate::settings::SettingsStore>().snapshot().sharing;
     assert!(sharing.github_board_moved.is_empty(), "{sharing:?}");
     assert_eq!(
-        app_status(app.handle(), &ws).unwrap().action,
+        app_status(app.handle(), &ws, false).unwrap().action,
         AdoptionAction::SwitchBoard { local_cards: 0 }
     );
 }
@@ -2914,4 +2910,30 @@ fn walkfix3_a_share_waiting_in_its_pull_request_keeps_the_shared_setup_row() {
             read_only: false,
         })
     );
+}
+
+/// The Wall only looks: a removed setup of a member who can't push is kept on
+/// this computer, and said, when the Board or Settings reads it.
+#[test]
+fn a_page_that_only_looks_keeps_no_removed_setup() {
+    let removed = || {
+        let mut status = decide(&facts());
+        status.action = AdoptionAction::SetupRemoved { branch: "main".into(), who: None, at: None, pending: 0 };
+        status
+    };
+    let note = crate::stop_sharing::SharingNote::StoppedBy { who: Some("ann".into()) };
+
+    let mut looked = removed();
+    for_reader(&mut looked, true, || panic!("a look kept the setup"));
+    assert_eq!(looked.action, AdoptionAction::None);
+    assert_eq!(looked.sharing_note, None);
+
+    let mut read = removed();
+    for_reader(&mut read, false, || (Some(note.clone()), None));
+    assert_eq!(read.action, AdoptionAction::None);
+    assert_eq!(read.sharing_note, Some(note));
+
+    // Nothing was removed: there is nothing to keep.
+    let mut other = decide(&facts());
+    for_reader(&mut other, false, || panic!("kept a setup nobody removed"));
 }

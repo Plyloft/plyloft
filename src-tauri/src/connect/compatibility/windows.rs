@@ -9,6 +9,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 pub(in crate::connect) mod npm;
+mod scoop;
 pub(super) use npm::{runs_more, Behind};
 
 /// The file itself, whatever its name: its disk and its number there.
@@ -76,12 +77,12 @@ impl FileStamp {
     }
 }
 
-/// Codex as npm installs it, whose own program can be told (`npm`).
-pub(in crate::connect) fn codex_from_npm(program: &str, path: &str) -> bool {
+/// Codex as npm installs it or either from Scoop: its own program can be told.
+pub(in crate::connect) fn behind_its_launcher(program: &str, path: &str) -> bool {
     Identity::read(program, path).is_some_and(|found| found.behind.is_some())
 }
 
-/// It can be started, but through a `node` that isn't Codex's, a script or a launcher: a chat of it
+/// It can be started, but through a `node` that isn't Codex's, a script or a launcher Plyloft can't tell: a chat of it
 /// works by hand, and opening another doesn't change that.
 pub(in crate::connect) fn through_another(program: &str, path: &str) -> bool {
     let at = Path::new(program);
@@ -106,8 +107,8 @@ impl Identity {
 
     /// `selected` may be npm's `.cmd`: what counts is the program it starts,
     /// which has to be the CLI itself, or the `node` of Codex's own package.
-    /// Another script, a batch file or a launcher that starts another program
-    /// is not. `path` is where `node` is looked for.
+    /// Scoop's launcher is told by what it names. Another script, a batch file
+    /// or another launcher is not. `path` is where `node` is looked for.
     pub(super) fn read(program: &str, path: &str) -> Option<Self> {
         let selected = Path::new(program);
         if !selected.is_absolute() || !crate::shell_env::is_executable_file(selected) {
@@ -122,10 +123,16 @@ impl Identity {
             };
             let canonical = crate::platform::canonicalize(target).ok()?;
             let native = canonical.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
-            // Scoop's launcher: the program it starts is named beside it.
-            if !native || canonical.with_extension("shim").exists() {
+            if !native {
                 return None;
             }
+            // Scoop's launcher: the program it starts is named beside it.
+            let behind = match behind {
+                None if canonical.with_extension("shim").exists() => Some(Behind::scoop(&canonical)?),
+                // Two launchers, one behind the other.
+                Some(_) if canonical.with_extension("shim").exists() => return None,
+                behind => behind,
+            };
             let found = Self {
                 selected: selected.to_owned(),
                 selected_stamp: FileStamp::of_link(selected)?,

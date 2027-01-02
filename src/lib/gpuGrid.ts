@@ -72,3 +72,18 @@ export function fitGrid(term: Term, fit: Fit, gpu: boolean): void {
   coreOf(term)?._renderService?.clear();
   term.resize(dims.cols, dims.rows);
 }
+
+/** Runs now, and each time the window goes to a screen of another density:
+ *  the cell is whole device pixels. */
+export function onEachPixelRatio(run: () => void): () => void {
+  let drop = () => {};
+  const now = () => {
+    drop();
+    const same = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+    same?.addEventListener("change", now);
+    drop = () => same?.removeEventListener("change", now);
+    run();
+  };
+  now();
+  return () => drop();
+}

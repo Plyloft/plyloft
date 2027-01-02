@@ -523,6 +523,15 @@ describe("F1: Git uses your GitHub sign-in", () => {
     expect(runsOf()).toEqual(["setupgit.gh"]);
   });
 
+  it("opened alone with nothing to do: Done, which closes Setup", async () => {
+    const { user } = await openStep({ github: { ...NONE, accounts: signedIn, helper: "gh" } });
+    act(() => useSetup.setState({ alone: true }));
+    await waitFor(() => expect(footerButton("Done")).toBeTruthy());
+    expect(within(footer()).queryByRole("button", { name: "Continue" })).toBeNull();
+    await user.click(footerButton("Done"));
+    await waitFor(() => expect(useSetup.getState().open).toBe(false));
+  });
+
   for (const helper of ["gh", "unknown"] as const) {
     it(`nothing to do when git's helper is ${helper}: Continue`, async () => {
       await openStep({ github: { ...NONE, accounts: signedIn, helper } });

@@ -483,6 +483,7 @@ fn gh_output_fed(
     cmd.args(args).env("GH_PROMPT_DISABLED", "1");
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
+        crate::copy_git::apply(&mut cmd, cwd);
     }
     let verb = args.iter().take(2).copied().collect::<Vec<_>>().join(" ");
     let ran = match stdin {
@@ -518,6 +519,7 @@ pub(crate) fn gh_output_tail(
     cmd.args(args).env("GH_PROMPT_DISABLED", "1");
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
+        crate::copy_git::apply(&mut cmd, cwd);
     }
     let verb = args.iter().take(2).copied().collect::<Vec<_>>().join(" ");
     crate::worktrees::run_bounded_output_tail(&mut cmd, timeout, max_tail).map_err(|failure| match failure {

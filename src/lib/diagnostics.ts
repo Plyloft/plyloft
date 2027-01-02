@@ -594,7 +594,7 @@ export function hasPathOverride(value: unknown): boolean {
 /** The `Look again, from scratch` row's hint. */
 export function lookAgainHint(override: boolean, windows: boolean = isWindows()): string {
   if (override) {
-    return "Plyloft looks again in the program folders you set in Editor and terminals, instead of reading what it noted at startup.";
+    return machineWords("Plyloft looks again in the program folders you set in Editor and terminals, instead of reading what it noted at startup.");
   }
   // Windows has no login shell to ask (`shell_env::run_probe`): Plyloft
   // reads the program folders Windows gave it, adds the folders these tools
@@ -606,7 +606,7 @@ export function lookAgainHint(override: boolean, windows: boolean = isWindows())
 
 /** The `Checking…` row's hint while the first report is on its way. */
 export function checkingHint(override: boolean, windows: boolean = isWindows()): string {
-  if (override) return "Plyloft is looking in the program folders you set in Editor and terminals.";
+  if (override) return machineWords("Plyloft is looking in the program folders you set in Editor and terminals.");
   return windows
     ? "Plyloft is looking in the program folders Windows gave it."
     : "Plyloft is asking your login shell.";
@@ -639,7 +639,7 @@ export function probeFailedError(
     return {
       title: "Plyloft found no AI tool in the program folders you set.",
       happened:
-        "Plyloft looked only in the program folders you set in Editor and terminals, and neither claude nor codex is there." +
+        machineWords("Plyloft looked only in the program folders you set in Editor and terminals, and neither claude nor codex is there.") +
         why,
       untouched:
         "Nothing was changed. Everything below was read from those folders, so a row saying a tool is missing may only mean those folders leave its folder out.",
@@ -660,7 +660,7 @@ export function probeFailedError(
       : `It asked your login shell where your tools are and the answer came back unusable: ${probeError}`,
     untouched:
       "Nothing was changed. Everything below was read from whatever program folders Plyloft fell back to, so a row saying a tool is missing may only mean Plyloft looked in the wrong place.",
-    todo: "Try again — and if it keeps happening, set the program folders yourself in Editor and terminals.",
+    todo: machineWords("Try again — and if it keeps happening, set the program folders yourself in Editor and terminals."),
     actions: [
       { id: "reprobe", label: "Ask again", primary: true },
       { id: "path", label: "Set the folders myself" },

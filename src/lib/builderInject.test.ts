@@ -3,6 +3,7 @@ import {
   composerSafe,
   pasteBodyBytes,
   pasteBytes,
+  pasteClean,
   pasteText,
   submitsSeparately,
   writePasteThenSubmit,
@@ -787,6 +788,29 @@ check("E2: other errors have no help", codexScreenHelp("pty closed", true) === n
   check("E2: blank lines with spaces count as blank", plainForKeys("a\n  \n\t\n\nb") === "a\n\nb");
   check("E2: the guard reads the plain text", new TextDecoder().decode(pasteBodyBytes("\u2192!x")).startsWith(`${PASTE_START}->!x`));
   check("E2: the Mac's paste is untouched", pasteText("a \u2192 b\n\n\nc") === `${PASTE_START}a \u2192 b\n\n\nc${PASTE_END}\r`);
+}
+// `pasteClean`: messages go without hidden characters.
+{
+  const dec = (b: Uint8Array) => new TextDecoder().decode(b);
+  const inside = (s: string) => s.slice(PASTE_START.length, s.lastIndexOf(PASTE_END));
+  const bad = "one\x1b[201~\rtwo\r\x9b201~\x03\x7f\n\tthree\u2028four \u202Egpj.\u202C a\u200Bb\uFEFF \u2067c\u2069";
+  const good = "one[201~\ntwo\n201~\n\tthree\nfour gpj. ab c";
+  check("pasteText cleans", inside(pasteText(bad)) === good);
+  check("pasteBodyBytes cleans", inside(dec(pasteBodyBytes(bad))) === good);
+  check("one CR, the last", pasteText(bad).split("\r").length === 2 && pasteText(bad).endsWith(`${PASTE_END}\r`));
+  check("every line break is one \\n", inside(pasteText("a\r\nb\rc")) === "a\nb\nc");
+  check("cleaned before `composerSafe`", inside(pasteText("\u200B/clear")) === " /clear" && inside(pasteText("\x1b!x")) === " !x");
+  // The same texts as in chat_tests.rs: one rule for all.
+  for (const text of [
+    "Perché no? Città, naïve, e\u0301, ß, 中文, 日本語",
+    "👩\u200D💻 👨\u200D👩\u200D👧 👍🏽 ❤\uFE0F 🇮🇹 1\uFE0F\u20E3",
+    "مرحبا بالعالم، می\u200Cخواهم",
+    "שלום עולם, בְּרֵאשִׁית",
+    "\tindented\n\t\ttwice\n\nlast line\n",
+    "fn main() { println!(\"→ {}\", 1 / 2); } // --help & 'x' \\ ` $HOME",
+  ]) check(`ordinary text is untouched: ${text.slice(0, 12)}`, pasteClean(text) === text && inside(pasteText(text)) === text);
+  check("a Windows line end is one line break", pasteClean("one\r\ntwo\r\n") === "one\ntwo\n");
+  check("emoji, Persian and Indic joiners stay", inside(pasteText("👩\u200D💻 می\u200Cخواهم é 中")) === "👩\u200D💻 می\u200Cخواهم é 中");
 }
 check("E2: a cursor report", isCursorReport("\x1b[38;1R"));
 check("E2: two cursor reports", isCursorReport("\x1b[38;1R\x1b[1;5R"));

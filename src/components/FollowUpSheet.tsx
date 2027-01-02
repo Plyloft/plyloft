@@ -8,6 +8,7 @@ import {
   followUpSheetLede,
 } from "../lib/followUp";
 import { CBtn, Sheet, TextField } from "./ux";
+import { noCorrection } from "../lib/noCorrection";
 
 /**
  * 1.171.0 (E2; walk 2026-10-27 #6: "Follow up" was unexplained): Follow up
@@ -63,6 +64,7 @@ export function FollowUpSheet({
       <label className="ux-card-field">
         <span className="ux-card-field-label">{FOLLOW_UP_ASK_LABEL}</span>
         <textarea
+          {...noCorrection}
           ref={askRef}
           className="ux-card-textarea"
           rows={4}

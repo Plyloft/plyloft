@@ -154,6 +154,55 @@ const openConnect = async (ui) => {
   if (!(await ui.refOf('button "Back to grid"'))) await pressFirst(ui, 'button "Connect');
 };
 
+/** The boxes of Connect's map: name, words and the colour of the words. */
+const boxesIn = (tree) => tree.split("\n").flatMap((l) => {
+  const [, name, words, tone] = /group "([^"]*)".*map="([^"]*)", tone=(\w+)/.exec(l) ?? [];
+  return tone ? [{ name, words, tone }] : [];
+});
+/** The map says what each chat does, and the Inbox agrees: it has a row for
+ *  what `rows` names and no other, and orange on the map only “Waits for you”.
+ *  `want`: how many boxes say each, as "tone words". */
+async function mapSays(ui, moment, want, rows, shot) {
+  await openConnect(ui);
+  const boxes = async () => boxesIn(await ui.tree());
+  if (!(await boxes()).length) await pressRun(ui, "map");
+  const expected = Object.entries(want).flatMap(([says, n]) => Array(n).fill(says)).sort().join(" | ");
+  const now = async () => (await boxes()).map((b) => `${b.tone} ${b.words}`).sort().join(" | ");
+  await until("the map", 30, async () => (await now()) === expected, 300).catch(() => {});
+  const said = await now();
+  ui.say(`${moment}, the map: ${(await boxes()).map((b) => `${b.name}: ${b.words} (${b.tone})`).join(" · ")}.`);
+  await ui.shot(`${shot}-mappa`);
+  check(said === expected, `${moment} the map says “${said}”, not “${expected}”`);
+  await pressRun(ui, "map");
+  await sleep(500);
+  await ui.shot(`${shot}-pagina`);
+  await ui.page("Inbox");
+  const inbox = async () => {
+    const tree = await ui.tree();
+    return { tree, count: tree.split("\n").filter((l) => l.includes('button "Open in Connect')).length };
+  };
+  const agrees = ({ tree, count }) => count === rows.length && rows.every((r) => tree.includes(r));
+  await until("the Inbox", 15, async () => agrees(await inbox()), 300).catch(() => {});
+  const { tree, count } = await inbox();
+  await ui.shot(`${shot}-inbox`);
+  check(agrees({ tree, count }), `${moment} the Inbox has ${count} rows of Connect, not ${rows.length ? `the one that says “${rows.join("”, “")}”` : "none"}`);
+  ui.say(`${moment}, the Inbox: ${rows.join(", ") || "nothing of the team"}.`);
+  await openConnect(ui);
+}
+/** The terminal of a chat on the grid: told by a status line only it has. */
+async function terminalOf(ui, pid) {
+  await openConnect(ui);
+  await ui.press("Back to grid", "button");
+  await ui.screen(pid, "plainstatus");
+  const ref = await until("its terminal", 15, async () => {
+    const rows = (await ui.tree()).split("\n");
+    const at = rows.findIndex((l) => l.includes("app  main  42% context"));
+    return at < 0 ? null : refIn(rows.slice(0, at).findLast((l) => l.includes('terminal "')));
+  });
+  await ui.screen(pid, "prompt");
+  return ref;
+}
+
 /** A team whose window goes out of sight as soon as it is started. Only the
  *  pretend chats' log is read meanwhile: asking the page would wake it. */
 const unseen = (how) => ({
@@ -264,7 +313,7 @@ const clocks = ([name, every, how, whole, narrow]) => ({
 export const RUN_SCENARIOS = [
   {
     name: "connect-run",
-    about: "A team of four that Plyloft opens after one press: an orchestrator, two chats that do the work and a reviewer. A check fails, is fixed, the review finds something, it is fixed and approved. Meanwhile the team is stopped, Plyloft quits and opens again, and Resume goes on: no task is given or done twice.",
+    about: "A team of four that Plyloft opens after one press: an orchestrator, two chats that do the work and a reviewer. A check fails, is fixed, the review finds something, it is fixed and approved. At work, paused, waiting for the person (text left in a chat's box) and at the end, the map says what each chat does and the Inbox has a row only for what waits. Meanwhile the team is stopped, Plyloft quits and opens again, and Resume goes on: no task is given or done twice.",
     connect: true,
     async run({ app, ui }) {
       const goal = `${TASK} ${FAULTY} one\n${TASK} two`;
@@ -274,6 +323,7 @@ export const RUN_SCENARIOS = [
         const open = sessionsOf(ui.log(), "claude").filter((e) => e.at >= began);
         return open.length >= 4 && open;
       });
+      for (const s of four) ui.control(`hold-work-${s.pid}`, "");
       await ui.shot("squadra-aperta");
       const messages = (pid) => submittedBy(ui.log(), pid, began).filter((m) => !m.text.includes(WOKEN));
       await until("each chat's first message", 90, () => four.every((s) => messages(s.pid).length > 0));
@@ -283,6 +333,10 @@ export const RUN_SCENARIOS = [
       check(four.every((s) => messages(s.pid).length === 1), "a chat got its first message twice");
       check(new Set(four.map((s) => s.cwd)).size === 4, "two chats work in one folder");
       ui.say("Four chats in four folders, each told its part once.");
+
+      await until("both at work", 120, () => parts.worker.every((s) => reported(ui, s.pid, "accepted")));
+      await mapSays(ui, "At work", { "none Working: 0 of 2 tasks done": 1, "none Working on it": 2, "none Nothing to do now": 1 }, [], "1-al-lavoro");
+      for (const s of four) ui.forget(`hold-work-${s.pid}`);
 
       // Both tasks are done, and the first check waits at the gate.
       const copies = parts.worker.map((s) => basename(s.cwd));
@@ -295,6 +349,7 @@ export const RUN_SCENARIOS = [
       await ui.shot("fermata");
       await sleep(1500);
       await nothingHappens(ui, Date.now(), 8, "After Stop");
+      await mapSays(ui, "Paused", { "none Paused by you": 1, "none Paused": 2, "none Nothing to do now": 1 }, [], "3-in-pausa");
       await app.quit();
       for (const copy of copies) ui.forget(`checks-running-${copy}`);
       const again = Date.now();
@@ -307,7 +362,6 @@ export const RUN_SCENARIOS = [
       await nothingHappens(ui, again, 8, "After the restart");
       check(!copies.some((c) => running(ui, c)), "a check started by itself after the restart");
 
-      ui.control("checks-pass", "");
       await pressRun(ui, "resume");
       const back = await until("the four chats again", 180, () => {
         const open = sessionsOf(ui.log(), "claude").filter((e) => e.at >= again);
@@ -315,10 +369,31 @@ export const RUN_SCENARIOS = [
       });
       check(back.every((s) => s.resumed && four.some((f) => f.session === s.session && f.cwd === s.cwd)), "Resume opened another conversation, or one in another folder");
 
+      // The person leaves half a sentence in the reviewer's box: its review
+      // waits for them, and only that chat does.
+      const reviewer = back.find((s) => s.session === parts.reviewer[0].session);
+      await until("each chat told that the team goes on", 120, () => back.every((s) => submittedBy(ui.log(), s.pid).some((m) => m.text.includes(AGAIN))));
+      const box = await terminalOf(ui, reviewer.pid);
+      await app.call("ui.type", { ref: box, text: "half a sentence" });
+      await until("the text in the reviewer's box", 10, () => receivedText(ui, reviewer.pid, again).includes("half a sentence"));
+      ui.control("checks-pass", "");
+      await openConnect(ui);
+      await until("the review to wait", 180, async () => (await ui.tree()).includes("Something is typed in its box")).catch(() => check(false, "the review waits behind the text, and the page never says so"));
+      check(wakesOf(ui, reviewer.pid).length === 0, "Plyloft typed over the person's text");
+      const waits = async () => boxesIn(await ui.tree());
+      await pressRun(ui, "map");
+      const orange = await until("one orange box", 30, async () => (await waits()).filter((b) => b.tone === "attention").length === 1 && (await waits()), 300).catch(() => check(false, "the map has no orange box, or more than one, while one chat waits for the person"));
+      await mapSays(ui, "With text left in the reviewer's box", Object.fromEntries(Object.entries(Object.groupBy(orange, (b) => `${b.tone} ${b.words}`)).map(([says, all]) => [says, all.length])), ["Something is typed in its box"], "2-aspetta-te");
+      check(orange.find((b) => b.tone === "attention").words === "Waits for you", `the orange box says “${orange.find((b) => b.tone === "attention").words}”`);
+      await ui.press("Back to grid", "button");
+      await app.call("ui.type", { ref: box, text: "\x15" });
+      await until("the review once the box is empty", 90, () => wakesOf(ui, reviewer.pid).length > 0).catch(() => check(false, "with the box empty again the reviewer was never woken"));
+
       await openConnect(ui);
       await until("the team to be ready", 420, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("pronta");
       await says(ui, "run-state=ready", 1);
+      await mapSays(ui, "At the end", { "ok Ready for you": 1, "ok Checked and reviewed": 2, "none Nothing to do now": 1 }, ["Team ready for you"], "4-finita");
       const failed = ui.log().find((e) => e.event === "connectEnded" && e.error);
       check(!failed, `a chat's turn ended with: ${failed?.error}`);
       check(sessionsOf(ui.log(), "claude").filter((e) => e.at >= again).length === 4, "a chat was opened twice");

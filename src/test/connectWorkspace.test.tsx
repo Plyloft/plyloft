@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { noteLine, resetCardRunForTests, useCardRun } from "../store/cardRunStore";
 import { connectName } from "../components/connect/Workspace";
 import { TileGrid } from "../components/TileGrid";
 import { useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
+import { useSettings } from "../store/settingsStore";
 import { useUi } from "../store/uiStore";
 import { useCompare } from "../store/compareStore";
 import { useConnectRestores } from "../store/connectRestore";
@@ -222,6 +224,9 @@ function setup(extra: Record<string, unknown> = {}) {
             expect(version).toBe(state.version);
             update({ restores: state.restores?.filter((offer) => offer.id !== action.id) });
             break;
+          case "restoreTeam":
+            update({ team: null, edges: [{ id: "again", from: "ca", to: "xa", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "xa" }] });
+            break;
           default:
             throw Error(`Unexpected Connect action ${action.op}`);
         }
@@ -260,6 +265,32 @@ async function openAndLink(r: ReturnType<typeof setup>) {
 }
 
 describe("Connect in the Terminals workspace", () => {
+  it("the cards of a Create and start wait for the person in the Inbox once one of them or the time stops them, with Connect off too, never while they start nor when the person or the quit stopped them", async () => {
+    const { useConnectAttention } = await import("../store/connectAttention");
+    resetCardRunForTests();
+    const cardRun = { proposal: "p", cards: [{ id: "c1", step: "waiting" }], atOnce: 1, afterMerge: false, hours: 4, ms: 0, until: null, why: "time" };
+    const version = 3;
+    setup({ connect_control: (a: { version: number | null }) => (a.version === version ? null : { enabled: false, paused: false, version, nodes: [], edges: [], items: [], cardRun }) });
+    const rows = () => useConnectAttention.getState().byWorkspace[ws.id] ?? [];
+    await waitFor(() => expect(rows().map((r) => `${r.connect.label} · ${r.where}`)).toEqual([expect.stringMatching(/^Cards: 1 to start · Paused: /)]));
+    for (const [i, why] of ["person", "team", "quit"].entries()) {
+      act(() => noteLine(ws.id, { version: 4 + 2 * i, cardRun: { ...cardRun, why } } as never));
+      await waitFor(() => expect(rows()).toEqual([]));
+      act(() => noteLine(ws.id, { version: 5 + 2 * i, cardRun: { ...cardRun, why: "asked" } } as never));
+      await waitFor(() => expect(rows()).toHaveLength(1));
+    }
+    // Resumed: with Connect off nothing polls, the press itself notes it.
+    act(() => noteLine(ws.id, { version: 20, cardRun: { ...cardRun, why: null } } as never));
+    await waitFor(() => expect(rows()).toEqual([]));
+  });
+  it("says the cards being started to whoever isn't its page, also after a restart with Connect off", async () => {
+    resetCardRunForTests();
+    const cardRun = { proposal: "p", cards: [{ id: "c1", step: "waiting" }], atOnce: 1, afterMerge: false, hours: 4, ms: 0, until: null, why: "quit" };
+    setup({ connect_control: ({ version }: { version: number | null }) => (version === 3 ? null : { enabled: false, paused: false, version: 3, nodes: [], edges: [], items: [], cardRun }) });
+    await waitFor(() => expect(useCardRun.getState().lines[ws.id]?.run.why).toBe("quit"));
+    resetCardRunForTests();
+  });
+
   it("previews the proposed direction until creation without opening a route", async () => {
     const r = setup();
     await r.user.click(toolbarConnect());
@@ -392,6 +423,74 @@ describe("Connect in the Terminals workspace", () => {
     await within(tileEl(r.codex)).findByRole("button", { name: "1 link" });
     expect(within(tileEl(r.codex)).queryByText("Listening")).toBeNull();
   });
+
+  it("says on the map what a linked chat is doing, and in a team its task, never that it is connected", async () => {
+    const r = setup();
+    await openAndLink(r);
+    // The other's screen says nothing sure here.
+    expect(["At its prompt", "Linked"].map((x) => within(graph()).getAllByText(x).length)).toEqual([1, 1]);
+    expect(within(graph()).queryByText("Connected")).toBeNull();
+    const tones = () => [...graph().querySelectorAll<HTMLElement>(".ux-connect-graph-node-status")].map((x) => x.dataset.tone);
+    expect(tones()).toEqual(["", ""]);
+    const slot = (chat: string, part: "lead" | "worker") => ({ slot: chat, provider: "Claude" as const, part, role: null, byLead: false, copyId: null, place: "project" as const, state: "on" as const, why: null, pty: `pty-${chat}`, chat });
+    const going: { items: ConnectState["items"]; run: NonNullable<ConnectState["run"]> } = {
+      items: [{ id: "t1", from: "ca", to: ["xa"], kind: "task", text: "Add a search box", revision: "", status: "sent", woken: true, reviews: [], received: [], created: Date.now(), delegated: false }],
+      run: { id: "run-1", state: "on", why: null, goal: "Search", startedAt: 1, until: null, limits: { extra: 0, wakes: 9, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 2, ms: 0 }, place: "project", checks: false, trials: {},
+        slots: [slot("ca", "lead"), slot("xa", "worker")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false },
+    };
+    r.update(going);
+    await r.user.click(await screen.findByRole("button", { name: /map/i }, { timeout: 4000 }));
+    await within(graph()).findByText("Woken, not started yet");
+    expect(within(graph()).getByText("Working: 0 of 1 task done")).toBeTruthy();
+    // The team passes it on by itself.
+    expect(screen.queryByText(/Task queued for/)).toBeNull();
+    expect(tones()).toEqual(["", ""]);
+    // The one that plans stands still while the other goes on.
+    r.update({ ...going, run: { ...going.run, still: [{ slot: "ca", what: "open" }] } });
+    await within(graph()).findByText("Waits for you", {}, { timeout: 4000 });
+    expect(within(graph()).getByText("Woken, not started yet")).toBeTruthy();
+    expect(tones().sort()).toEqual(["", "attention"]);
+  });
+
+  it("is orange on the drawn map exactly where a row waits for the person", async () => {
+    const r = setup();
+    await openAndLink(r);
+    type Run = NonNullable<ConnectState["run"]>;
+    const slot = (chat: string, part: "lead" | "worker"): Run["slots"][number] => ({ slot: chat, provider: "Claude", part, role: null, byLead: false, copyId: null, place: "project", state: "on", why: null, pty: `pty-${chat}`, chat });
+    const task = (status: ConnectState["items"][number]["status"], extra: Partial<ConnectState["items"][number]> = {}): ConnectState["items"][number] =>
+      ({ id: "t1", from: "ca", to: ["xa"], kind: "task", text: "Add a search box", revision: "", status, reviews: [], received: [], created: Date.now(), delegated: false, ...extra });
+    const after = (extra: Partial<Run["after"][number]>): Run["after"][number] =>
+      ({ task: "t1", slot: "xa", round: 0, stage: "done", now: null, base: "b", commit: "c", checks: "passed", notRun: [], checksOk: null, review: null, resumed: false, told: true, ...extra });
+    const run = (extra: Partial<Run>): Run => ({ id: "run-1", state: "on", why: null, goal: "Search", startedAt: 1, until: null, limits: { extra: 0, wakes: 9, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 2, ms: 0 }, place: "project", checks: true, trials: {},
+      slots: [slot("ca", "lead"), slot("xa", "worker")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false, ...extra });
+    const nodes = [{ ...peer("ca", "pty-ca", "Claude"), orchestrator: true }, peer("xa", "pty-xa", "Codex")];
+    const edges = [{ id: "ca-xa", from: "ca", to: "xa", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "xa" }] as ConnectState["edges"];
+    const at = (id: string) => graph().querySelector<HTMLElement>(`[data-connect-node="${id}"] .ux-connect-graph-node-status`)!;
+    const states: [string, Partial<ConnectState>, string[], string?][] = [
+      ["at work", { run: run({ after: [after({ stage: "working" })] }), items: [task("accepted")] }, []],
+      ["changed checks", { run: run({ after: [after({ stage: "asksChecks" })] }), items: [task("completed")] }, ["xa"], "Waits for you"],
+      ["at work again", { run: run({ after: [after({ stage: "working" })] }), items: [task("accepted")] }, []],
+      ["the one that plans stands still", { run: run({ after: [after({ stage: "working" })], still: [{ slot: "ca", what: "open" }] }), items: [task("accepted")] }, ["ca"], "Waits for you"],
+      ["blocked", { run: run({ look: [{ what: "blocked", task: "t1", slot: "xa" }], after: [after({ checks: null })] }), items: [task("blocked")] }, ["xa"], "Blocked"],
+      ["held", { run: run({ slots: [slot("ca", "lead"), { ...slot("xa", "worker"), state: "held", why: "permission" }] }), items: [task("sent")] }, ["xa"], "Asks for a permission"],
+      ["checks to allow", { run: run({ after: [after({ checks: "notAllowed" })] }), items: [task("completed")] }, ["ca"], "Waits for you"],
+      ["a decision", { run: run({}), items: [task("manual", { id: "q", kind: "ask", from: "xa", to: ["ca"] })] }, ["xa"], "Your decision"],
+      ["by hand, a report to read", { run: null, items: [task("completed", { id: "t2" })] }, ["xa"], "Reported completed"],
+    ];
+    r.update({ nodes, edges, ...states[0][1] });
+    await r.user.click(await screen.findByRole("button", { name: /map/i }, { timeout: 4000 }));
+    for (const [name, patch, orange, words] of states) {
+      r.update({ nodes, edges, ...patch });
+      await waitFor(() => {
+        expect(["ca", "xa"].filter((id) => at(id).dataset.tone === "attention"), name).toEqual(orange);
+        if (words) expect(at(orange[0]).textContent, name).toContain(words);
+      }, { timeout: 4000 });
+    }
+    // A question in the terminal itself.
+    r.update({ run: run({ after: [after({ stage: "working" })] }), items: [task("accepted")] });
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: s.byWorkspace[ws.id].tiles.map((t) => (t.id === r.codex.id ? { ...t, question: "decision" as const } : t)) } } })));
+    await waitFor(() => expect(["ca", "xa"].filter((id) => at(id).dataset.tone === "attention")).toEqual(["xa"]), { timeout: 4000 });
+  }, 40_000);
 
   it("distinguishes paused links from an active connection on the map and in the grid", async () => {
     const r = setup();
@@ -1066,4 +1165,90 @@ it("names the chats of last time as Terminals does, with Connect off", async () 
   expect(within(band).getByText("Lead → Marmalade kiosk")).toBeTruthy();
   expect(within(band).queryByText(/Not asked for/)).toBeNull();
   expect(r.tauri.callsOf("connect_team_titles").map((c) => c.args)).toEqual([{ workspaceId: ws.id }]);
+});
+
+// The team's own page in the Wall's look, only with the Wall turned on.
+describe("a team's page and the Wall's switch", () => {
+  const wall = (on: boolean) => useSettings.setState((s) => ({ settings: { ...s.settings, behavior: { ...s.settings.behavior, wall: on } } }));
+  afterEach(() => wall(false));
+  const place = (slot: string, part: string, chat: string, provider: string) => ({ slot, provider, part, role: null, byLead: false, copyId: null, place: "copies", state: "on", why: null, pty: `pty-${chat}`, chat });
+  const run = {
+    id: "run-1", state: "on", why: null, goal: "Help page", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 4, ms: 0 },
+    place: "copies", checks: true, trials: {}, slots: [place("lead", "lead", "ca", "Claude"), place("a", "worker", "xa", "Codex")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false,
+  } as unknown as NonNullable<ConnectState["run"]>;
+  const page = () => document.querySelector(".wall-team");
+  async function on(patch: Partial<ConnectState>) {
+    const r = setup();
+    await r.user.click(toolbarConnect());
+    await r.user.click(await screen.findByRole("button", { name: "Enable Connect here" }));
+    await screen.findByRole("region", { name: "Session canvas" });
+    r.update(patch);
+    return r;
+  }
+
+  it("off, keeps today's page", async () => {
+    await on({ run });
+    expect(await screen.findByRole("button", { name: "Show the map" }, { timeout: 4000 })).toBeTruthy();
+    expect(page()).toBeNull();
+    expect(document.querySelector(".ux-connect-team-page")).toBeTruthy();
+  });
+
+  it("on, shows the new page alone, and the map with its toolbar behind Details", async () => {
+    wall(true);
+    const r = await on({ run });
+    // Whoever was on the map stays there.
+    await r.user.click(await screen.findByRole("button", { name: "Back to the team" }, { timeout: 4000 }));
+    expect(page()?.querySelector("h2")?.textContent).toBe("Claude is planning the work.");
+    expect(document.querySelector(".ux-connect-team-page, .ux-connect-strip")).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: "Details" }));
+    await r.user.click(screen.getByRole("button", { name: "Pause all links…" }));
+    const ask = within(screen.getByRole("dialog"));
+    expect(ask.getByText(/Your team pauses too and keeps its tasks/)).toBeTruthy();
+    await r.user.click(ask.getByRole("button", { name: "Keep working" }));
+    expect(r.tauri.callsOf("connect_control").some((c) => (c.args.action as ConnectAction).op === "pause")).toBe(false);
+    await r.user.click(screen.getByRole("button", { name: "Links and messages" }));
+    expect(graph()).toBeTruthy();
+    for (const name of ["Pause all", "Turn off", "Back to grid"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
+  it("on, gives a team made by hand its page too, without leaving the map while it is made", async () => {
+    wall(true);
+    const r = await on({
+      nodes: [{ ...peer("ca", "pty-ca", "Claude"), orchestrator: true }, peer("xa", "pty-xa", "Codex")],
+      edges: [{ id: "e", from: "ca", to: "xa", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "xa" }],
+    });
+    const back = await screen.findByRole("button", { name: "Back to the team" }, { timeout: 4000 });
+    expect(page()).toBeNull();
+    await r.user.click(back);
+    expect(page()?.querySelector("h2")?.textContent).toBe("This team isn’t started yet.");
+    await r.user.click(screen.getByRole("button", { name: "Start the chats" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
+  const linked = {
+    nodes: [{ ...peer("ca", "pty-ca", "Claude"), orchestrator: true }, peer("xa", "pty-xa", "Codex")],
+    edges: [{ id: "e", from: "ca", to: "xa", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "xa" }],
+  };
+  const says = () => page()?.querySelector("h2")?.textContent;
+
+  it("says that the team has ended, with its chats still linked", async () => {
+    wall(true);
+    const r = await on({ ...linked, run });
+    await r.user.click(await screen.findByRole("button", { name: "Back to the team" }, { timeout: 4000 }));
+    r.update({ run: null });
+    await waitFor(() => expect(says()).toBe("The team has ended."), { timeout: 4000 });
+  });
+
+  it("says that its links are back, once they are made again from last time", async () => {
+    wall(true);
+    const r = await on({ nodes: linked.nodes, team: {
+      chats: ["ca", "xa"].map((id, i) => ({ id, provider: "Claude", role: null, orchestrator: !i, state: "open" as const })),
+      links: [{ from: 0, to: 1, both: true, topic: "Team", tasksTo: 1, state: "ready" }],
+    } } as unknown as Partial<ConnectState>);
+    await r.user.click(await screen.findByRole("button", { name: "Recreate 1 link" }, { timeout: 4000 }));
+    await r.user.click(await screen.findByRole("button", { name: "Back to the team" }, { timeout: 4000 }));
+    await waitFor(() => expect(says()).toBe("Its links are back."), { timeout: 4000 });
+  });
 });

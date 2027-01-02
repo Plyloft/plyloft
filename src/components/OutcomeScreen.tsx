@@ -47,6 +47,8 @@ import { CardReviewPanel } from "./CardReviewPanel";
 import { IndependentReview } from "./IndependentReview";
 import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { reviewMetTrustQuestion } from "../lib/claudeReviewTrust";
+import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { reviewAccountName, reviewTrust } from "../lib/cardAccounts";
 import { OverlapWarnings } from "./OverlapWarnings";
 import type { OverlapWarning } from "../ipc";
 import { useCardDelete } from "./CardDeleteDialog";
@@ -103,6 +105,7 @@ import { linkDidNotOpen } from "../lib/linkToast";
 import { cardPageIsOpen } from "../lib/errorButtons";
 import { pressOnce, sayStillRunning, shipPressKey, shippingStillRunning, usePressRunning } from "../lib/pressOnce";
 import { errorToastFor, pushErrorToast } from "../lib/errorToast";
+import { noCorrection } from "../lib/noCorrection";
 
 /** v1.39.0: detect the synthesis-fallback prefix on a recon summary.
  *  When present, the audit ran on the pre-v1.38 ux-reviewer / architect
@@ -238,7 +241,7 @@ type Props = {
    *  toast keeps the reason. SP-1 review 4: it names the card the press
    *  was for and says whether the page drew it — a page now showing another
    *  card does not, and the toast then says it, with Show. */
-  onFailure?: (action: string, cause: unknown, cardId: string, followUp?: boolean) => boolean;
+  onFailure?: (action: string, cause: unknown, cardId: string, followUp?: boolean, toGitHub?: boolean) => boolean;
 };
 
 /** Ship the card; ADR 0006: `followUp` ships it with its open findings
@@ -652,7 +655,7 @@ export function OutcomeScreen({
           // can't be read is workspace-wide, so the card page records it.
           const unreadable = asRecordUnreadable(e);
           // 1.171.0 B3 (CP-27): the press by id; the card names it.
-          if (unreadable !== null) onFailureRef.current?.(press, unreadable, card.id, options?.followUp === true);
+          if (unreadable !== null) onFailureRef.current?.(press, unreadable, card.id, options?.followUp === true, toGitHub);
           return;
         }
         const dirty = decodeTargetDirtyError(e);
@@ -662,7 +665,7 @@ export function OutcomeScreen({
         if (onFailureRef.current) {
           const action = shipPressLabel(press);
           // Try again repeats a ship with follow-up with it (C4).
-          const drawn = onFailureRef.current(press, e, card.id, options?.followUp === true);
+          const drawn = onFailureRef.current(press, e, card.id, options?.followUp === true, toGitHub);
           // GH #306: said once, on the card. Only a card page that is not on
           // screen gets a pointer to it; a press whose card the page no
           // longer shows (review 4) is said by the toast alone.
@@ -1039,6 +1042,7 @@ export function OutcomeScreen({
   const redoForm = !redoOpen ? null : (
     <div className="ux-card-field">
       <textarea
+        {...noCorrection}
         className="ux-card-textarea"
         aria-label="What's wrong"
         rows={4}
@@ -1424,6 +1428,7 @@ function ReviewerLine({
   // Tier 4 walk 2026-10-14: where a request for changes went is the Now
   // callout's record (`verdictOwed`), not assumed.
   const verdictDelivery = useBuilder((s) => s.verdictDelivery[card.id]);
+  const accountRows = useClaudeAccountRows();
   const shipVia = useWorkspaces((s) => s.workspaces.find((w) => w.id === card.workspaceId)?.shipVia);
   if (!outcome) {
     return <p className="ux-card-muted">Checking the result…</p>;
@@ -1442,7 +1447,7 @@ function ReviewerLine({
           {truth.text}. {truth.reason} Plyloft tries the same review once more by itself.
         </StatusLine>
         {reviewMetTrustQuestion(card.builder?.review) && (
-          <ClaudeReviewTrustStep refused workspaceId={card.workspaceId} density="dense" />
+          <ClaudeReviewTrustStep refused {...reviewTrust(card)} density="dense" />
         )}
       </>
     );
@@ -1471,7 +1476,7 @@ function ReviewerLine({
   // changes. It says what it could not see and offers the re-run.
   if (review && reviewIncomplete(review)) {
     const reviewer = review.provider === "codex" ? "Codex" : "Claude";
-    const coverage = reviewCoverage(review);
+    const coverage = reviewCoverage(review, reviewAccountName(accountRows, review));
     return (
       <div className="ux-card-outcome-block">
         <StatusLine state="aborted">
@@ -1673,7 +1678,7 @@ function NotReviewedLine({
     <div className="ux-card-outcome-block" data-ply-review-truth={truth.cause}>
       <StatusLine state="aborted">{truth.headline}</StatusLine>
       {truth.cause === "failed" && reviewMetTrustQuestion(card.builder?.review) && (
-        <ClaudeReviewTrustStep refused workspaceId={card.workspaceId} density="dense" />
+        <ClaudeReviewTrustStep refused {...reviewTrust(card)} density="dense" />
       )}
       <p className="ux-card-muted">
         {truth.reason}

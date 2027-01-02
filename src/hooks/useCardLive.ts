@@ -330,7 +330,7 @@ export function cardLiveFrom(
         ? {
             vendor: held.vendor,
             state: null,
-            block: held.kind === "usageLimit" ? { kind: "usageLimit", resetsAt: held.resetsAt } : { kind: "bypass" },
+            block: held.kind === "usageLimit" ? { kind: "usageLimit", resetsAt: held.resetsAt } : { kind: held.kind },
           }
         : waiting
         ? {

@@ -141,6 +141,7 @@ impl CodexAppRegistry {
         if session_id.trim().is_empty() {
             return Err("Codex App Server session id cannot be empty".into());
         }
+        crate::copy_git::may_start(cwd)?;
         // 1.176.0 R5: every App Server (`codex-chat`, a card chat) meets the
         // automatic update's gate, before the registry's lock is taken.
         crate::codex_auto_update::before_codex_start(false);

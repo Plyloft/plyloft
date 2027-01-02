@@ -3596,13 +3596,213 @@ button {
 .center-mode-sticky {
   position: absolute;
   inset: 0;
-  z-index: var(--z-lift);
   background: var(--bg);
+}
+.center-mode-sticky:not(.code-beside) {
+  z-index: var(--z-lift);
 }
 .center-mode-sticky.hidden {
   display: flex;
   visibility: hidden;
   pointer-events: none;
+}
+/* The Wall is one ground, its header included. */
+.center-mode-wall > .wall {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* As tall whatever stands in it: the open chat starts under it. A card
+   opened from the Wall has the same bar (card 3.7). */
+.center-mode-wall .shell-stage-header,
+.ux-card-page--simple .shell-stage-header {
+  box-sizing: border-box;
+  height: var(--stage-wall-top);
+  align-items: center;
+  padding-block: 0;
+  background: none;
+}
+/* One line: a team's long name is cut short first, then the project's, and
+   their whole names are in the tooltips. */
+.wall-page-bar .shell-stage-header {
+  padding-inline-end: 0;
+}
+.wall-page-bar .ux-crumbs {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  /* The keyboard's ring around a crumb isn't cut. */
+  padding: calc(var(--focus-w) + var(--focus-offset));
+  margin: calc(-1 * (var(--focus-w) + var(--focus-offset)));
+  white-space: nowrap;
+}
+.wall-page-bar .ux-crumbs,
+.wall-page-bar .ux-crumb-link {
+  font-size: var(--wall-text);
+  line-height: var(--wall-text-line);
+  color: var(--wall-soft);
+}
+.wall-page-bar .ux-crumb-link:hover,
+.wall-page-bar .ux-crumb [aria-current="page"] {
+  color: var(--wall-ink);
+}
+.wall-page-bar .ux-crumb [aria-current="page"] {
+  font-weight: var(--wall-strong);
+}
+.wall-page-bar .ux-crumb {
+  flex: none;
+  min-width: 0;
+}
+.wall-page-bar .ux-crumb:first-child {
+  flex-shrink: 1;
+  overflow: hidden;
+}
+.wall-page-bar .ux-crumb:nth-child(3) {
+  flex-shrink: 100000;
+  min-width: 5em;
+}
+.wall-page-bar .ux-crumb:nth-child(4) {
+  flex-shrink: 1;
+}
+.wall-page-bar .ux-crumb > :is(span, button) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wall-page-bar .ux-crumb > .ux-icon {
+  flex: none;
+}
+/* No room for the way here too: the Wall tab is the way back. */
+@media (max-width: 560px) {
+  .wall-page-bar:has(.wall-tabs):has(.wall-waiting-words) .ux-crumb:has(~ .ux-crumb:nth-child(3)) {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .wall-page-bar:has(.wall-tabs) .ux-crumb:first-child,
+  .wall-page-bar:has(.wall-tabs) .ux-crumb:has(+ .ux-crumb:nth-child(3)),
+  .wall-page-bar .ux-crumb:first-child:has(~ .ux-crumb:nth-child(4)) {
+    display: none;
+  }
+  .wall-page-bar .ux-crumb:nth-child(3) {
+    min-width: 2em;
+  }
+}
+/* A chat open on the Wall (card 2.2): the Terminals host itself, drawn in the
+   Wall's front place. A place in CSS, never measured. With no transform and no
+   z-index, or the questions drawn inside it would be placed by it, or go under
+   the sidebar: it is over the Wall because it comes after it in the page. */
+.center-stage {
+  --stage-wall-top: 56px;
+  --stage-wall-side: 288px;
+  --stage-side-head: 36px;
+  --stage-wall-foot: 0px;
+}
+/* What its team does, in one line under the open chat. */
+.center-stage:has(> .center-mode-wall .wall-team-foot) {
+  --stage-wall-foot: 40px;
+}
+/* Two in a row, or a narrow window: the list gives them room (`SIDE`,
+   wallPlace.ts), all of it in the narrowest. */
+.center-stage:has(> .center-mode-wall .wall-page[data-side="narrow"]) {
+  --stage-wall-side: 240px;
+}
+.center-stage:has(> .center-mode-wall .wall-page[data-side="none"]) {
+  --stage-wall-side: 0px;
+}
+.terminals-on-wall {
+  position: absolute;
+  top: var(--stage-wall-top);
+  right: var(--stage-wall-side);
+  bottom: var(--stage-wall-foot);
+  left: 0;
+}
+/* No chat open, or not this one: aside at its size, as a hidden project's
+   terminals above, so xterm draws nothing and no program hears of it. */
+.terminals-on-wall--parked,
+.tile--parked {
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-200vw);
+}
+/* Code's page beside a chat: the same one, mounted where it always is. Its
+   header, its tree and its preview stay for Code. No z-index, as the chats'
+   own place (`.terminals-on-wall`): it comes after them in the page. */
+.code-beside.center-mode-sticky {
+  --code-top: calc(var(--stage-wall-top) + var(--stage-side-head));
+  inset: var(--code-top) var(--stage-wall-side) var(--stage-wall-foot) auto;
+  border-left: 1px solid var(--border-strong);
+}
+.code-beside[data-code-beside="whole"] {
+  left: 0;
+  border-left: 0;
+}
+.code-beside[data-code-beside="right"],
+.code-beside[data-code-beside="left"] {
+  width: calc((100% - var(--stage-wall-side) - 1px) / 2);
+  border-left: 0;
+}
+.code-beside[data-code-beside="left"] {
+  right: auto;
+  left: 0;
+}
+/* The Wall has no accent. */
+.code-beside {
+  --claude-accent: var(--fg);
+}
+.code-beside .editor-tab.active {
+  box-shadow: inset 0 -1px 0 var(--fg);
+}
+.code-beside .shell-stage-header,
+.code-beside .code-mode-preview,
+.code-beside .right-editor-panels > .resize-handle {
+  display: none;
+}
+/* Kept as it is, its scroll too. */
+.code-beside .right-editor-panels > [data-panel]:first-child {
+  position: absolute;
+  visibility: hidden;
+}
+/* Under a file or what changed, at its size (`panelPlace`). */
+.tile--under {
+  visibility: hidden;
+  pointer-events: none;
+}
+.tile-grid.tile-grid--wall {
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 1px;
+  padding: 0;
+}
+/* Card 2.3: two in a row. Of three the first is as tall as the page, so the
+   third changes the size of one alone. */
+.tile-grid--wall:is([data-front="2"], [data-front="3"], [data-front="4"]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--border);
+}
+.tile-grid--wall:is([data-front="3"], [data-front="4"]) {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.tile-grid--wall[data-front="3"] > .tile--front[style*="order: 0"] {
+  grid-row: span 2;
+}
+/* The fourth comes under the first, so the other two stay where they are. */
+.tile-grid--wall[data-front="4"] > .tile--front[style*="order: 2"] {
+  grid-area: 2 / 2;
+}
+.tile-grid--wall[data-front="4"] > .tile--front[style*="order: 3"] {
+  grid-area: 2 / 1;
+}
+.tile--parked {
+  position: absolute;
+  inset: 0;
+}
+.tile.tile--front,
+.tile.tile--parked,
+.tile.tile--front:focus-within {
+  border-color: var(--border);
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 /* Skills hub H7 (R4): All skills, the first app-level centre page, drawn
    over every workspace host. Those stay mounted and keep their geometry —
@@ -4175,6 +4375,10 @@ button {
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: var(--focus-offset);
 }
+/* A page, or its title, that takes the keyboard when what had it is gone. */
+:where(.center-mode-host, .center-card-host, .copies-view, h1, h2)[tabindex="-1"]:focus-visible {
+  outline: none;
+}
 /* Full-surface text editors show focus by their caret. */
 .palette-input:focus-visible {
   outline: none;
@@ -4202,4 +4406,38 @@ button {
   max-width: none;
   min-width: 0;
   min-height: 0;
+}
+
+/* Card 3.7: on the simple card page the app's controls take the Wall's
+   greys, and its one orange and one green. */
+.ux-card-page--simple {
+  --claude-accent: var(--wall-ink);
+  --accent-violet: var(--wall-ink);
+  --on-accent: var(--wall-on-main);
+  --on-accent-preset: var(--wall-on-main);
+  --warn: var(--wall-turn);
+  --ok: var(--wall-fine);
+}
+
+/* With the Wall on, the app's own violet is its ink on every screen: colour is
+   left to what waits for the person and to what is fine. An accent the person
+   picked stays on today's screens, menus and sheets, not in the Wall's page. */
+:root[data-wall]:not([data-accent]) {
+  --claude-accent: var(--fg);
+  --on-accent: var(--bg);
+}
+:root[data-wall] {
+  --signal-running-fg: var(--fg);
+  --signal-running-bg: var(--selected);
+}
+.wall {
+  --claude-accent: var(--wall-ink);
+  --on-accent: var(--wall-on-main);
+  --signal-running-fg: var(--wall-ink);
+}
+/* And a button shows the ring only to who uses the keyboard: the page gives
+   the focus to a tile by itself, and the system would draw it there too. */
+:root[data-wall]:not([data-keyboard]) :is(button, [role="button"], a[href], summary, [role="tab"]):focus-visible,
+:root[data-wall]:not([data-keyboard]) :is(button, [role="button"], a[href], summary, [role="tab"]):focus-visible::after {
+  outline-color: transparent;
 }

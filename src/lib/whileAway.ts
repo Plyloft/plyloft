@@ -55,7 +55,7 @@ export type AwayKind =
   | "runDone";
 
 /** What each says on its row, the ones to look at first. */
-const WORDS: Record<AwayKind, string> = {
+export const AWAY_WORDS: Record<AwayKind, string> = {
   asked: "Stopped on a question",
   limit: "Stopped at the usage limit",
   unsent: "A message wasn't sent",
@@ -71,8 +71,9 @@ const WORDS: Record<AwayKind, string> = {
   merged: "Pull request merged",
   runDone: "The run finished",
 };
-const ORDER = Object.keys(WORDS) as AwayKind[];
-const FIRST = new Set<AwayKind>(["asked", "limit", "unsent", "unsentMaybe", "checksFailed", "reviewFailed", "runFailed", "changes", "reviewIncomplete"]);
+const ORDER = Object.keys(AWAY_WORDS) as AwayKind[];
+/** These ask to be looked at first. */
+export const AWAY_FIRST: ReadonlySet<AwayKind> = new Set<AwayKind>(["asked", "limit", "unsent", "unsentMaybe", "checksFailed", "reviewFailed", "runFailed", "changes", "reviewIncomplete"]);
 
 export type AwayTarget = { kind: "card"; cardId: string } | { kind: "tile"; tileId: string } | { kind: "run"; runId: string };
 export type AwayEvent = { workspaceId: string; target: AwayTarget; title: string; what: AwayKind; at: number };
@@ -165,9 +166,9 @@ export function awayRows(events: readonly AwayEvent[]): AwayRow[] {
         workspaceId: es[0].workspaceId,
         target: es[0].target,
         title: es[0].title,
-        words: kinds.map((k) => WORDS[k]).join(" · "),
+        words: kinds.map((k) => AWAY_WORDS[k]).join(" · "),
         at: Math.max(...es.map((e) => e.at)),
-        first: kinds.some((k) => FIRST.has(k)),
+        first: kinds.some((k) => AWAY_FIRST.has(k)),
       };
     })
     .sort((x, y) => Number(y.first) - Number(x.first) || y.at - x.at);

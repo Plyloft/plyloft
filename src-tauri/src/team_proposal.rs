@@ -217,7 +217,7 @@ pub fn commit_in_scratch(
 /// Remove the scratch worktree and its registration in the clone. On
 /// Windows a file just written may still be held open for a moment (an
 /// indexer, an antivirus scan: os error 32), and `git worktree remove` then
-/// fails; the folder is retried a few times, and the registration pruned
+/// fails; the folder is retried a few times, and the registration forgotten
 /// once it is gone, so no stale worktree stays listed in the team clone.
 fn remove_scratch(clone: &Path, wt: &Path) {
     let wt_arg = wt.to_string_lossy().into_owned();
@@ -229,7 +229,7 @@ fn remove_scratch(clone: &Path, wt: &Path) {
             std::thread::sleep(std::time::Duration::from_millis(100 * (attempt + 1)));
         }
     }
-    let _ = crate::team::library_git_run(clone, &["worktree", "prune"]);
+    crate::copy_git::forget::folder(clone, wt);
 }
 
 /// The push of a proposal goes to a `plyloft/skill-…` branch and nowhere

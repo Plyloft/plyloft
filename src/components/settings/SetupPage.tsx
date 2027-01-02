@@ -11,9 +11,9 @@ import { useUi } from "../../store/uiStore";
 import { useWorkMode } from "../../store/workModeStore";
 import { useSetup } from "../../store/setupStore";
 import { useGithubStatus } from "../../store/githubStatusStore";
-import { useSetupFinish, useSetupFinishFeed, useSetupRequired } from "../../store/setupFinishStore";
-import { openGuidedCard, startGuidedFirstCard } from "../../store/firstCardGuideStore";
-import { OFFER_SENTENCE, firstCardOffer, firstCardWorkspace } from "../../lib/firstCardGuide";
+import { useSetupFinishFeed, useSetupRequired } from "../../store/setupFinishStore";
+import { useGuidedFirstCard } from "../../hooks/useGuidedFirstCard";
+import { OFFER_SENTENCE } from "../../lib/firstCardGuide";
 import { setupSummary, soloRefusal } from "../../lib/setupSteps";
 import { accountRow } from "../../lib/githubStep";
 import { tildeForm } from "../../lib/projectsFolder";
@@ -93,23 +93,11 @@ export function SetupPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: st
   const required = useSetupRequired();
   const mac = useMacSettings();
   const levelField = field("onboarding.level");
-  const folderField = field("projects.folder");
   const mode = useWorkMode((s) => s.mode);
   const workspaces = useWorkspaces((s) => s.workspaces);
   const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const [makingCard, setMakingCard] = useState(false);
-  const activeId = useWorkspaces((s) => s.activeId);
-  const configuredIds = useSetupFinish((s) => s.configuredIds);
-  const guide = useSettings((s) => s.settings.onboarding?.firstCard ?? null);
-  // OB-16 (§14): the guided first card, from Settings too.
-  const cardWs = firstCardWorkspace(
-    activeId,
-    workspaces.map((w) => w.id),
-    configuredIds,
-  );
-  const offer = firstCardOffer(guide, required.items, cardWs);
+  const { offer, making: makingCard, go: firstCard } = useGuidedFirstCard(required);
   // Unknown is shown as on: before the first read every surface is drawn.
   const on = mode !== "solo";
   // Once in a team, "Create or join" has nothing to ask.
@@ -118,7 +106,6 @@ export function SetupPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: st
   // Local, the refusal goes by itself.
   const refusal = refused ? soloRefusal(workspaces) : null;
   const level = (mac.value(levelField) as SetupLevel | null) ?? "guided";
-  const folder = (mac.value(folderField) as string | null) ?? null;
 
   const github = useGithubStatus((s) => s.status);
   useEffect(() => {
@@ -144,50 +131,6 @@ export function SetupPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: st
       pushErrorToast(next ? "Couldn't turn on Work with a team" : "Couldn't turn off Work with a team", e);
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function firstCard() {
-    const leave = () => useUi.getState().setSettingsOverlayOpen(false);
-    if (offer.kind === "open") {
-      await openGuidedCard(offer.workspaceId, offer.cardId);
-      leave();
-      return;
-    }
-    if (offer.kind !== "start" || offer.disabled || !cardWs) return;
-    setMakingCard(true);
-    try {
-      await startGuidedFirstCard(cardWs);
-      leave();
-    } catch {
-      // The Board's toast has said why.
-    } finally {
-      setMakingCard(false);
-    }
-  }
-
-  async function changeFolder() {
-    setPicking(true);
-    try {
-      const home = await homeDir().catch(() => null);
-      const current = folder ?? DEFAULT_PROJECTS_FOLDER;
-      const picked = await openDialog({
-        directory: true,
-        multiple: false,
-        title: "Choose your projects folder",
-        defaultPath: home && current.startsWith("~") ? `${home}${current.slice(1)}` : undefined,
-      });
-      if (!picked || Array.isArray(picked)) return;
-      const next = tildeForm(picked, home);
-      if (next === folder) return;
-      // The OB-12 safeguard: team workspaces already cloned where the clone
-      // root points now keep resolving there.
-      await keepCloneRootBefore(next);
-      await mac.set(folderField, next);
-    } catch (e) {
-      pushErrorToast("Couldn't change the projects folder", e);
-    } finally {
-      setPicking(false);
     }
   }
 
@@ -279,18 +222,7 @@ export function SetupPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: st
       </Section>
       <Section title="Projects" scope="this-mac">
         <Group>
-          <Row
-            kind="value"
-            label="Projects folder"
-            hint={SETUP_PAGE_WORDS.folderHint}
-            action={
-              <CBtn disabled={picking} onClick={() => void changeFolder()}>
-                Change…
-              </CBtn>
-            }
-          >
-            <RowValue mono>{folderShown(folder ?? DEFAULT_PROJECTS_FOLDER, platform() === "windows")}</RowValue>
-          </Row>
+          <ProjectsFolderRow mac={mac} />
           <Row
             kind="value"
             label="GitHub accounts"
@@ -303,6 +235,52 @@ export function SetupPage({ scope, hiddenNote }: { scope: Scope; hiddenNote?: st
       </Section>
       <GitHubAccountsSection />
     </SettingsPage>
+  );
+}
+
+/** Where new projects go, and the way to choose another folder. */
+export function ProjectsFolderRow({ mac }: { mac: MacSettings }) {
+  const folderField = field("projects.folder");
+  const folder = (mac.value(folderField) as string | null) ?? null;
+  const [picking, setPicking] = useState(false);
+  async function changeFolder() {
+    setPicking(true);
+    try {
+      const home = await homeDir().catch(() => null);
+      const current = folder ?? DEFAULT_PROJECTS_FOLDER;
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: "Choose your projects folder",
+        defaultPath: home && current.startsWith("~") ? `${home}${current.slice(1)}` : undefined,
+      });
+      if (!picked || Array.isArray(picked)) return;
+      const next = tildeForm(picked, home);
+      if (next === folder) return;
+      // The OB-12 safeguard: team workspaces already cloned where the clone
+      // root points now keep resolving there.
+      await keepCloneRootBefore(next);
+      await mac.set(folderField, next);
+    } catch (e) {
+      pushErrorToast("Couldn't change the projects folder", e);
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  return (
+    <Row
+      kind="value"
+      label="Projects folder"
+      hint={SETUP_PAGE_WORDS.folderHint}
+      action={
+        <CBtn disabled={picking} onClick={() => void changeFolder()}>
+          Change…
+        </CBtn>
+      }
+    >
+      <RowValue mono>{folderShown(folder ?? DEFAULT_PROJECTS_FOLDER, platform() === "windows")}</RowValue>
+    </Row>
   );
 }
 

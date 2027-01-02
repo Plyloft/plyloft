@@ -1014,9 +1014,8 @@ fn a_symlink_in_the_source_is_refused_rather_than_followed() {
 // included.
 
 fn git(dir: &Path, args: &[&str]) {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "Plyloft Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
         .env("GIT_COMMITTER_NAME", "Plyloft Test")
@@ -2949,9 +2948,8 @@ fn a_branch_copy_with_case_only_duplicates_is_refused() {
     // Built with plumbing: a case-insensitive file system can't hold both.
     let index = repo.path().join(".git").join("case-index");
     let run = |args: &[&str]| {
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(repo.path())
             .args(args)
-            .current_dir(repo.path())
             .env("GIT_INDEX_FILE", &index)
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")

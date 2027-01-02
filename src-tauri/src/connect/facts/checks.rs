@@ -7,10 +7,9 @@ fn until() -> Instant {
     Instant::now() + LONG
 }
 fn run(repo: &Path, args: &[&str]) {
-    let done = crate::platform::git_command()
+    let done = crate::platform::git_command(repo)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(repo)
         .output()
         .unwrap();
     assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));

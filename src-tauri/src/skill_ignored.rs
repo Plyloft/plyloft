@@ -69,8 +69,8 @@ fn kept() -> &'static Mutex<HashMap<PathBuf, Kept>> {
 
 /// `git ls-files -z <flags>` in `parent`, its paths with `/`.
 fn list(parent: &Path, flags: &[&str]) -> Result<Vec<String>, String> {
-    let mut cmd = crate::platform::git_command();
-    cmd.args(["ls-files", "-z"]).args(flags).current_dir(parent).env("GIT_TERMINAL_PROMPT", "0");
+    let mut cmd = crate::platform::git_command(parent);
+    cmd.args(["ls-files", "-z"]).args(flags).env("GIT_TERMINAL_PROMPT", "0");
     let out = crate::worktrees::run_bounded_output(&mut cmd, LIST_TIMEOUT).map_err(|e| format!("git ls-files: {e:?}"))?;
     if !out.status.success() {
         return Err(format!("git ls-files failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 

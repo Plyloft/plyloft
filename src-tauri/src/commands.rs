@@ -80,7 +80,10 @@ pub struct ShellEnvInfo {
 }
 
 pub(crate) fn snapshot_env() -> ShellEnvInfo {
-    let env = shell_env::get();
+    env_info(&shell_env::get())
+}
+
+fn env_info(env: &shell_env::ShellEnv) -> ShellEnvInfo {
     ShellEnvInfo {
         path: env.path.clone(),
         shell: env.shell.clone(),
@@ -107,12 +110,18 @@ pub fn shell_env_info() -> ShellEnvInfo {
     snapshot_env()
 }
 
+/// On a worker, as `dependency_doctor`: a login shell can take seconds, and the
+/// Wall's box asks by itself as the person comes back to the window. One runs
+/// at a time (`shell_env::re_probe`); a terminal that starts meanwhile takes
+/// the copy of before, whole.
 #[tauri::command]
-pub fn shell_env_retry(
-    capabilities: State<'_, crate::review_capabilities::ReviewerCapabilityRegistry>,
-) -> ShellEnvInfo {
-    re_probe_and_forget(Some(&capabilities));
-    snapshot_env()
+pub async fn shell_env_retry(app: AppHandle) -> Result<ShellEnvInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let capabilities = app.state::<crate::review_capabilities::ReviewerCapabilityRegistry>();
+        env_info(&re_probe_and_forget(Some(&capabilities)))
+    })
+    .await
+    .map_err(|e| format!("the search for the programs failed: {e}"))
 }
 
 /// Re-run the shell probe and forget what Ply thought about the tools: the
@@ -864,6 +873,7 @@ fn team_clone_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
 pub async fn reviewer_capability_probe(
     app: AppHandle,
     provider: String,
+    account: Option<String>,
 ) -> Result<crate::review_capabilities::ReviewerCapabilityView, String> {
     let provider = match provider.as_str() {
         "claude" => crate::coordination::Provider::Claude,
@@ -874,7 +884,13 @@ pub async fn reviewer_capability_probe(
         let capabilities = app.state::<crate::review_capabilities::ReviewerCapabilityRegistry>();
         let pty = app.state::<crate::pty::PtyRegistry>();
         let env = shell_env::get();
-        crate::review_capabilities::run_probe(&capabilities, &pty, provider, &env)
+        // Of the account the review that asks runs on, else of the one new
+        // sessions start on: the same one the trust step reads.
+        let account = match provider {
+            crate::coordination::Provider::Claude => crate::ai_accounts::chosen(&app, account.as_deref())?,
+            _ => None,
+        };
+        crate::review_capabilities::run_probe(&capabilities, &pty, provider, &env, account.as_deref())
     })
     .await
     .map_err(|error| format!("join reviewer probe: {error}"))?
@@ -893,6 +909,8 @@ pub async fn reviewer_run(
         _ => return Err("reviewer provider must be 'claude' or 'codex'".into()),
     };
     tauri::async_runtime::spawn_blocking(move || {
+        let card = app.state::<KanbanStore>().get_card(&workspace_id, &card_id)?;
+        let account = crate::card_accounts::for_review(&app, &card, provider)?;
         crate::reviewer::run_review(
             &app,
             provider,
@@ -905,6 +923,7 @@ pub async fn reviewer_run(
             None,
             &|_| {},
             None,
+            account,
         )
     })
     .await
@@ -1474,6 +1493,18 @@ fn pty_open(
     let try_target = try_target_for(try_target, workspace_id.as_deref(), provider.is_some())?;
     crate::pty_folder::there(cwd.as_deref())?;
     crate::pr_review::refuse_terminal(&app, workspace_id.as_deref(), cwd.as_deref())?; // 1.175.0 G7
+    // The project's orchestrator: its argv is the consent's, not the caller's.
+    let (args, account, orchestrator) = match provider {
+        Some(crate::mcp_launch::Provider::Claude) => {
+            match crate::orchestrator::opening(&app, workspace_id.as_deref(), id.as_deref(), &args, account.as_deref())? {
+                Some((args, account)) => (args, Some(account), true),
+                None => (args, account, false),
+            }
+        }
+        _ => (args, account, false),
+    };
+    // Given up on any way out before its terminal has it.
+    let _given_up = orchestrator.then(|| registry.orchestrators.guard(id.as_deref()));
     let account = match provider {
         Some(crate::mcp_launch::Provider::Claude) => {
             crate::ai_accounts::for_tile(&app, workspace_id.as_deref(), cwd.as_deref(), &args, account.as_deref())?
@@ -1524,7 +1555,7 @@ fn pty_open(
     };
     // Terminals block P1: the workspace the tile's row is recorded under.
     let record_ws = workspace_id.clone();
-    let knowledge_mcp = match provider {
+    let knowledge_mcp = match provider.filter(|_| !orchestrator) {
         Some(provider) => {
             let workspace_id = workspace_id.ok_or_else(|| "provider terminal requires workspaceId".to_string())?;
             let project_cwd = cwd
@@ -1560,6 +1591,9 @@ fn pty_open(
         }
         None => (args, None),
     };
+    if let (true, Some(pty), Some(conversation)) = (orchestrator, &id, &cli_session_id) {
+        registry.orchestrators.followed(pty, conversation).map_err(|e| format!("The orchestrator couldn't be opened: {e}"))?;
+    }
     let record = match (provider, record_ws, cwd.clone()) {
         (Some(p), Some(ws), Some(dir)) => Some((
             match p {
@@ -1613,6 +1647,12 @@ pub fn terminal_tile_title(
     let pid = registry.process_id(&pty_id);
     let title = crate::terminal_sessions::refresh_with_status(&pty_id, pid, &crate::terminal_sessions::CliHomes::real(),
         generation.zip(status_session.as_deref()));
+    if let Some(conversation) = title.as_ref().and_then(|t| t.cli_session_id.as_deref()) {
+        if let Err(e) = registry.orchestrators.followed(&pty_id, conversation) {
+            log::warn!("orchestrator: its conversation wasn't noted: {e}");
+        }
+        registry.orchestrators.seen(&pty_id, conversation);
+    }
     if let Some(view) = title.as_ref().filter(|t| t.followed) {
         registry.connect.followed(&pty_id, view.account.as_deref(), view.cli_session_id.as_deref());
     }
@@ -1644,6 +1684,14 @@ pub fn terminal_tile_rename(
     generation: Option<u32>,
 ) -> Result<Option<crate::terminal_sessions::TileTitle>, String> {
     crate::terminal_sessions::rename_at(&pty_id, &title, generation.unwrap_or_default())
+}
+
+/// A team ended: what it called a chat, to show. Never typed in the chat.
+#[tauri::command(async)]
+pub fn terminal_team_name(app: tauri::AppHandle, workspace_id: String, pty_id: Option<String>, conversation: Option<String>, name: String) -> Result<bool, String> {
+    use tauri::Manager;
+    let config_dir = app.path().app_config_dir().map_err(|e| format!("config dir: {e}"))?;
+    crate::terminal_sessions::name_from_team(&config_dir, &workspace_id, pty_id.as_deref(), conversation.as_deref(), &name)
 }
 
 /// Walk of blocks A+B: the member's name was typed into the CLI as
@@ -1683,18 +1731,26 @@ pub fn terminal_conversations(
 /// its folder or transcript gone — just before it opens.
 #[tauri::command(async)]
 pub fn terminal_resume_check(
+    app: tauri::AppHandle,
     kind: crate::terminal_sessions::SessionKind,
     cli_session_id: String,
     cwd: String,
     account: Option<String>, // 1.179.0: the account the conversation is kept on (its row's; absent: Main)
 ) -> Result<crate::terminal_sessions::ResumeCheck, String> {
-    Ok(crate::terminal_sessions::resume_check(
+    use tauri::Manager;
+    use crate::terminal_sessions::ResumeCheck;
+    let config_dir = app.path().app_config_dir().map_err(|e| format!("config dir: {e}"))?;
+    let check = crate::terminal_sessions::resume_check(
         &crate::terminal_sessions::CliHomes::real(),
         kind,
         &cli_session_id,
         std::path::Path::new(&cwd),
         account.as_deref(),
-    ))
+    );
+    Ok(match check {
+        ResumeCheck::Ready | ResumeCheck::Elsewhere if crate::orchestrator::closed(&config_dir, &cli_session_id) => ResumeCheck::Orchestrator,
+        check => check,
+    })
 }
 
 /// Terminals block P5: History › Sessions — every workspace's tile sessions
@@ -2162,6 +2218,26 @@ pub fn workspace_delete(
     if let Err(e) = crate::held_messages::forget_workspace(&store.config_dir, &id) {
         log::warn!("held messages: cleanup for deleted workspace {id} failed: {e}");
     }
+    // What was seen of it on the Wall.
+    if let Err(e) = crate::wall_seen::forget_workspace(&project_config.workspace_dir(&id)) {
+        log::warn!("wall seen: cleanup for deleted workspace {id} failed: {e}");
+    }
+    // Where its tiles were put on the Wall.
+    if let Err(e) = crate::wall_order::forget_workspace(&project_config.workspace_dir(&id)) {
+        log::warn!("wall order: cleanup for deleted workspace {id} failed: {e}");
+    }
+    // The last team started from its Wall.
+    if let Err(e) = crate::last_team::forget_workspace(&project_config.workspace_dir(&id)) {
+        log::warn!("last team: cleanup for deleted workspace {id} failed: {e}");
+    }
+    // What was written in its Wall's box.
+    if let Err(e) = crate::wall_box::forget_workspace(&project_config.workspace_dir(&id)) {
+        log::warn!("wall box: cleanup for deleted workspace {id} failed: {e}");
+    }
+    // What the person decided of its orchestrator.
+    if let Err(e) = crate::orchestrator::forget_workspace(&project_config.workspace_dir(&id)) {
+        log::warn!("orchestrator: cleanup for deleted workspace {id} failed: {e}");
+    }
     // Its card chats: sessions ended, records, attachments and chat folders
     // removed (on a thread of their own; nothing is stored for it again).
     let _ = chats.forget_workspace(&id);
@@ -2362,6 +2438,15 @@ pub async fn workspace_set_accent_color(
     })
     .await
     .map_err(|e| format!("accent worker failed: {e}"))?
+}
+
+/// The places of projects moved on Projects; `null` puts one back in order.
+#[tauri::command(async)]
+pub fn workspace_place_projects(
+    store: State<'_, WorkspaceStore>,
+    places: std::collections::BTreeMap<String, Option<crate::workspace::ProjectsPlace>>,
+) -> Result<(), String> {
+    store.set_projects_places(&places)
 }
 
 /// v1.4.0 (L2): set the per-workspace tile-grid layout preset.
@@ -2912,16 +2997,16 @@ pub struct ClaudeReviewTrust {
 }
 
 #[tauri::command(async)]
-pub fn claude_review_trust_status(app: tauri::AppHandle) -> Result<ClaudeReviewTrust, String> {
+pub fn claude_review_trust_status(app: tauri::AppHandle, account: Option<String>) -> Result<ClaudeReviewTrust, String> {
     let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
     // The session root, not the config dir: the tile the member opens there
     // reaches no settings, workspaces or entitlement. It exists, so the tile
     // can start in it.
     let folder = crate::claude_session::sessions_root(&config);
     std::fs::create_dir_all(&folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
-    // 1.179.0: as the account the read-only sessions start on now answered
-    // it (each Claude account answers for itself).
-    let account = crate::ai_accounts::for_new_session(&app, crate::coordination::Provider::Claude);
+    // 1.179.0: each Claude account answers for itself. The one asked about,
+    // else the one the read-only sessions start on now.
+    let account = crate::ai_accounts::chosen(&app, account.as_deref())?;
     Ok(ClaudeReviewTrust {
         trusted: crate::claude_session::folder_trusted(&folder, account.as_deref()),
         folder: folder.to_string_lossy().into_owned(),
@@ -3277,7 +3362,7 @@ pub fn agent_run_request(
 ) -> Result<AgentRunRequestResult, String> {
     drain::guard_dispatch(&drain_coord, "agent run")?;
     let start = || {
-        registry.start_run(
+        registry.start_run_for_card(
             app.clone(),
             &pty_registry,
             &agent_id,
@@ -3290,6 +3375,7 @@ pub fn agent_run_request(
             None,
             Vec::new(),
             None,
+            card_id.as_deref(),
         )
     };
     let result = if let Some(card_id) = card_id.as_deref() {
@@ -4222,6 +4308,9 @@ fn read_card_worktree(
     }
     state.path = Some(path.to_string_lossy().into_owned());
     // A leftover directory at the card's path is not a checkout, and
+    if crate::copy_git::at(&path) == crate::copy_git::At::Changed {
+        return unjudgeable(state, crate::copy_git::CHANGED);
+    }
     // The worktree root is inside the workspace repository: git run
     // in it would answer for the workspace, so its branch and its dirty
     // files would be someone else's. Nothing there can be trusted, and
@@ -4884,6 +4973,30 @@ pub fn kanban_card_set_models<R: tauri::Runtime>(
 ) -> Result<KanbanCard, String> {
     team_gate_github_card_write(&workspaces, &license, &workspace_id, false)?;
     let updated = store.set_card_models(&workspace_id, &card_id, models)?;
+    crate::kanban::emit_kanban_changed(&app, &workspace_id);
+    Ok(updated)
+}
+
+/// The account of a card's Builder or Reviewer (`null`: where new chats
+/// start). Local only, as `kanban_card_set_models`. Refuses an account that
+/// isn't listed, with nothing written.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn kanban_card_set_account<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, KanbanStore>,
+    workspaces: State<'_, WorkspaceStore>,
+    license: State<'_, crate::license::LicenseStore>,
+    settings: State<'_, SettingsStore>,
+    workspace_id: String,
+    card_id: String,
+    vendor: String,
+    role: crate::settings::AgentRole,
+    account: Option<String>,
+) -> Result<KanbanCard, String> {
+    team_gate_github_card_write(&workspaces, &license, &workspace_id, false)?;
+    crate::card_accounts::acceptable_in(&settings.snapshot().ai_accounts.claude, &vendor, account.as_deref())?;
+    let updated = store.set_card_account(&workspace_id, &card_id, &vendor, role, account)?;
     crate::kanban::emit_kanban_changed(&app, &workspace_id);
     Ok(updated)
 }
@@ -11064,7 +11177,14 @@ pub(crate) fn advance_card_to_in_progress_staged<R: tauri::Runtime>(
                     picked_up = true;
                     (again, false, true)
                 }
-                None => (crate::worktrees::ensure_for_card(&ws_cwd, &card_id, &card.title, &target)?, false, false),
+                None => {
+                    // The branch it records may be in use in a copy under another name.
+                    if let Some(branch) = branch {
+                        let own = crate::worktrees::worktree_path_for_card(&ws_cwd, &card_id);
+                        crate::copy_git::forget::make_room(&ws_cwd, &own, branch.trim())?;
+                    }
+                    (crate::worktrees::ensure_for_card(&ws_cwd, &card_id, &card.title, &target)?, false, false)
+                }
             },
         },
     };
@@ -11807,7 +11927,7 @@ pub async fn worktree_delete(
 /// the card still records the trashed path and that it is still missing: a
 /// worktree recreated after the move keeps its handle.
 #[cfg(test)]
-fn delete_card_worktree(
+pub(crate) fn delete_card_worktree(
     ws_cwd: &Path,
     kanban: &KanbanStore,
     workspace_id: &str,
@@ -12552,9 +12672,8 @@ fn review_diff_blocking(
 
 /// The branch the workspace checkout is on (`HEAD` detached reads `HEAD`).
 fn land_checkout_branch(ws_cwd: &Path) -> Result<String, crate::worktrees::ShipError> {
-    let output = crate::platform::git_command()
+    let output = crate::platform::git_command(ws_cwd)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(ws_cwd)
         .output()
         .map_err(|e| format!("Nothing was merged: couldn't read the checkout's branch ({e})."))?;
     if !output.status.success() {
@@ -12798,9 +12917,11 @@ pub(crate) fn land_card_local<R: tauri::Runtime>(
         }
         None => {
             crate::worktrees::commit_pending_in_worktree(&worktree_path, REVIEW_CHECKPOINT_MSG)?;
+            crate::copy_git::ship::may_ship(&card, &worktree_path)?;
             crate::worktrees::head_sha(&worktree_path)?
         }
     };
+    crate::copy_git::ship::note(kanban, &card, &worktree_path);
     // 1.173.0 (B3): the card lands on its area's branch (refused on Held,
     // an unlisted area or none chosen).
     let target_branch = crate::card_area::branch_for_card(project_config, workspace_id, &card)?;
@@ -13321,11 +13442,7 @@ pub(crate) fn hold_ship_lock<R: tauri::Runtime>(
     workspace_id: &str,
 ) -> Result<Option<ship::ShipLockGuard>, String> {
     let guard = match app.try_state::<ShipRegistry>() {
-        Some(registry) => Some(
-            registry
-                .try_acquire(workspace_id)
-                .ok_or_else(|| ship::SHIP_BUSY.to_string())?,
-        ),
+        Some(registry) => Some(registry.hold(workspace_id)?),
         None => None,
     };
     Ok(guard)
@@ -13723,6 +13840,9 @@ fn card_ship_blocking_with(
     // GH #99 + #129: so whoever reviews the PR knows without opening Ply.
     if unreviewed.is_some() {
         body = crate::builder::pr_body_with_unreviewed(&body, unreviewed.as_deref());
+    }
+    for line in crate::copy_git::ship::note(&kanban, &card, &wt) {
+        body.push_str(&format!("\n\n**{line}**"));
     }
     // ADR 0006: shipped with follow-up — the open findings' new card.
     if let Some(line) = &pr_line {
@@ -14423,6 +14543,7 @@ fn ship_decision(
         crate::builder::require_verified_snapshot(card, wt, verify_in_flight)?;
         return Ok(ShipDecision::Publish(crate::builder::publish_rev(card, "HEAD")));
     }
+    crate::copy_git::ship::may_ship(card, wt)?;
     if crate::worktrees::worktree_is_dirty(wt)? {
         if verify_in_flight {
             return Err("Verify is running on this card's edits — Ship once it finishes".into());
@@ -16043,7 +16164,7 @@ pub async fn kanban_card_restore(
 /// first, so `kept_copy::retry` never trashes it later; else its copy comes
 /// back from the Trash while it is there. The card returns to the column it
 /// was archived from, whatever other cards are at work.
-fn restore_card_locked(
+pub(crate) fn restore_card_locked(
     store: &KanbanStore,
     workspaces: &WorkspaceStore,
     workspace_id: &str,
@@ -16060,6 +16181,8 @@ fn restore_card_locked(
                 .ok()
                 .map(|b| b.trim().to_string())
                 .filter(|b| !b.is_empty() && b != "HEAD")
+                // Not a branch somebody switched the folder to.
+                .filter(|b| crate::copy_git::belongs(&kept, b) || before.branch_cleanup.is_none())
                 .or_else(|| before.branch_cleanup.as_ref().map(|r| r.branch.clone()));
             let path = kept.to_string_lossy().to_string();
             store.with_card(workspace_id, card_id, |c| {
@@ -16116,7 +16239,7 @@ fn archived_copy_to_restore(card: &KanbanCard) -> Option<(PathBuf, String)> {
 const SETUP_BUSY_ARCHIVE: &str =
     "The card's setup is running in this card's folder. Wait for it to finish, then archive the card.";
 
-fn kanban_card_archive_locked(
+pub(crate) fn kanban_card_archive_locked(
     store: &KanbanStore,
     workspaces: &WorkspaceStore,
     project_config: &ProjectConfigStore,
@@ -17402,6 +17525,7 @@ pub async fn workspace_adoption_status(
     app: AppHandle,
     workspace_id: String,
     solo: Option<bool>,
+    look: Option<bool>,
 ) -> Result<crate::workspace_adoption::AdoptionStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 1.171.0 (X2): solo mode asks only about a setup found elsewhere —
@@ -17409,7 +17533,7 @@ pub async fn workspace_adoption_status(
         if solo == Some(true) {
             crate::workspace_adoption::app_solo_status(&app, &workspace_id)
         } else {
-            crate::workspace_adoption::app_status(&app, &workspace_id)
+            crate::workspace_adoption::app_status(&app, &workspace_id, look == Some(true))
         }
     })
     .await
@@ -19640,17 +19764,15 @@ pub async fn builder_start(
     retry: Option<crate::retry_on::RetryArg>,
     // 1.179.0 (C3): Start fresh on {name}: the Claude account it starts on
     // (an `ai_accounts_list` id, or `ai_accounts::MAIN_ID`); absent: the
-    // current one. Ignored for Codex.
+    // card's own, else the current one. Ignored for Codex.
     account: Option<String>,
 ) -> Result<crate::builder::BuilderStartResult, String> {
     let guided = guided.unwrap_or(false);
     let log_card = card_id.clone();
     let retry = crate::retry_on::builder_retry_checked(&app, &workspace_id, &card_id, retry)?;
-    let account = if vendor == "claude" { account } else { None };
-    // C3: an account no longer listed is refused before the card moves.
-    if account.is_some() {
-        crate::ai_accounts::chosen(&app, account.as_deref())?;
-    }
+    // C3: an account no longer listed is refused before the card moves; so
+    // is the card's own, when it can't be used.
+    let account = crate::card_accounts::for_builder_start(&app, &workspace_id, &card_id, &vendor, account)?;
     // OB-14 (§13.2): refused before the card moves or a worktree is made —
     // the chosen vendor's CLI isn't on this machine.
     if let Some(why) = crate::shell_env::try_get()
@@ -19994,6 +20116,9 @@ pub async fn build_both_start(
     // CL-8: the model of each build, chosen at start for this card only.
     // Absent (an older frontend): each spawn reads the Builder row.
     models: Option<crate::build_both::BuildBothModels>,
+    // The Claude account of Claude's build (as `builder_start`'s); absent:
+    // the one new sessions start on. Codex has one account.
+    account: Option<String>,
 ) -> Result<KanbanCard, String> {
     // Refused before the card moves or a worktree is made.
     let card = app.state::<KanbanStore>().get_card(&workspace_id, &card_id)?;
@@ -20004,6 +20129,8 @@ pub async fn build_both_start(
         return Err(why);
     }
     tauri::async_runtime::spawn_blocking(move || {
+        // Written on the build now: another default later changes nothing.
+        let account = crate::ai_accounts::ready(&app, account.as_deref(), crate::build_both::CLAUDE_BUILD)?;
         let refresh_app = app.clone();
         let (pending_a, pending_b) = start_build_serialized(
             || {
@@ -20013,7 +20140,7 @@ pub async fn build_both_start(
                     crate::workspace_definition::RefreshMoment::StartBuild,
                 )
             },
-            || build_both_prepare(&app, &workspace_id, &card_id, bypass, models.as_ref()),
+            || build_both_prepare(&app, &workspace_id, &card_id, bypass, models.as_ref(), account.clone()),
         )?;
         // SL-4: both setups run with the lock released, one after the other
         // (a setup command may not be safe to run twice at once). A failed
@@ -20029,7 +20156,7 @@ pub async fn build_both_start(
                 log::warn!("build with both {workspace_id}/{card_id}: setup result dropped: {e}");
             }
         }
-        start_build_serialized(|| {}, || build_both_start_lanes_blocking(&app, &workspace_id, &card_id))
+        start_build_serialized(|| {}, || build_both_start_lanes_blocking(&app, &workspace_id, &card_id, None))
     })
     .await
     .map_err(|e| format!("Build with both worker failed: {e}"))?
@@ -20044,6 +20171,7 @@ fn build_both_prepare(
     card_id: &str,
     bypass: bool,
     models: Option<&crate::build_both::BuildBothModels>,
+    account: Option<String>,
 ) -> Result<(Option<PendingSetup>, Option<PendingSetup>), String> {
     drain::guard_dispatch(&app.state::<DrainCoordinator>(), "builder")?;
     let kanban = app.state::<KanbanStore>();
@@ -20123,7 +20251,7 @@ fn build_both_prepare(
     let written = kanban.with_card(workspace_id, card_id, |c| {
         let a_path = c.worktree_path.clone().ok_or("The card has no copy of the repository.")?;
         let a_branch = c.branch_name.clone().ok_or("the card has no branch")?;
-        let mut record = crate::build_both::new_record(&a_path, &a_branch, &b_path, &b.branch_name, bypass, at);
+        let mut record = crate::build_both::new_record(&a_path, &a_branch, &b_path, &b.branch_name, bypass, at, account.clone());
         // 1.171.0 (D1, Challenger 1): both builds run in the card's choice
         // (else the window's bypass, else Settings) — as a Start build.
         let mode = crate::builder::start_mode(c.builder_permissions, bypass, default_permissions, || None);
@@ -20165,6 +20293,8 @@ fn build_both_start_lanes_blocking(
     app: &tauri::AppHandle,
     workspace_id: &str,
     card_id: &str,
+    // Another account for Claude's build, whose own was removed meanwhile.
+    account: Option<&str>,
 ) -> Result<KanbanCard, String> {
     drain::guard_dispatch(&app.state::<DrainCoordinator>(), "builder")?;
     let kanban = app.state::<KanbanStore>();
@@ -20183,9 +20313,18 @@ fn build_both_start_lanes_blocking(
         &app.state::<SettingsStore>(),
         &app.state::<crate::discussion::DiscussionRegistry>(),
     );
+    let accounts = app.state::<SettingsStore>().snapshot().ai_accounts.claude;
+    let mut refused = None;
     for lane in &lanes {
         let current = kanban.get_card(workspace_id, card_id)?;
-        if let Err(e) = crate::build_both::spawn_lane(app, workspace_id, &current, lane, Some(&prompt)) {
+        // A build whose account isn't there any more isn't one that failed:
+        // it waits, and its card asks for another.
+        if let Some(why) = crate::build_both::account_refusal(&accounts, crate::ai_accounts::signed_in, &current, lane, account) {
+            log::warn!("build with both {workspace_id}/{card_id}: {lane} waits for its account");
+            refused = account.map(|_| why);
+            continue;
+        }
+        if let Err(e) = crate::build_both::spawn_lane(app, workspace_id, &current, lane, Some(&prompt), account) {
             log::warn!("build with both {workspace_id}/{card_id}: {lane} didn't start: {e}");
             kanban.with_card(workspace_id, card_id, |c| {
                 if let Some(l) = c.build_both.as_mut().and_then(|bb| bb.lane_mut(lane)) {
@@ -20197,6 +20336,9 @@ fn build_both_start_lanes_blocking(
     }
     crate::kanban::emit_kanban_changed(app, workspace_id);
     crate::build_both::maybe_compare(app, workspace_id, card_id);
+    if let Some(why) = refused {
+        return Err(why);
+    }
     kanban.get_card(workspace_id, card_id)
 }
 
@@ -20226,9 +20368,10 @@ pub async fn build_both_start_lanes(
     app: tauri::AppHandle,
     workspace_id: String,
     card_id: String,
+    account: Option<String>,
 ) -> Result<KanbanCard, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        start_build_serialized(|| {}, || build_both_start_lanes_blocking(&app, &workspace_id, &card_id))
+        start_build_serialized(|| {}, || build_both_start_lanes_blocking(&app, &workspace_id, &card_id, account.as_deref()))
     })
     .await
     .map_err(|e| format!("Build with both worker failed: {e}"))?
@@ -20242,6 +20385,8 @@ pub async fn build_both_lane_resume(
     workspace_id: String,
     card_id: String,
     lane: String,
+    // Another Claude account for this build, from now on.
+    account: Option<String>,
 ) -> Result<KanbanCard, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _start = CARD_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -20257,7 +20402,7 @@ pub async fn build_both_lane_resume(
         if l.started_at.is_none() || l.failed.is_some() {
             return Err("That build has no session to resume.".into());
         }
-        crate::build_both::spawn_lane(&app, &workspace_id, &card, &lane, None)?;
+        crate::build_both::spawn_lane(&app, &workspace_id, &card, &lane, None, account.as_deref())?;
         kanban.get_card(&workspace_id, &card_id)
     })
     .await
@@ -20273,6 +20418,8 @@ pub async fn build_both_lane_start_fresh(
     workspace_id: String,
     card_id: String,
     lane: String,
+    // Another Claude account for this build, from now on.
+    account: Option<String>,
 ) -> Result<KanbanCard, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _start = CARD_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -20294,7 +20441,7 @@ pub async fn build_both_lane_start_fresh(
             &app.state::<SettingsStore>(),
             &app.state::<crate::discussion::DiscussionRegistry>(),
         );
-        crate::build_both::spawn_lane(&app, &workspace_id, &card, &lane, Some(&prompt))?;
+        crate::build_both::spawn_lane(&app, &workspace_id, &card, &lane, Some(&prompt), account.as_deref())?;
         kanban.get_card(&workspace_id, &card_id)
     })
     .await
@@ -20444,12 +20591,11 @@ pub async fn build_both_stop(
         let dir = crate::build_both::variant_dir(&card_id);
         // N16: the lane's own record of its folder, never a lookup by name.
         let path = crate::worktrees::recorded_worktree_path(&ws_cwd, &dir, Some(&b.worktree_path));
-        if path.is_dir() {
-            let _ = crate::worktrees::commit_pending_in_worktree(
-                &path,
-                &crate::commit_message::set_aside_subject("Codex", &card.title),
-            );
-        }
+        let saved = if path.is_dir() {
+            crate::worktrees::save_before_trash(&path, &crate::commit_message::set_aside_subject("Codex", &card.title))
+        } else {
+            Ok(())
+        };
         // Try it (TI-2): the set-aside build's preview stops with it.
         crate::try_session::stop_card_try_sessions(
             &workspace_id,
@@ -20457,7 +20603,7 @@ pub async fn build_both_stop(
             Some(crate::build_both::LANE_B),
             crate::try_session::TryStopReason::Discard,
         );
-        let archived = crate::build_both::archived_lane(&b, crate::worktrees::prune_worktree_at(&ws_cwd, &path, &cache_paths));
+        let archived = crate::build_both::archived_lane(&b, saved.and_then(|_| crate::worktrees::prune_worktree_at(&ws_cwd, &path, &cache_paths)));
         let by = app.state::<SettingsStore>().snapshot().identity.user_email;
         let at = crate::worktree_setup::now_millis();
         let mut updated = None;
@@ -20885,10 +21031,16 @@ pub fn builder_session_ended(
     if let Some((card, _lane)) = crate::build_both::parse_lane_key(&card_id) {
         crate::build_both::lane_session_ended(&app, &workspace_id, &card_id, &pty_id)?;
         // A lane's session can hold the card's kept copy too.
-        crate::kept_copy::retry_after_session(&app, &workspace_id, card);
+        if !crate::workspace_archive::is_archived(&workspace_id) {
+            crate::kept_copy::retry_after_session(&app, &workspace_id, card);
+        }
         return Ok(());
     }
     crate::builder::session_ended(app.clone(), &registry, &kanban, &workspace_id, &card_id, &pty_id)?;
+    // The project was archived, which ended it: its copies stay as they are.
+    if crate::workspace_archive::is_archived(&workspace_id) {
+        return Ok(());
+    }
     crate::kept_copy::retry_after_session(&app, &workspace_id, &card_id);
     // G11: a merged pull request's worktree kept for this session.
     crate::pr_status::clean_up_after_session(&app, &workspace_id, &card_id);
@@ -20960,10 +21112,16 @@ pub fn builder_last_output_at(
 /// rule reads the end of each Claude Builder's transcript.
 #[tauri::command(async)]
 pub fn builder_session_blocks(
+    app: AppHandle,
     registry: State<'_, crate::builder::BuilderRegistry>,
     intakes: State<'_, IntakeRegistry>,
     pty: State<'_, PtyRegistry>,
+    kanban: State<'_, KanbanStore>,
 ) -> Vec<crate::builder::SessionBlock> {
+    // First where each session is now: its limit is read there.
+    for workspace_id in crate::builder_conversation::follow(&registry, &pty, &kanban, None) {
+        crate::kanban::emit_kanban_changed(&app, &workspace_id);
+    }
     let mut out = registry.session_blocks();
     crate::builder_screens::retain_live_blocks(&mut out, |key| registry.get_pty(key), |id| pty.exited(id));
     for q in intakes.trust_questions() {
@@ -23817,9 +23975,8 @@ mod card_claim_tests {
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let ok = crate::platform::git_command()
+        let ok = crate::platform::git_command(dir)
             .args(args)
-            .current_dir(dir)
             .status()
             .is_ok_and(|s| s.success());
         assert!(ok, "git {args:?} failed");
@@ -24100,7 +24257,7 @@ mod card_claim_tests {
         b.workspaces.set_kanban_sync(&b.ws, KanbanSyncMode::Local, None).unwrap();
         b.store
             .with_card(&b.ws, "gh-issue-62", |c| {
-                c.build_both = Some(crate::build_both::new_record("/nowhere/a", "x", "/nowhere/b", "x-b", false, 1));
+                c.build_both = Some(crate::build_both::new_record("/nowhere/a", "x", "/nowhere/b", "x-b", false, 1, None));
                 Ok(())
             })
             .unwrap();
@@ -24577,7 +24734,7 @@ mod card_delete_worktree_tests {
     use std::path::Path;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().expect("spawn git");
+        let out = crate::platform::git_command(dir).args(args).output().expect("spawn git");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -24916,7 +25073,9 @@ mod card_delete_worktree_tests {
                 git(&dir, &["checkout", "-q", "-b", "atelier/card-card1-elsewhere"]);
             }
             std::fs::write(dir.join("only-here.txt"), "work\n").unwrap();
-            worktrees::commit_pending_in_worktree(&dir, "build: work nothing has seen").unwrap();
+            for args in [&["add", "-A"][..], &["commit", "-q", "-m", "build: work nothing has seen"]] {
+                crate::platform::git_as_a_person(&dir, args);
+            }
             // The recorded branch is still exactly at its base.
             assert_eq!(
                 crate::worktrees::local_only_commit_count(&f.ws, &recorded, None, "main").unwrap(),
@@ -24953,7 +25112,9 @@ mod card_delete_worktree_tests {
         let branch = card.branch_name.clone().unwrap();
         git(&dir, &["checkout", "-q", "--detach"]);
         std::fs::write(dir.join("only-here.txt"), "work\n").unwrap();
-        worktrees::commit_pending_in_worktree(&dir, "build: detached work").unwrap();
+        for args in [&["add", "-A"][..], &["commit", "-q", "-m", "build: detached work"]] {
+            crate::platform::git_as_a_person(&dir, args);
+        }
 
         let state = read_card_worktree(&f.ws, &card, "main", false, None, &[]);
         assert_eq!(state.disposition, WorktreeDisposition::Ask);
@@ -25237,9 +25398,8 @@ mod card_restore_tests {
     use crate::workspace::WorkspaceStore;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let ok = crate::platform::git_command()
+        let ok = crate::platform::git_command(dir)
             .args(args)
-            .current_dir(dir)
             .status()
             .is_ok_and(|s| s.success());
         assert!(ok, "git {args:?}");
@@ -25349,7 +25509,7 @@ mod copy_make_card_tests {
     use std::path::{Path, PathBuf};
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = crate::platform::git_command().args(args).current_dir(dir).output().unwrap();
+        let out = crate::platform::git_command(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -25556,11 +25716,10 @@ mod copy_make_card_tests {
         // main moves on later (a newer commit), and the copy merges it in.
         std::fs::write(f.cwd.join("base.txt"), "base\n").unwrap();
         git(&f.cwd, &["add", "."]);
-        let out = crate::platform::git_command()
+        let out = crate::platform::git_command(&f.cwd)
             .args(["commit", "-q", "-m", "Main: moved on"])
             .env("GIT_AUTHOR_DATE", "2099-01-01T00:00:00Z")
             .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
-            .current_dir(&f.cwd)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

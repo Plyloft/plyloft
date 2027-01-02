@@ -26,10 +26,15 @@ import {
   type DiscussionSection,
 } from "../lib/discussionPresentation";
 import { discussionBlocker, singleInstalled, vendorOption, vendorReadiness } from "../lib/vendorReadiness";
+import { namedOn, roleOf } from "../lib/cardAccounts";
+import { cardInWorkspace } from "../lib/cardClaim";
+import { useKanban } from "../store/kanbanStore";
+import { CardAccountAsk, useCardAccounts } from "./CardAccountAsk";
 import { useDoctor } from "../store/doctorStore";
 import { useSettings } from "../store/settingsStore";
 import { CBtn, Details, Icon, Segmented, Sheet } from "./ux";
 import { pushErrorToast } from "../lib/errorToast";
+import { noCorrection } from "../lib/noCorrection";
 
 /** GH #279: a verdict as a quiet word — "Partly accepted", never coloured
  *  text. */
@@ -106,6 +111,13 @@ export function DiscussionModal({
   const readiness = vendorReadiness(useDoctor((s) => s.report));
   const only = singleInstalled(readiness);
   const blocker = discussionBlocker(readiness);
+  // Claude is on the account of the role it has on the card: asked about
+  // before anything of the discussion starts there.
+  const cardOf = initialCardId ?? views.find((view) => view.record.id === selectedId)?.record.cardId;
+  const card = useKanban((s) => (cardOf ? cardInWorkspace(s.byWorkspace, workspaceId, cardOf) : undefined));
+  const claudeRole = roleOf(card, "claude", useSettings((s) => s.settings.behavior.builderVendor));
+  const accounts = useCardAccounts(card, only === "codex" ? [] : [{ role: claudeRole, vendor: "claude" }], true);
+  const accountHold = accounts.question?.trouble.words ?? null;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -168,7 +180,7 @@ export function DiscussionModal({
 
   const prepare = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!problem.trim() || preparing) return;
+    if (!problem.trim() || preparing || accountHold) return;
     setPreparing(true);
     setPrepareError(null);
     try {
@@ -247,7 +259,7 @@ export function DiscussionModal({
     <Sheet
       title="Independent discussion"
       // GH #279: the outcome in plain words; the pinning is in the preflight.
-      lede={discussionParticipantsLine(only)}
+      lede={discussionParticipantsLine(only, namedOn(accounts.rows, card, "claude", claudeRole))}
       size="wide"
       onClose={onClose}
       canDismiss={!preparing && !acting}
@@ -261,6 +273,7 @@ export function DiscussionModal({
       <div className="discussion-workbench">
         <form className="discussion-new" onSubmit={prepare}>
           <textarea
+            {...noCorrection}
             ref={inputRef}
             className="ux-sheet-textarea ux-sheet-textarea--prose"
             aria-label="Question"
@@ -302,11 +315,13 @@ export function DiscussionModal({
             />
           </div>
           {blocker && <p className="discussion-caption">{blocker}</p>}
+          {card && accounts.question && <CardAccountAsk card={card} question={accounts.question} />}
+          {!accounts.question && accounts.said.map((words) => <p key={words} className="discussion-caption">{words}</p>)}
           <CBtn
             tone="accent"
             type="submit"
-            disabled={!problem.trim() || preparing || blocker !== null}
-            title={blocker ?? undefined}
+            disabled={!problem.trim() || preparing || blocker !== null || accountHold !== null}
+            title={blocker ?? accountHold ?? undefined}
           >
             {preparing ? "Checking…" : "Prepare discussion"}
           </CBtn>
@@ -338,6 +353,7 @@ export function DiscussionModal({
               <DiscussionDetail
                 view={selected}
                 acting={acting}
+                hold={accountHold}
                 onLaunch={launch}
                 onResume={resume}
                 onRetry={retry}
@@ -359,6 +375,7 @@ export function DiscussionModal({
 function DiscussionDetail({
   view,
   acting,
+  hold,
   onLaunch,
   onResume,
   onRetry,
@@ -366,6 +383,8 @@ function DiscussionDetail({
 }: {
   view: DiscussionView;
   acting: boolean;
+  /** Why no provider work may start: Claude's account is to be settled. */
+  hold: string | null;
   onLaunch: () => void;
   onResume: () => void;
   onRetry: (kind: DiscussionLegKind) => void;
@@ -388,6 +407,7 @@ function DiscussionDetail({
           view={view}
           presentation={presentation}
           acting={acting}
+          hold={hold}
           onPrimaryAction={runPrimaryAction}
           onRetry={onRetry}
         />
@@ -401,6 +421,7 @@ function DiscussionSectionContent({
   view,
   presentation,
   acting,
+  hold,
   onPrimaryAction,
   onRetry,
 }: {
@@ -408,6 +429,7 @@ function DiscussionSectionContent({
   view: DiscussionView;
   presentation: DiscussionPresentation;
   acting: boolean;
+  hold: string | null;
   onPrimaryAction: () => void;
   onRetry: (kind: DiscussionLegKind) => void;
 }) {
@@ -430,7 +452,7 @@ function DiscussionSectionContent({
       if (presentation.mode === "preflight") {
         return (
           <section className="discussion-primary-action">
-            <CBtn tone="accent" disabled={acting} onClick={onPrimaryAction}>
+            <CBtn tone="accent" disabled={acting || hold !== null} title={hold ?? undefined} onClick={onPrimaryAction}>
               {acting ? "Starting…" : presentation.primaryAction?.label}
             </CBtn>
             <span>Provider work starts only when you choose this.</span>
@@ -444,7 +466,8 @@ function DiscussionSectionContent({
               tone={
                 presentation.primaryAction.kind === "stop" ? "danger" : "accent"
               }
-              disabled={acting}
+              disabled={acting || (hold !== null && presentation.primaryAction.kind !== "stop")}
+              title={presentation.primaryAction.kind !== "stop" ? (hold ?? undefined) : undefined}
               onClick={onPrimaryAction}
             >
               {acting ? "Working…" : presentation.primaryAction.label}
@@ -468,7 +491,8 @@ function DiscussionSectionContent({
                 <CBtn
                   tone="accent"
                   key={kind}
-                  disabled={acting}
+                  disabled={acting || hold !== null}
+                  title={hold ?? undefined}
                   onClick={() => onRetry(kind)}
                 >
                   Retry {item?.label ?? "failed leg"}

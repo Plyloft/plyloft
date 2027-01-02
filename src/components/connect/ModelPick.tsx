@@ -1,13 +1,17 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Provider, RunPick } from "../../lib/connectIpc";
+import { accountIn, accountsOf, accountWords } from "../../lib/connectAccounts";
 import { asSetIn, labelOf, pickWords, vendorOf } from "../../lib/connectModels";
 import { effortFit, effortOptions, modelSuggestions } from "../../lib/modelCatalog";
+import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { useModelCatalog } from "../../store/modelCatalogStore";
+import { AccountSelect, choosesAccount } from "../AccountChoice";
 import { CBtn, Icon, Popover, Select } from "../ux";
 
 const PROVIDERS: Provider[] = ["Claude", "Codex"];
 
-/** One chat of a team: its AI, its model and its effort, in one menu. */
+/** One chat of a team: its AI, account, model and effort, in one menu. The
+ *  account is there only where that AI has more than one. */
 export function ModelPick({ label, pick, usable, disabled, onPick, onAll, onOpen, mark }: {
   /** What the chat does: "Plans the work". */
   label: string;
@@ -23,6 +27,8 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, onOpen
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const catalog = useModelCatalog();
+  const words = pickWords(catalog, pick);
+  const account = accountWords(useClaudeAccountRows(), pick);
   const show = (next: boolean) => {
     setOpen(next);
     onOpen?.(next);
@@ -36,10 +42,10 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, onOpen
     }, 0);
   };
   return (
-    <Popover open={open} onClose={close} label={`${label}: AI, model and effort`} trigger={
+    <Popover open={open} onClose={close} label={`${label}: AI${account ? ", account" : ""}, model and effort`} trigger={
       <CBtn ref={button} className="ux-connect-pick" data-run-pick={mark} disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
-        aria-label={`${label}: ${pickWords(catalog, pick)}`} onClick={() => (open ? close() : show(true))}>
-        <span>{pickWords(catalog, pick)}</span>
+        aria-label={`${label}: ${words}${account ? `, on ${account}` : ""}`} onClick={() => (open ? close() : show(true))}>
+        <span>{words}{account && <small title={account}>{account}</small>}</span>
         <Icon name="expand" size="sm" />
       </CBtn>
     }>
@@ -50,6 +56,8 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, onOpen
 
 function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof ModelPick>[0], "disabled" | "mark" | "onOpen">) {
   const catalog = useModelCatalog();
+  const rows = useClaudeAccountRows();
+  const its = accountsOf(rows, pick.provider).find((a) => a.id === accountIn(rows, pick));
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // One chosen before has no line of its own once a newer one is offered.
@@ -64,7 +72,7 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
   }, [more]);
   const choose = (provider: Provider, model?: string) => {
     const effort = provider === pick.provider && model && pick.effort && effortFit(catalog, vendorOf(provider), model, pick.effort) === "ok" ? pick.effort : undefined;
-    onPick({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    onPick({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(provider === pick.provider && pick.account ? { account: pick.account } : {}) });
   };
   const choice = (provider: Provider, words: string, model?: string) => {
     const on = pick.provider === provider && (pick.model ?? "") === (model ?? "");
@@ -87,11 +95,16 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
           </div>
         ))}
       </div>
+      {choosesAccount(rows, pick) && (
+        <label className="ux-connect-pick-effort"><span><span className="ux-menu-check" aria-hidden /><span>Account{its?.signedOut && <small>Not signed in</small>}</span></span>
+          <AccountSelect label={`Account: ${label}`} rows={rows} pick={pick} onChange={(account) => onPick({ ...pick, account })} />
+        </label>
+      )}
       {pick.model && (
         <label className="ux-connect-pick-effort"><span><span className="ux-menu-check" aria-hidden />Effort</span>
           <Select label={`Effort: ${label}`} value={pick.effort ?? ""}
             options={effortOptions(catalog, vendorOf(pick.provider), pick.model, pick.effort, [{ value: "", label: "As you set it" }])}
-            onChange={(effort) => onPick({ provider: pick.provider, model: pick.model, ...(effort ? { effort } : {}) })} />
+            onChange={(effort) => onPick({ ...pick, effort: effort || undefined })} />
         </label>
       )}
       {onAll && <CBtn className="ux-connect-pick-all" data-run="pick-all" onClick={onAll}>Use it for every chat that does the work</CBtn>}

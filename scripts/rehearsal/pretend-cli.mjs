@@ -142,7 +142,7 @@ export function makeBox() {
   };
 }
 
-const NO_VALUE = new Set(["--restricted", "--strict-mcp-config", "--verbose", "--continue", "--fork-session", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--no-alt-screen", "--search", "--ide", "--chrome", "--no-chrome", "--bare"]);
+const NO_VALUE = new Set(["--restricted", "--strict-mcp-config", "--verbose", "--continue", "--fork-session", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--no-alt-screen", "--search", "--ide", "--chrome", "--no-chrome", "--bare", "--disable-slash-commands"]);
 const MANY_VALUES = new Set(["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools"]);
 
 /** Claude's own arguments, as far as a session needs them. */

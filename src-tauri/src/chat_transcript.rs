@@ -51,7 +51,7 @@ use crate::chat_store::TokenUsage;
 pub(crate) enum ChatItem {
     /// A prompt as Claude received it (`uuid`).
     #[serde(rename_all = "camelCase")]
-    User { id: String, text: String, pasted_images: u32, files: Vec<String>, queued: bool },
+    User { id: String, text: String, pasted_images: u32, #[serde(default, skip_serializing_if = "Vec::is_empty")] pictures: Vec<String>, files: Vec<String>, queued: bool },
     /// One assistant message (`message.id`; one message is written over
     /// several lines).
     #[serde(rename_all = "camelCase")]
@@ -182,6 +182,13 @@ pub(crate) fn member_words(text: &str) -> String {
     cut.trim().to_string()
 }
 
+/// `[Image: source: /a/b.png]`, and with its sizes when Claude made it smaller.
+fn picture_source(line: &str) -> Option<String> {
+    let said = line.trim().strip_prefix("[Image: source: ")?.strip_suffix(']')?;
+    let path = said.rfind(", original ").map_or(said, |at| &said[..at]);
+    (!path.is_empty()).then(|| path.to_string())
+}
+
 /// Text between `<tag>` and `</tag>`, if `text` holds the pair.
 fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
@@ -202,6 +209,8 @@ pub(crate) struct ClaudeFold {
     /// The last prompt's uuid, and the uuid an `@file` attachment must chain
     /// from to belong to it.
     prompt_chain: Option<String>,
+    /// The entry before said that Claude ran the next one itself.
+    local_command: bool,
     turn_open: bool,
     /// Why the last turn closed (`Open` while one runs).
     close: TurnClose,
@@ -224,7 +233,6 @@ impl ClaudeFold {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn items(&self) -> &[ChatItem] {
         &self.items
     }
@@ -347,7 +355,12 @@ impl ClaudeFold {
     }
 
     fn user_entry(&mut self, entry: &serde_json::Value, uuid: String) {
+        let local_command = std::mem::take(&mut self.local_command);
         if flag(entry, "isMeta") || flag(entry, "isCompactSummary") {
+            // What Claude writes before a command it runs itself (`/compact`):
+            // the entry after it is that command, nobody's words and no turn.
+            self.picture_from(&entry["message"]["content"]);
+            self.local_command = entry["message"]["content"].as_str().is_some_and(|t| t.starts_with("<local-command-caveat>"));
             self.prompt_chain = None;
             return;
         }
@@ -435,16 +448,32 @@ impl ClaudeFold {
         if text.trim_start().starts_with("<local-command-") {
             return;
         }
+        if local_command && between(&text, "command-name").is_some() {
+            return;
+        }
         let words = member_words(&text);
         if words.is_empty() && images == 0 {
             return;
         }
         if self.index_of(&uuid).is_none() {
             let queued = str_of(entry, "promptSource") == Some("queued");
-            self.push_item(ChatItem::User { id: uuid.clone(), text: words, pasted_images: images, files: vec![], queued });
+            self.push_item(ChatItem::User { id: uuid.clone(), text: words, pasted_images: images, pictures: vec![], files: vec![], queued });
         }
         self.prompt_chain = Some(uuid);
         self.open_turn();
+    }
+
+    /// Right after a message with pictures Claude writes where each was.
+    fn picture_from(&mut self, content: &serde_json::Value) {
+        let Some(index) = self.items.len().checked_sub(1) else { return };
+        let ChatItem::User { pasted_images, pictures, .. } = &mut self.items[index] else { return };
+        let blocks = content.as_array().into_iter().flatten().filter_map(|b| str_of(b, "text"));
+        for path in content.as_str().into_iter().chain(blocks).flat_map(str::lines).filter_map(picture_source) {
+            if pictures.len() < *pasted_images as usize {
+                pictures.push(path);
+                self.dirty.insert(index);
+            }
+        }
     }
 
     fn attachment_entry(&mut self, entry: &serde_json::Value, uuid: String, parent: Option<String>) {
@@ -529,8 +558,7 @@ impl ClaudeFold {
                     let input = &block["input"];
                     let detail = ["file_path", "path", "pattern", "command", "notebook_path", "url", "skill"]
                         .iter()
-                        .find_map(|key| input.get(*key).and_then(|v| v.as_str()))
-                        .map(|value| value.lines().next().unwrap_or("").chars().take(120).collect())
+                        .find_map(|key| input.get(*key).and_then(|v| v.as_str()).map(|value| brief(key, value)))
                         .unwrap_or_default();
                     self.push_item(ChatItem::Tool {
                         id: tool_id,
@@ -543,6 +571,17 @@ impl ClaudeFold {
             }
         }
     }
+}
+
+/// The first line of what a tool works on, 120 characters at most. A path
+/// loses its beginning, not its name.
+pub(crate) fn brief(key: &str, value: &str) -> String {
+    let line = value.lines().next().unwrap_or("");
+    let long = line.chars().count();
+    if long > 120 && key.ends_with("path") {
+        return std::iter::once('…').chain(line.chars().skip(long - 119)).collect();
+    }
+    line.chars().take(120).collect()
 }
 
 /// The whole of a transcript folded at once (tests, and a reader that has
@@ -633,7 +672,7 @@ mod tests {
         assert_eq!(
             fold.items(),
             &[
-                ChatItem::User { id: "u1".into(), text: "Summarise the plan".into(), pasted_images: 0, files: vec![], queued: false },
+                ChatItem::User { id: "u1".into(), text: "Summarise the plan".into(), pasted_images: 0, pictures: vec![], files: vec![], queued: false },
                 ChatItem::Tool { id: "toolu_1".into(), name: "Read".into(), detail: "/x/plan.md".into(), outcome: ToolOutcome::Done },
                 ChatItem::Assistant { id: "msg_2".into(), text: "Here is\nthe summary.".into(), done: true, is_error: false },
             ]
@@ -778,6 +817,16 @@ mod tests {
     }
 
     #[test]
+    fn a_long_path_keeps_its_name_and_a_command_its_beginning() {
+        let path = format!("/{}/perché.md", "d".repeat(200));
+        let short = brief("file_path", &path);
+        assert!(short.starts_with('…') && short.ends_with("d/perché.md"), "{short}");
+        assert_eq!(short.chars().count(), 120);
+        assert_eq!(brief("path", "/a/b.md"), "/a/b.md");
+        assert_eq!(brief("command", &format!("echo {}\nmore", "x".repeat(200))), format!("echo {}", "x".repeat(115)));
+    }
+
+    #[test]
     fn a_pasted_image_is_counted_not_copied() {
         let fold = read_chat(&lines(&[prompt(
             "u1",
@@ -823,6 +872,36 @@ mod tests {
         fold.push_bytes(format!("{tail}\n").as_bytes());
         assert_eq!(fold.items().len(), 2);
         assert!(fold.answer_shaped());
+    }
+
+    /// As Claude 2.1.358 writes a `/compact`.
+    #[test]
+    fn a_command_claude_ran_itself_is_nobody_s_message_and_opens_no_turn() {
+        let meta = |uuid: &str, key: &str, text: &str| {
+            let mut e = prompt(uuid, None, json!(text));
+            e[key] = json!(true);
+            e
+        };
+        let command = |uuid: &str, name: &str| {
+            prompt(uuid, None, json!(format!("<command-name>/{name}</command-name>\n            <command-message>{name}</command-message>\n            <command-args></command-args>")))
+        };
+        let caveat = "<local-command-caveat>The command below was run directly in Claude Code</local-command-caveat>";
+        let mut fold = read_chat(&lines(&[
+            prompt("u1", None, json!("hello")),
+            assistant("a1", "m1", json!([{"type":"text","text":"Hi"}]), Some("end_turn")),
+            turn_end("t1"),
+            json!({"type":"system","subtype":"compact_boundary","uuid":"b1"}),
+            meta("c1", "isCompactSummary", "This session is being continued"),
+            meta("k0", "isMeta", caveat),
+            command("k1", "compact"),
+            prompt("k2", None, json!("<local-command-stdout>Compacted</local-command-stdout>")),
+        ]));
+        assert_eq!(users(&fold), ["hello"]);
+        assert!(!fold.turn_open());
+        // One Claude answers, a skill, is still a message.
+        fold.push_line(&command("s1", "card-brief").to_string());
+        assert_eq!(users(&fold).len(), 2);
+        assert!(fold.turn_open());
     }
 
     #[test]

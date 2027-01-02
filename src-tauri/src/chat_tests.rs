@@ -25,6 +25,32 @@ fn every_claude_message_starts_with_one_space_and_carries_no_control() {
     assert_eq!(hostile.iter().filter(|b| **b == b'\r').count(), 1, "only its own Enter");
 }
 
+/// One rule for every text Plyloft sends (`clean_text`; `pasteClean` in
+/// src/lib/builderInject.ts): hidden characters go, ordinary text stays.
+#[test]
+fn hidden_characters_go_and_ordinary_text_is_untouched() {
+    for clean in [clean_text, |t: &str| composer_text(t)[1..].to_string()] {
+        assert_eq!(clean("a\u{202e}gpj.\u{202c}b \u{2067}c\u{2069} \u{200b}d\u{feff}\u{200e}\u{200f}"), "agpj.b c d");
+        assert_eq!(clean("one\u{2028}two\u{2029}three"), "one\ntwo\nthree");
+        assert_eq!(clean("one\r\ntwo\r\n"), "one\ntwo\n", "a Windows line end is one line break");
+        for text in ORDINARY {
+            assert_eq!(clean(text), text);
+        }
+    }
+    for text in ORDINARY {
+        assert_eq!(crate::compare::paste_clean(text), text.replace('\t', "    "));
+    }
+}
+
+const ORDINARY: [&str; 6] = [
+    "Perché no? Città, naïve, e\u{301}, ß, 中文, 日本語",
+    "👩\u{200d}💻 👨\u{200d}👩\u{200d}👧 👍🏽 ❤\u{fe0f} 🇮🇹 1\u{fe0f}\u{20e3}",
+    "مرحبا بالعالم، می\u{200c}خواهم",
+    "שלום עולם, בְּרֵאשִׁית",
+    "\tindented\n\t\ttwice\n\nlast line\n",
+    "fn main() { println!(\"→ {}\", 1 / 2); } // --help & 'x' \\ ` $HOME",
+];
+
 /// 1.171.0 (E1): a chat that never chose a vendor opens on the card's
 /// Builder; one the person chose, or an older file's only conversation,
 /// keeps its own.

@@ -20,6 +20,9 @@ import {
   declarations,
   localBinding,
   countCss,
+  checkWallCss,
+  WALL_PIECES,
+  componentFiles,
   rawErrorToasts,
   countScriptColours,
   run,
@@ -201,6 +204,36 @@ assert.equal(off.length, 1);
 assert.match(off[0], /^a\.tsx:2: className "settings-field" is off the catalogue/);
 const unknown = checkTsx("a.tsx", '<div className="ux-nope" />', catalogue);
 assert.match(unknown[0], /"ux-nope" is not defined by the ux layer's CSS/);
+// The Wall's classes (card 1.5) are in the catalogue, and only its real ones.
+assert.deepEqual(checkTsx("w.tsx", '<div className="wall"><b className={on ? "wall-act" : "wall-row"} /></div>', new Set(["wall", "wall-act", "wall-row"])), []);
+assert.match(checkTsx("w.tsx", '<b className="wall-nope" />', new Set(["wall"]))[0], /"wall-nope" is not defined by the Wall's CSS/);
+// Its CSS reaches only its own classes, in every selector of a list, and has
+// no colour outside its tokens, by name either.
+const WALL_CSS = "src/components/wall/wall.css";
+assert.deepEqual(
+  checkWallCss(
+    WALL_CSS,
+    '.wall { --wall-ink: #171717; }\n:root:is([data-theme="dark"], [data-theme="void"]) .wall { --wall-ink: #fff; }\nbutton.wall-row:hover, .wall-row > li + li { color: var(--wall-ink); border: 1px solid transparent; }\n@media (x) { .wall-a { color: currentColor; } }\n@keyframes wall-t { to { opacity: 1; } }',
+  ),
+  [],
+);
+assert.equal(checkWallCss(WALL_CSS, ".cbtn, .wall-zz { color: red }").length, 2);
+assert.match(checkWallCss(WALL_CSS, ".cbtn, .wall-zz { top: 0 }")[0], /"\.cbtn" reaches outside the Wall/);
+assert.match(checkWallCss(WALL_CSS, ".wall-a .cbtn { top: 0 }")[0], /reaches outside/);
+assert.match(checkWallCss(WALL_CSS, ".wall p { margin: 0 }")[0], /reaches outside/);
+assert.match(checkWallCss(WALL_CSS, ".wall-a { color: red }")[0], /colour literal "red"/);
+assert.match(checkWallCss("src/components/wall/more.css", ".wall-a { --wall-new: #fff }")[0], /declares --wall-new/);
+// Only the known pieces are exempt from the registry: a new file in the
+// folder is a component like any other, and a second stylesheet is read.
+{
+  const root = join(temp, "wall");
+  const dir = join(root, "src/components/wall");
+  mkdirSync(dir, { recursive: true });
+  for (const f of [...WALL_PIECES, "WallPage.tsx"]) writeFileSync(join(dir, f), "export const x = 1;\n");
+  assert.deepEqual(componentFiles(root), ["src/components/wall/WallPage.tsx"]);
+  writeFileSync(join(dir, "more.css"), ".cbtn { top: 0 }\n");
+  assert.match(run(root).errors.join("\n"), /more\.css:1: "\.cbtn" reaches outside the Wall/);
+}
 // Round 3: an unknown suffix is not a prefix to wave through.
 assert.match(checkTsx("a.tsx", "<p className={`ux-status--${s}`} />", catalogue)[0], /cannot be validated/);
 assert.deepEqual(checkTsx("a.tsx", "<p className={`ux-status--${on ? 'done' : 'done'}`} />", catalogue), []);

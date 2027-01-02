@@ -21,9 +21,8 @@ const DEFINITION: &str = r##"{
 "##;
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .unwrap();
@@ -2304,8 +2303,7 @@ impl Remote {
 
     /// The definition's bytes on `branch`, as origin has them.
     fn bytes_on(&self, branch: &str) -> String {
-        let out = crate::platform::git_command()
-            .current_dir(self.path("origin.git"))
+        let out = crate::platform::git_command(self.path("origin.git"))
             .args(["show", &format!("{branch}:{DEFINITION_PATH}")])
             .output()
             .unwrap();

@@ -6,7 +6,7 @@ import { RunPage } from "../components/connect/RunPage";
 import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
-import { agreeWords, moreFor, openTasks, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
+import { agreeParts, agreeWords, moreFor, openTasks, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
 import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunStill, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
@@ -47,7 +47,7 @@ const checks = (extra = {}) => ({ needsOk: false, firstTime: true, approved: [],
 const consentView = (extra = {}) => ({ checks: checks(extra), install: { needsOk: false, approved: null, current: null, who: null, changedAt: null, waiting: null } });
 const copy = (extra: Partial<CopyView> = {}): CopyView => ({
   id: "c1", name: "Search box", branch: "plyloft/copy-search", path: "/c/1", baseBranch: "main", baseCommit: "x", createdAt: 1, state: "active",
-  changed: { count: 2, files: ["src/a.ts", "src/b.ts"] }, terminals: 1, present: true, restorable: false, saved: 1, ...extra,
+  changed: { count: 2, files: ["src/a.ts", "src/b.ts"] }, terminals: 1, present: true, restorable: false, saved: 1, unsaved: 0, ...extra,
 });
 
 afterEach(() => {
@@ -76,6 +76,15 @@ describe("the state of a team in one line", () => {
     const look = [{ what: "blocked", task: "t1", slot: "a" }, { what: "checksNotRun", task: "t2", slot: "a" }] as TeamRun["look"];
     expect(runLine(run({ ready: true, look }))).toMatchObject({ head: "Finished, with 2 things to look at", tone: "look" });
     expect(runLine(run({ ready: true, look: look.slice(1) })).head).toBe("Finished, with 1 thing to look at");
+  });
+  it("says once at the end that the checks were left out, and only where that was chosen", () => {
+    const two = [after({ checks: "notRun" }), after({ task: "t2", checks: "notRun" })];
+    const ready = { ready: true, checks: false, after: two };
+    expect(words(run(ready))).toBe("Ready for you | Plyloft can’t tell whether the work is right, so have a look. Checks not run, as you chose.");
+    expect(words(run({ ...ready, look: [{ what: "notReviewed", task: "t1", slot: "a" }] }))).toBe("Finished, with 1 thing to look at | Checks not run, as you chose.");
+    expect(runLine(run(ready)).tone).toBe("ok");
+    for (const other of [run({ ...ready, checks: true }), run({ ...ready, place: "project" }), run({ ...ready, after: [after({ checks: "noneSet" })] })])
+      expect(runLine(other).detail).not.toContain("as you chose");
   });
   it.each(Object.keys(RUN_PAUSED) as RunWhy[])("says why it is paused and what is left: %s", (why) => {
     expect(words(paused(why))).toBe(`${RUN_PAUSED[why]} | 14 turns and 3 hours 20 minutes left.`);
@@ -143,7 +152,7 @@ describe("the line's buttons", () => {
   });
   it("says before Resume that a chat's model isn't there any more, and takes another of the same AI", async () => {
     const at = paused("quit");
-    const slots = at.slots.map((s) => (s.part === "lead" ? { ...s, chat: null, model: "claude-gone-5", effort: "high" } : s));
+    const slots = at.slots.map((s) => (s.part === "lead" ? { ...s, chat: null, pty: null, model: "claude-gone-5", effort: "high" } : s));
     const act = vi.fn(async (_: unknown) => true);
     const models = { ...FALLBACK_CATALOG, claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }] }, codex: { ...FALLBACK_CATALOG.codex, models: [{ id: "gpt-6-sol", label: "GPT-6-Sol" }] } };
     const { user } = renderUi(<RunStatus run={{ ...at, slots }} act={act} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: models } });
@@ -162,7 +171,7 @@ describe("the line's buttons", () => {
   const closedOne = (part: RunSlot["part"], extra: Partial<RunSlot>) => {
     const at = paused("quit");
     let done = false;
-    const slots = at.slots.map((s) => (s.part !== part || done ? { ...s, chat: null } : (done = true, { ...s, chat: null, closed: true, model: "claude-gone-5", ...extra })));
+    const slots = at.slots.map((s) => (s.part !== part || done ? { ...s, chat: null, pty: null } : (done = true, { ...s, chat: null, pty: null, closed: true, model: "claude-gone-5", ...extra })));
     return { ...at, slots };
   };
   it("asks for the chat that plans also when the person closed it: Resume opens it again", async () => {
@@ -205,12 +214,20 @@ describe("what waits for the person", () => {
   });
   it("never names a step that wasn't run as passed or failed", () => {
     const not = { notRun: ["/ppvp"], review: null };
-    expect(afterWords(after(not), 2)).toBe("Checks passed, /ppvp not run");
-    expect(afterWords(after({ ...not, checks: "failed" }), 2)).toBe("Checks failed, /ppvp not run");
-    expect(afterWords(after({ ...not, checks: "notRun" }), 2)).toBe("Checks not run: /ppvp");
+    expect(afterWords(after(not), run())).toBe("Checks passed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "failed" }), run())).toBe("Checks failed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "notRun" }), run())).toBe("Checks not run: /ppvp");
     const rows = runNeeds(run({ ready: true, after: [after(not)], look: [{ what: "checksNotRun", task: "t1", slot: "a" }] }));
     expect(rows.map((r) => r.what)).toEqual(["Checks passed, /ppvp not run"]);
-    expect(afterWords(after({ base: "c", checks: null, review: null }), 2)).toBe("No changes in its copy");
+    expect(afterWords(after({ base: "c", checks: null, review: null }), run())).toBe("No changes in its copy");
+  });
+  it("says of checks left out that it was the person's choice, never of others", () => {
+    const none = after({ checks: "notRun" });
+    expect(afterWords(none, run({ checks: false }))).toBe("Checks not run, as you chose · Review approved");
+    expect(afterWords(none, run())).toBe("Checks not run · Review approved");
+    expect(afterWords({ ...none, notRun: ["/ppvp"] }, run({ checks: false }))).toBe("Checks not run: /ppvp · Review approved");
+    expect(afterWords({ ...none, checks: "sharedFolder" }, run({ checks: false, place: "project" }))).toBe("Not checked: the folder is shared · Review approved");
+    expect(checkedWords([none], run({ checks: false }))).toBe("Checks not run, as you chose · Review approved");
   });
   it("never goes on without the orchestrator, and offers a lost chat again", () => {
     expect(runNeeds(run({ slots: [slot("lead", { part: "lead", state: "held", why: "failed", chat: null })] }))[0].press.map((x) => x.do)).toEqual(["again"]);
@@ -259,6 +276,16 @@ describe("the first view of a team", () => {
     expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(p.act).toHaveBeenCalledWith({ op: "pauseRun" });
+  });
+  it("says quietly on the task, and once at the end, that the checks were left out", () => {
+    const none = after({ checks: "notRun" });
+    show(run({ ready: true, checks: false, after: [none] }), [task("t1", "completed")]);
+    const row = screen.getByRole("button", { name: /Do t1/ });
+    expect(row.querySelector("small")?.textContent).toContain("Checks not run, as you chose");
+    expect(row.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("ok");
+    expect(screen.getByText(/have a look\. Checks not run, as you chose\.$/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Ready for you");
+    expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
   });
   it("doesn't say it plans while the chat that plans waits for the person, and calls one question by one name", () => {
     const r = run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "trust" })] });
@@ -465,7 +492,7 @@ describe("the Team tab of a run", () => {
   it("says beside the task what Plyloft does with it, and asks for no message by hand", async () => {
     const a = after({ stage: "fixing", round: 1 });
     await show(run({ after: [a] }), [task("t1", "accepted")]);
-    expect(screen.getByText(`Plyloft · ${afterWords(a, 2)}`)).toBeTruthy();
+    expect(screen.getByText(`Plyloft · ${afterWords(a, run())}`)).toBeTruthy();
     expect(screen.queryByText("Wake stopped chats")).toBeNull();
     expect(screen.queryByText(/Start or restart the chats/)).toBeNull();
     expect(screen.getByText("Codex, reviewer")).toBeTruthy();
@@ -479,6 +506,12 @@ describe("the Team tab of a run", () => {
     expect(screen.getByText(/This task changed the project’s checks\. Look at them first/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Don’t run: Search" }));
     expect(p.runAct).toHaveBeenCalledWith({ op: "checksOk", task: "t1", ok: false });
+  });
+  it("asks before it runs a command, with its name", async () => {
+    const { p, user } = await show(run({ after: [after({ stage: "asksChecks", commands: ["npm run lint", "npm test"] })] }), [task("t1", "completed")]);
+    expect(screen.getByText("Run “npm run lint” and “npm test” for this task? The chat may have changed what they do.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Run them: Search" }));
+    expect(p.runAct).toHaveBeenCalledWith({ op: "checksOk", task: "t1", ok: true });
   });
   it("tries a place again from the right step, or goes without it", async () => {
     const { p, user } = await show(run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "noAnswer" }), slot("b", { state: "held", why: "disk", chat: null, pty: null })] }));
@@ -501,10 +534,10 @@ describe("the Team tab of a run", () => {
     expect(p.onOpenCopies).toHaveBeenCalled();
   });
   it("shows the worst of a copy's tasks, never the best", () => {
-    expect(checkedWords([after(), after({ checks: "failed", review: "changes" })])).toBe("Checks failed · Review found something to fix");
-    expect(checkedWords([after({ checks: null, review: null })])).toBe("Checks not run · Not reviewed");
-    expect(checkedWords([after(), after({ stage: "checking" })])).toBe("A task there isn’t over yet");
-    expect(checkedWords([])).toBe("No finished task there");
+    expect(checkedWords([after(), after({ checks: "failed", review: "changes" })], run())).toBe("Checks failed · Review found something to fix");
+    expect(checkedWords([after({ checks: null, review: null })], run())).toBe("Checks not run · Not reviewed");
+    expect(checkedWords([after(), after({ stage: "checking" })], run())).toBe("A task there isn’t over yet");
+    expect(checkedWords([], run())).toBe("No finished task there");
   });
 });
 
@@ -522,9 +555,56 @@ describe("a size, in place of four numbers", () => {
   });
   it("names only what is the case in the consent", () => {
     const c = { lead: claude, workers: [claude, claude], reviewer: codex, checks: true, place: "copies" as const };
-    expect(agreeWords(c)).toBe("Uses your plan. Each chat commits its work in its own copy. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
-    expect(agreeWords({ ...c, reviewer: claude, checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
-    expect(agreeWords({ lead: codex, workers: [codex, codex], reviewer: codex, checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+    expect(agreeWords(c)).toBe("Uses your plan. Each chat commits its work in its own copy. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. If one fails, the end of what it printed goes to the chat that did the task. Anthropic receives the goal, every task and every report. OpenAI receives every task and its changes, to review. Each also receives what its chats read in the project. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
+    expect(agreeWords({ ...c, reviewer: claude, checks: false, place: "project" })).toBe("Uses your plan. Anthropic receives the goal, every task with its changes, and every report. It also receives what the chats read in the project. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
+    expect(agreeWords({ lead: codex, workers: [codex, codex], reviewer: codex, checks: false, place: "project" })).toBe("Uses your plan. OpenAI receives the goal, every task with its changes, and every report. It also receives what the chats read in the project. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+  });
+  const A = "Anthropic receives ", O = "OpenAI receives ";
+  const PLANS = "the goal, every task and every report.", REVIEWS = "every task and its changes, to review.", BOTH = "the goal, every task with its changes, and every report.", WORKS = "the tasks of its chats.", FOUND = "the tasks of its chats and what the reviewer found in them.";
+  /** Who plans, who works, who reviews: C is Claude, X is Codex. */
+  it.each([
+    ["C", "C", "", [A + PLANS]], ["C", "C", "C", [A + BOTH]], ["C", "C", "X", [A + PLANS, O + REVIEWS]],
+    ["C", "X", "", [A + PLANS, O + WORKS]], ["C", "X", "C", [A + BOTH, O + FOUND]], ["C", "X", "X", [A + PLANS, O + REVIEWS]],
+    ["C", "CX", "", [A + PLANS, O + WORKS]], ["C", "CX", "C", [A + BOTH, O + FOUND]], ["C", "CX", "X", [A + PLANS, O + REVIEWS]],
+    ["X", "X", "", [O + PLANS]], ["X", "X", "X", [O + BOTH]], ["X", "X", "C", [O + PLANS, A + REVIEWS]],
+    ["X", "C", "", [O + PLANS, A + WORKS]], ["X", "C", "X", [O + BOTH, A + FOUND]], ["X", "C", "C", [O + PLANS, A + REVIEWS]],
+    ["X", "CX", "", [O + PLANS, A + WORKS]], ["X", "CX", "X", [O + BOTH, A + FOUND]], ["X", "CX", "C", [O + PLANS, A + REVIEWS]],
+  ])("says who receives what: %s plans, %s works, “%s” reviews", (lead, workers, reviewer, says) => {
+    const on = (c: string) => (c === "C" ? claude : codex);
+    const agreed = (checks: boolean) => agreeWords({ lead: on(lead), workers: [...workers].map(on), reviewer: reviewer ? on(reviewer) : null, checks, place: "copies" });
+    const words = agreed(true);
+    // What a failed check printed goes to whoever did the task, on any AI.
+    expect(words).toContain("If one fails, the end of what it printed goes to the chat that did the task.");
+    expect(agreed(false)).not.toMatch(/checks|printed/);
+    expect(words.match(/[A-Z]\w+ receives [^.]*\./g)).toEqual(says);
+    // New team's rows: a company each, with all of the same.
+    for (const checks of [true, false]) {
+      const { receives, says: seen } = agreeParts({ lead: on(lead), workers: [...workers].map(on), reviewer: reviewer ? on(reviewer) : null, checks, place: "copies" });
+      const all = receives.map((r) => `${r.who} ${r.what}`);
+      expect(receives.map((r) => r.who)).toEqual([...says.map((s) => s.split(" ")[0]), ...(says.length > 1 ? ["Both"] : [])]);
+      expect(all[all.length - 1]).toContain("the team’s messages, what ");
+      expect(all[all.length - 1]).toContain("chats read in the project");
+      says.forEach((s, i) => {
+        for (const [told, short] of [["the goal", "the goal"], ["every task", "every task"], ["changes", "changes"], ["every report", "every report"], ["tasks of its chats", "tasks of its chats"], ["reviewer found", "review found"]]) expect([told, all[i].includes(short)]).toEqual([told, s.includes(told)]);
+        expect(all[i].includes("failed check")).toBe(checks && [...workers].some((w) => (w === "C" ? "Anthropic" : "OpenAI") === receives[i].who));
+      });
+      expect(seen.join(" ").includes("without asking you again")).toBe(checks);
+    }
+    expect(words).toContain(says.length === 1 ? "It also receives what the chats read in the project." : "Each also receives what its chats read in the project.");
+    const sentences = words.split(". ");
+    expect(new Set(sentences).size).toBe(sentences.length);
+  });
+  it("says what a Codex that works in a copy can write, and only then", () => {
+    const words = "Each chat commits its work in its own copy. Codex can commit there without asking, so it can write to the project’s Git data and to every branch Plyloft made here, your cards’ too, but not to your own branches.";
+    const c = { lead: claude, workers: [claude, codex], reviewer: null, checks: false, place: "copies" as const };
+    expect(agreeWords(c)).toContain(words);
+    // On New team too, and never only under Details.
+    const seen = words.split(". ")[1].replace("there", "in its copy");
+    expect(agreeParts(c).says).toContain(seen);
+    for (const other of [{ ...c, place: "project" as const }, { ...c, lead: codex, workers: [claude], reviewer: codex }]) {
+      expect(agreeWords(other)).not.toContain("without asking, so");
+      expect(agreeParts(other).says.join(" ")).not.toContain("without asking, so");
+    }
   });
   it("waits for you when every chat that could go on asks something", () => {
     const team = (lead: Partial<RunSlot> = {}) => [slot("lead", { part: "lead", ...lead }), slot("a"), slot("r", { part: "reviewer" })];
@@ -552,7 +632,7 @@ describe("a size, in place of four numbers", () => {
 });
 
 describe("one task in a word or two", () => {
-  const words = (status: Item["status"] | undefined, a?: RunAfter, extra: Partial<TeamRun> = {}, waits = false) => taskWords(run({ checks: true, ...extra }), "t1", status, a, waits);
+  const words = (status: Item["status"] | undefined, a?: RunAfter, extra: Partial<TeamRun> = {}, waits = false) => taskWords(run({ checks: true, ...extra }), "t1", status, a, waits ? "Waits for you" : null);
   const team = (reviewer: boolean) => [slot("lead", { part: "lead" }), slot("a"), ...(reviewer ? [slot("r", { part: "reviewer" })] : [])];
   it("isn't called cancelled while the team keeps it for a chat that is coming back", () => {
     expect(words("cancelled", after({ stage: "working" })).words).toBe("Up next");
@@ -612,6 +692,11 @@ describe("the sheet", () => {
   const typing = () => waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("What do you want done?")));
   const start = () => screen.getByRole<HTMLButtonElement>("button", { name: "Start team" });
   const question = () => document.querySelector<HTMLElement>("[data-run-question]")?.dataset.runQuestion ?? null;
+  it("keeps what is agreed beside Start, out of what scrolls", async () => {
+    show();
+    const said = await screen.findByText(/^Uses your plan.*OpenAI receives/);
+    expect([said.closest(".ux-sheet-body"), said.closest(".ux-sheet-agree")?.nextElementSibling?.contains(start())]).toEqual([null, true]);
+  });
   it("starts from the goal alone, and says in words who does it and what is agreed", async () => {
     const r = show();
     await screen.findByText(/made from main/);
@@ -662,6 +747,12 @@ describe("the sheet", () => {
     await r.user.click(screen.getByRole("button", { name: "Change the team" }));
     return r;
   };
+  it("still says what the reviewer receives when its AI works too", async () => {
+    const r = await change();
+    const menu = await menuOf(r, /^Chat 2 that does the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "GPT-6-Astra" }));
+    expect(screen.getByText(/Anthropic receives the goal, every task and every report\. OpenAI receives every task and its changes, to review\. Each also/)).toBeTruthy();
+  });
   it("gives each chat its AI, model and effort in one menu, from the cards’ catalog", async () => {
     const r = await change();
     let menu = await menuOf(r, /^Plans the work: Claude, as you set it/);
@@ -683,7 +774,7 @@ describe("the sheet", () => {
     expect(screen.getByText(/^Claude \(Opus 5\.5, high effort\) plans the work, 1 Claude chat and 1 Codex chat \(GPT-6-Astra\) do it and Codex reviews it\./)).toBeTruthy();
     await r.user.click(start());
     expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({
-      lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex,
+      lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex, codexCommits: true,
     }));
   });
   it("leaves the page also where focus answers with a promise", () => {
@@ -851,6 +942,69 @@ describe("the sheet", () => {
     await r.user.click(start());
     expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ checks: false, trials: { Codex: { version: "0.181.0", newer: false } } }));
   });
+  it("reads the versions again at the press, and starts nothing with one it didn’t ask about", async () => {
+    let claudeNow: unknown = OK.Claude;
+    const r = show({ connect_run_tools: () => ({ ...OK, Claude: claudeNow }) });
+    await typing();
+    await r.user.keyboard("Go");
+    const allow = async (version: string) => {
+      claudeNow = { version, state: "trial" };
+      await r.user.click(start());
+      await waitFor(() => expect(question()).toBe("trial"));
+      expect(screen.getByText(new RegExp(`Claude Code ${version} is newer`))).toBeTruthy();
+      expect(start().disabled).toBe(true);
+      expect(r.onStart).not.toHaveBeenCalled();
+      await r.user.click(screen.getByRole("button", { name: "Use it in this team" }));
+    };
+    await allow("2.1.360");
+    // The yes was for that one.
+    await allow("2.1.361");
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ trials: { Claude: { version: "2.1.361", newer: false } } }));
+  });
+  it("starts nothing while a version can’t be read, and the next press can", async () => {
+    let now: unknown = { ...OK, Codex: { version: null, state: "unread" } };
+    const r = show({ connect_run_tools: () => { if (!now) throw "no"; return now; } });
+    await typing();
+    await r.user.keyboard("Go");
+    await r.user.click(start());
+    expect((await screen.findByRole("alert")).textContent).toBe("Plyloft couldn’t read the version of Codex, so the team didn’t start. Try again.");
+    now = null;
+    await r.user.click(start());
+    await screen.findByText(/the version of Claude Code and Codex, so/);
+    expect(r.onStart).not.toHaveBeenCalled();
+    now = OK;
+    await r.user.click(start());
+    await waitFor(() => expect(r.onStart).toHaveBeenCalledTimes(1));
+  });
+  it("says why one that a script starts can’t be in it, before Start", async () => {
+    const Codex = { version: null, state: "launcher" };
+    const r = show({ connect_run_tools: { ...OK, Codex } });
+    await typing();
+    await screen.findByText(/Claude reviews it/);
+    expect(screen.getByText("Codex starts from a script here, so a team can’t use it. Reinstall Codex, then try again.").title).toBe("Plyloft can’t tell which version runs.");
+    expect(question()).toBeNull();
+    r.unmount();
+    show({ connect_run_tools: { Claude: Codex, Codex } });
+    await waitFor(() => expect(question()).toBe("missing"));
+    expect(screen.getByText(/^Claude Code starts from a script here/)).toBeTruthy();
+    expect(start().disabled).toBe(true);
+  });
+  it("starts nothing once its page is gone", async () => {
+    let answer: (v: unknown) => void = () => {};
+    let asked = 0;
+    const r = show({ connect_run_tools: () => (asked++ ? new Promise((done) => { answer = done; }) : OK) });
+    await typing();
+    await r.user.keyboard("Go");
+    await r.user.click(start());
+    await waitFor(() => expect(asked).toBe(2));
+    // What starts is what was there at the press: nothing in it changes now.
+    for (const name of ["Small", "Normal", "Large"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
+    r.unmount();
+    answer(OK);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(r.onStart).not.toHaveBeenCalled();
+  });
   it("works with one of the two AIs", async () => {
     const r = show({ connect_run_tools: { ...OK, Claude: { version: null, state: "missing" } } });
     await typing();
@@ -983,7 +1137,9 @@ describe("after a restart, and at the end", () => {
   });
   it("shows where the work is before the team ends, with the focus on keeping it", async () => {
     const act = vi.fn(async () => true), close = vi.fn();
-    const { user } = renderUi(<EndTeamSheet ws="w" run={run({ slots: [slot("a", { copyId: "c1" })] })} open={2} act={act} onClose={close} onOpenCopies={vi.fn()} />, { fixtures: { copy_list: [copy()] } });
+    const { user } = renderUi(<EndTeamSheet ws="w" run={run({ slots: [slot("a", { copyId: "c1" })] })} name={() => "Worker 1 · ALPHA.md"} open={2} act={act} onClose={close} onOpenCopies={vi.fn()} />, { fixtures: { copy_list: [copy({ name: "Team eeb153 Claude 2" })] } });
+    expect(await screen.findByText("Worker 1 · ALPHA.md")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain("eeb153");
     expect(screen.getByText(/2 open tasks are cancelled\./)).toBeTruthy();
     expect(await screen.findByText("Branch plyloft/copy-search")).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep team" })));

@@ -1,14 +1,23 @@
 import { ptyShellAlone, type ShellEnvInfo } from "../ipc";
 import { closeAllAsks, closeAllQuestion, closeAsks, closeAsksOnlyForDraft, type CloseFacts } from "../lib/tileClose";
 import { useAgents } from "./agentStore";
+import { noteChosen } from "../lib/heldEnter";
+import { afterClose } from "../lib/hiddenFocus";
+import { HEADER, tileOf } from "../lib/tileHeader";
+import { lastInput, lastWasEnter } from "../lib/lastInput";
 import { newTileKindFor, type NewTileKind } from "../lib/newTileKind";
 import { adjacentTile } from "../lib/tileNav";
+import { wallOn } from "../lib/settingsShape";
 import { visibleModalOpen } from "../lib/visibleModal";
 import { confirmSheet } from "./confirmStore";
 import { openCodexTile } from "./openCodexTile";
+import { isWallChatCovered } from "./onScreen";
+import { openProjectWall } from "./projectsPage";
 import { useSettings } from "./settingsStore";
 import { tilesInGridOrder, useTiles, type Tile } from "./tileStore";
 import { effectiveCenterMode, openCenterMode, useUi } from "./uiStore";
+import { besideWallChat, noteWallChat, setWallOpen, takeWallBack, useWallOpen, wallChatOf, wallOpenOf } from "./wallOpen";
+import { chatViewOf, useWallChatView } from "./wallChatView";
 import { useWorkspaces } from "./workspaceStore";
 
 /**
@@ -42,24 +51,43 @@ function trackFocus(): void {
   document.addEventListener(
     "focusin",
     (e) => {
-      const el = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-tile-id]") : null;
+      const el = tileOf(e.target instanceof Element ? e.target : null);
       const id = el?.dataset.tileId;
       const ws = el?.dataset.tileWorkspace;
-      if (id && ws) lastFocused.set(ws, id);
+      if (!id || !ws) return;
+      lastFocused.set(ws, id);
+      noteWallChat(ws, id);
+    },
+    true,
+  );
+  // A press anywhere on a chat in front on the Wall makes it the current one.
+  // On what takes no focus (its header) the keyboard goes in with it.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const at = e.target instanceof Element ? e.target : null;
+      const its = tileOf(at);
+      const { tileId, tileWorkspace } = its?.dataset ?? {};
+      if (!at || !its?.matches(".tile--front") || !tileId || !tileWorkspace || e.button !== 0) return;
+      noteWallChat(tileWorkspace, tileId);
+      if (at.closest(HEADER) && !at.closest("button, a, input, [role], [tabindex]:not(.tile-header, .wall-chat-bar)")) focusTile(tileId);
     },
     true,
   );
 }
 trackFocus();
 
+const tileSelector = (tileId: string) => `[data-tile-id="${CSS.escape(tileId)}"]`;
 function tileElement(tileId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(tileId)}"]`);
+  return document.querySelector<HTMLElement>(tileSelector(tileId));
 }
 
-/** Where the keyboard goes inside a tile: xterm's input, a Codex chat's
+/** Where the keyboard goes inside a tile: the box of a chat drawn over its
+ *  terminal (the Wall), xterm's input, a Codex chat's
  *  composer, else the tile itself. */
 function tileFocusTarget(tileEl: HTMLElement): HTMLElement {
   return (
+    tileEl.querySelector<HTMLElement>(".wall-chat textarea") ??
     tileEl.querySelector<HTMLElement>(".xterm-helper-textarea") ??
     tileEl.querySelector<HTMLElement>("textarea:not([disabled])") ??
     tileEl
@@ -68,7 +96,7 @@ function tileFocusTarget(tileEl: HTMLElement): HTMLElement {
 
 /** Something on screen holds the keyboard, and a focus request waits
  *  behind it: a sheet, the ⌘K palette, an open menu. */
-function keyboardHeld(): boolean {
+export function keyboardHeld(): boolean {
   if (visibleModalOpen()) return true;
   if (document.querySelector(".palette-backdrop")) return true;
   return [...document.querySelectorAll<HTMLElement>('[role="menu"]')].some(
@@ -166,12 +194,34 @@ function focusSoon(find: () => HTMLElement | null): void {
 export const TILE_SHOWN_EVENT = "ply:tile-shown";
 
 /** The keyboard into a tile's terminal (or chat composer). */
-export function focusTile(tileId: string): void {
+export const focusTile = (tileId: string): void => focusIn(tileId, tileFocusTarget);
+
+/** The same, for the chat the person chose: an Enter there sends at once. */
+export function focusChosen(tileId: string): void {
+  noteChosen(tileSelector(tileId));
+  focusTile(tileId);
+}
+
+/** The keyboard in the tile that stays, another one closed (`afterClose`). */
+const focusTileLeft = (tileId: string): void => focusIn(tileId, (el) => {
+  const field = tileFocusTarget(el);
+  const to = afterClose(field);
+  return to === field ? field : quietFocus(to) ?? field;
+});
+
+/** The same, for what isn't always closed with Enter: where it was, if it wasn't. */
+export const focusTileAfter = (tileId: string): void => (lastWasEnter() ? focusTileLeft : focusTile)(tileId);
+
+function focusIn(tileId: string, place: (tile: HTMLElement) => HTMLElement): void {
   window.dispatchEvent(new CustomEvent<string>(TILE_SHOWN_EVENT, { detail: tileId }));
   focusSoon(() => {
     const el = tileElement(tileId);
     if (!el) return null;
-    const target = tileFocusTarget(el);
+    const ws = el.dataset.tileWorkspace;
+    // Back on a Wall whose file lies over the chat: what is typed would go
+    // where nobody sees it.
+    if (ws && onItsWall(ws) && isWallChatCovered(ws, tileId)) return el.closest(".ux-reading-split")?.querySelector<HTMLElement>(":scope > aside") ?? null;
+    const target = place(el);
     if (target === el && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
     return target;
   });
@@ -179,10 +229,7 @@ export function focusTile(tileId: string): void {
 
 /** The tile the keyboard is in now, if it is one of `workspaceId`'s. */
 function tileWithFocus(workspaceId: string): string | null {
-  const el =
-    document.activeElement instanceof Element
-      ? document.activeElement.closest<HTMLElement>("[data-tile-id]")
-      : null;
+  const el = tileOf(document.activeElement);
   return el && el.dataset.tileWorkspace === workspaceId ? (el.dataset.tileId ?? null) : null;
 }
 
@@ -191,9 +238,13 @@ function liveTiles(workspaceId: string): Tile[] {
   return tilesInGridOrder(ws?.tiles ?? [], ws?.gridOrder).filter((t) => !t.pendingClose);
 }
 
-/** The tile the keyboard commands act on: the one with focus, else the
+const onItsWall = (workspaceId: string) => effectiveCenterMode(useUi.getState().centerMode, workspaceId) === "wall";
+
+/** The tile the keyboard commands act on: on the Wall the open chat it is in;
+ *  in Terminals the one with focus, else the
  *  expanded one, else the last one focused, else the first. */
 export function currentTileId(workspaceId: string): string | null {
+  if (onItsWall(workspaceId)) return wallChatOf(workspaceId);
   const tiles = liveTiles(workspaceId);
   if (tiles.length === 0) return null;
   const has = (id: string | null | undefined) => (id && tiles.some((t) => t.id === id) ? id : null);
@@ -212,12 +263,13 @@ export function currentTileId(workspaceId: string): string | null {
  */
 export function focusActivePane(workspaceId: string): void {
   const mode = effectiveCenterMode(useUi.getState().centerMode, workspaceId);
-  if (mode === "terminals") {
+  if (mode === "terminals" || mode === "wall") {
     const id = currentTileId(workspaceId);
     if (id) {
       focusTile(id);
       return;
     }
+    if (mode === "wall") return focusWallItem(workspaceId, null);
   }
   focusSoon(() => {
     if (useWorkspaces.getState().activeId !== workspaceId) return null;
@@ -234,6 +286,90 @@ export function focusActivePane(workspaceId: string): void {
   });
 }
 
+/** The keyboard as a project's Wall opens from Projects: its Map's tab where it
+ *  opens on that, else its first tile, else the box, once what was written in it is read, else the page. */
+export function focusWallStart(workspaceId: string): void {
+  let waits = 120;
+  focusSoon(() => {
+    const page = document.querySelector<HTMLElement>(".center-mode-wall");
+    if (!page || useWorkspaces.getState().activeId !== workspaceId) return null;
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && now !== document.body && now !== page && !now.matches(".wall-act")) return now;
+    if (onMap(page)) return mapPlace(page);
+    // The bar's buttons come before the tiles in the page.
+    const tile = page.querySelector<HTMLElement>(".wall-tile-open");
+    if (tile) return tile;
+    const box = page.querySelector<HTMLTextAreaElement>(".wall-box-text");
+    if (box && !box.disabled) return box;
+    if (!wallOpenOf(workspaceId).length && waits-- > 0) return null;
+    page.setAttribute("tabindex", "-1");
+    return page.querySelector<HTMLElement>(".wall-act:not(:disabled)") ?? page;
+  });
+}
+
+/** The keyboard in the box of a project just made or opened (`openFolder`), once the box is read:
+ *  the next thing to do there is write. Not where chats are, nor from a field the person is in. */
+export function focusWallBox(workspaceId: string): void {
+  focusSoon(() => {
+    const page = document.querySelector<HTMLElement>(".center-mode-wall");
+    if (!page || useWorkspaces.getState().activeId !== workspaceId || wallOpenOf(workspaceId).length || onMap(page)) return null;
+    if (page.querySelector(".wall-tile-open")) return null;
+    const box = page.querySelector<HTMLTextAreaElement>(".wall-box-text");
+    const now = document.activeElement;
+    return !box || box.disabled || (isEditable(now) && now !== box) ? null : box;
+  });
+}
+
+/** The keyboard on a tile of the Wall: the one of `item` (its `viewKey`), else
+ *  the first, else the box, else the page. On its Map, the Map's tab. */
+export function focusWallItem(workspaceId: string, item: string | null): void {
+  focusSoon(() => {
+    const page = document.querySelector<HTMLElement>(".center-mode-wall");
+    if (!page || useWorkspaces.getState().activeId !== workspaceId || wallOpenOf(workspaceId).length) return null;
+    if (onMap(page)) return mapPlace(page);
+    const its = item ? page.querySelector<HTMLElement>(`[data-wall-item="${CSS.escape(item)}"] .wall-tile-open`) : null;
+    const target = its ?? page.querySelector<HTMLElement>(".wall-tile-open") ?? page.querySelector<HTMLElement>(".wall-page:not([hidden]) .wall-box-text:not(:disabled)") ?? page;
+    if (target === page) page.setAttribute("tabindex", "-1");
+    else target.scrollIntoView?.({ block: "nearest" });
+    return target;
+  });
+}
+
+/** Put there after a press of the mouse, the keyboard draws no ring: that is
+ *  for who got there with the keys (WebKit shows it whoever moves it). */
+function quietFocus(el: HTMLElement | null): HTMLElement | null {
+  if (!el || lastInput() !== "mouse" || document.activeElement === el) return el;
+  const loud = () => {
+    delete el.dataset.byMouse;
+    el.removeEventListener("blur", loud);
+    window.removeEventListener("keydown", loud, true);
+  };
+  el.dataset.byMouse = "";
+  el.addEventListener("blur", loud);
+  // Also where the keyboard never got to it.
+  window.addEventListener("keydown", loud, true);
+  return el;
+}
+
+/** The Map is in the place of the tiles: they are there, out of sight, and
+ *  take no keyboard. */
+const onMap = (page: HTMLElement) => page.querySelector(".wall-map-place:not([hidden])") !== null;
+/** Its tab, else the page opened from it, else the new team being written. */
+const mapPlace = (page: HTMLElement) => quietFocus(mapTab() ?? page.querySelector<HTMLElement>(".wall-map-page:not([hidden]), [data-new-team-goal]"));
+const mapTab = () => document.querySelector<HTMLElement>('.center-mode-wall .wall-page-bar [role="tab"][aria-selected="true"]');
+/** The keyboard on the Map's tab, or on the page in its place, once its team's
+ *  tile has opened it: no button of the team's takes the same press. */
+export function focusWallMap(workspaceId: string): void {
+  focusSoon(() => {
+    if (useWorkspaces.getState().activeId !== workspaceId) return null;
+    const page = document.querySelector<HTMLElement>(".center-mode-wall .wall-map-page:not([hidden])");
+    // On what the page was opened for, it stays there.
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && at !== page && page?.contains(at)) return at;
+    return quietFocus(mapTab() ?? page);
+  });
+}
+
 // ── Open and show ────────────────────────────────────────────────────────
 
 function showTerminals(workspaceId: string): void {
@@ -242,20 +378,79 @@ function showTerminals(workspaceId: string): void {
   openCenterMode(workspaceId, "terminals");
 }
 
+/** With the Wall on, a chat opens there from every page (Inbox, History, a
+ *  card) but Terminals itself. Left on for a project, it is its place still. */
+function goesToWall(workspaceId: string): boolean {
+  const { activeId } = useWorkspaces.getState();
+  if (onItsWall(workspaceId) || (activeId && onItsWall(activeId))) return true;
+  const { centerMode } = useUi.getState();
+  return wallOn(useSettings.getState().settings) && !(activeId && effectiveCenterMode(centerMode, activeId) === "terminals");
+}
+
+function openOnWall(workspaceId: string, tileId: string): boolean {
+  const { activeId, setActive } = useWorkspaces.getState();
+  if (!goesToWall(workspaceId)) return false;
+  if (activeId !== workspaceId) void setActive(workspaceId);
+  openCenterMode(workspaceId, "wall");
+  setWallOpen(workspaceId, tileId);
+  focusChosen(tileId);
+  return true;
+}
+
+/** The tile that has this question of Claude's, with the keyboard in it: the
+ *  person answers there, and its chat isn't opened. False away from the Wall. */
+export function showWallQuestion(workspaceId: string, question: string): boolean {
+  const { activeId, setActive } = useWorkspaces.getState();
+  if (!goesToWall(workspaceId)) return false;
+  if (activeId !== workspaceId) void setActive(workspaceId);
+  openCenterMode(workspaceId, "wall");
+  setWallOpen(workspaceId, null);
+  // After the page's own: a chat that closes gives the keyboard to its tile.
+  requestAnimationFrame(() =>
+    focusSoon(() => {
+      if (useWorkspaces.getState().activeId !== workspaceId || wallOpenOf(workspaceId).length) return null;
+      const its = document.querySelector<HTMLElement>(`.center-mode-wall [data-wall-question="${CSS.escape(question)}"]`);
+      its?.scrollIntoView?.({ block: "center" });
+      return its;
+    }),
+  );
+  return true;
+}
+
+/** The Wall again, its chats where they were; the page puts the keyboard on
+ *  the chat's tile. `only`: that one goes back, and the others stay. */
+export function backToWall(workspaceId: string, only?: string): void {
+  if (!only) return setWallOpen(workspaceId, null);
+  takeWallBack(workspaceId, only);
+  const next = wallChatOf(workspaceId);
+  if (next) focusTileLeft(next);
+}
+
 /**
  * Show a tile on Terminals with the keyboard in it: a sidebar row, an Inbox
  * row, Resume… on a conversation a tile already runs, a notification.
  * `expand` (the default) gives it the whole grid, as those always did.
+ * A chat that holds a message it didn't get opens on its Wall, from anywhere:
+ * its text and its Send are only there.
  */
 export function showTile(workspaceId: string, tileId: string, how: { expand?: boolean } = {}): void {
+  if (chatViewOf(useWallChatView.getState(), tileId).missed && wallOn(useSettings.getState().settings)) openProjectWall(workspaceId);
+  if (openOnWall(workspaceId, tileId)) return;
   showTerminals(workspaceId);
   if (how.expand ?? true) useTiles.getState().setExpanded(workspaceId, tileId);
-  focusTile(tileId);
+  focusChosen(tileId);
+}
+
+/** One opened from a card's simple page, which is the Wall's: large on it. */
+export function openTileHere({ workspaceId, id }: Pick<Tile, "workspaceId" | "id">): void {
+  openCenterMode(workspaceId, "wall");
+  setWallOpen(workspaceId, id);
+  focusChosen(id);
 }
 
 /** A tile a member's action just opened: Terminals, with the keyboard in it. */
 export function showNewTile(tile: Tile | null | undefined): void {
-  if (!tile) return;
+  if (!tile || openOnWall(tile.workspaceId, tile.id)) return;
   showTerminals(tile.workspaceId);
   focusTile(tile.id);
 }
@@ -296,6 +491,10 @@ export function openDefaultTile(workspaceId: string, cwd: string, env: ShellEnvI
 /** ⌘⇧] / ⌘⇧[: the next or previous tile. With one expanded, the next one
  *  takes the grid instead. */
 export function focusAdjacentTile(workspaceId: string, dir: 1 | -1): boolean {
+  if (onItsWall(workspaceId)) {
+    const beside = besideWallChat(workspaceId, dir);
+    return beside !== null && openOnWall(workspaceId, beside);
+  }
   const tiles = liveTiles(workspaceId);
   const next = adjacentTile(
     tiles.map((t) => t.id),
@@ -313,6 +512,11 @@ export function focusAdjacentTile(workspaceId: string, dir: 1 | -1): boolean {
 /** ⌘⇧Enter and the tile's own button: expand the tile, or give the grid
  *  back; the keyboard stays in it. */
 export function toggleExpandTile(workspaceId: string, tileId: string): void {
+  if (onItsWall(workspaceId)) {
+    if (wallOpenOf(workspaceId).includes(tileId)) backToWall(workspaceId, tileId);
+    else openOnWall(workspaceId, tileId);
+    return;
+  }
   const expanded = useTiles.getState().byWorkspace[workspaceId]?.expandedTileId === tileId;
   useTiles.getState().setExpanded(workspaceId, expanded ? null : tileId);
   focusTile(tileId);
@@ -358,10 +562,31 @@ export function onTileCloseRequest(listener: CloseListener): () => void {
   return () => closeListeners.delete(listener);
 }
 
+/** The question before a close is drawn in the tile: one put aside on the Wall
+ *  comes to the front first. The question takes the keyboard. */
+export function showToAsk(workspaceId: string, tileId: string): void {
+  if (!onItsWall(workspaceId) || (wallOpenOf(workspaceId).includes(tileId) && !isWallChatCovered(workspaceId, tileId))) return;
+  if (useWorkspaces.getState().activeId !== workspaceId) void useWorkspaces.getState().setActive(workspaceId);
+  setWallOpen(workspaceId, tileId);
+}
+
 /** 1.174.0 E1: close one tile through its own close path (it asks only
  *  when something would be lost) — the toast after a Same folder copy. */
 export function requestCloseTile(tileId: string): void {
   for (const l of closeListeners) l(tileId);
+}
+
+/** Whether a chat is on screen for the tile keys: Terminals, or a chat open on
+ *  the Wall. There ⌘⇧Enter also opens the tile the keyboard is on. */
+export function chatsOnScreen(workspaceId: string): boolean {
+  const mode = effectiveCenterMode(useUi.getState().centerMode, workspaceId);
+  return mode === "terminals" || (mode === "wall" && (wallOpenOf(workspaceId).length > 0 || focusedWallItem() !== null));
+}
+const focusedWallItem = () => document.activeElement?.closest<HTMLElement>("[data-wall-item]")?.querySelector<HTMLElement>(".wall-tile-open") ?? null;
+export function toggleExpandCurrentTile(workspaceId: string): void {
+  const current = currentTileId(workspaceId);
+  if (current) toggleExpandTile(workspaceId, current);
+  else if (onItsWall(workspaceId)) focusedWallItem()?.click();
 }
 
 /** ⌘⇧W: close the current tile, through its own close path. The tile
@@ -378,6 +603,11 @@ export function requestCloseCurrentTile(workspaceId: string): boolean {
  *  ⌘⇧] or ⌘⇧W right after acts on it; from the keyboard it also gets the
  *  keyboard. */
 export function handOverFrom(workspaceId: string, tileId: string, how: { focus: boolean }): void {
+  // On the Wall: another open chat, or the Wall comes back (`wallOpen.ts`).
+  if (onItsWall(workspaceId)) {
+    if (how.focus || wallChatOf(workspaceId) === tileId) backToWall(workspaceId, tileId);
+    return;
+  }
   // A click on another tile's × leaves the current one where it is.
   if (!how.focus && lastFocused.get(workspaceId) !== tileId) return;
   const ids = liveTiles(workspaceId).map((t) => t.id);
@@ -387,7 +617,7 @@ export function handOverFrom(workspaceId: string, tileId: string, how: { focus: 
     return;
   }
   lastFocused.set(workspaceId, next);
-  if (how.focus) focusTile(next);
+  if (how.focus) focusTileLeft(next);
 }
 
 /** For tests: the tile the keyboard commands would act on next. */
@@ -449,3 +679,13 @@ export function useDefaultNewTileKind(env: ShellEnvInfo | null | undefined): New
     { claude: Boolean(env?.claudePath), codex: Boolean(env?.codexPath) },
   );
 }
+
+/** A chat that was closed isn't open on the Wall. Here, not in `wallOpen`, which
+ *  `uiStore` reads: `tileStore` comes after both. */
+useTiles.subscribe(({ byWorkspace }, prev) => {
+  if (byWorkspace === prev.byWorkspace) return;
+  for (const [ws, open] of Object.entries(useWallOpen.getState().open)) {
+    if (byWorkspace[ws] === prev.byWorkspace[ws]) continue;
+    for (const id of open) if (!byWorkspace[ws]?.tiles.some((t) => t.id === id)) takeWallBack(ws, id);
+  }
+});

@@ -1,11 +1,10 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CBtn,
   Group,
   Page,
   PageHeader,
   Row,
-  RowValue,
   Section,
   Select,
   StatusLine,
@@ -13,6 +12,7 @@ import {
   Toggle,
   TypeOrChoose,
   type SelectOption,
+  RowSays,
 } from "../ux";
 import {
   FLOW_PART,
@@ -51,7 +51,7 @@ import { useSettings } from "../../store/settingsStore";
  * flow is up, if any: that part is drawn as the whole page and the others step
  * aside, because a flow is a focused surface (PATTERNS.md §6).
  */
-const PartContext = createContext<{ flow: PartId | null } | null>(null);
+const PartContext = createContext<{ flow: PartId | null; bare?: boolean } | null>(null);
 
 export function SettingsPage({
   entry,
@@ -81,6 +81,7 @@ export function SettingsPage({
   children: ReactNode;
 }) {
   const part = useContext(PartContext);
+  untitled = untitled || part?.bare === true;
   const words = pageWords(entry);
   // Nothing to say, no status area: an empty one would still take the 16 px
   // the sheet puts under the lede.
@@ -149,6 +150,13 @@ export function PartsOf({ entry, children }: { entry: EntryId; children: ReactNo
   return <PartContext.Provider value={{ flow }}>{children}</PartContext.Provider>;
 }
 
+/** Card 6.4: a page's rows inside a page of the Wall's Settings, which has the
+ *  title. What is true now stays over them. */
+export function RowsOf({ flow = null, children }: { flow?: PartId | null; children: ReactNode }) {
+  const value = useMemo(() => ({ flow, bare: true }), [flow]);
+  return <PartContext.Provider value={value}>{children}</PartContext.Provider>;
+}
+
 /**
  * UX-9.3: one entry's page made of the parts C9 merged into it, each a
  * `SettingsPage` of its own drawn under its own heading. The element tree is
@@ -195,6 +203,8 @@ export function ResetThisPage({
   hint: string;
 }) {
   const [busy, setBusy] = useState(false);
+  // The Wall's Settings has one place for this (Advanced › Put things back).
+  if (useContext(PartContext)?.bare) return null;
   return (
     <Section title="Start again" scope="this-mac">
       <Group>
@@ -285,15 +295,6 @@ export function correctionAfterSave(field: MacField, typed: string, boxNow: stri
   return now;
 }
 
-/** 1.176.2: the plain line under a field that refused what was typed. */
-function RefusalLine({ children }: { children: ReactNode }) {
-  return (
-    <RowValue>
-      <span role="alert">{children}</span>
-    </RowValue>
-  );
-}
-
 /**
  * A field you type in. It commits on blur and on Enter, never per keystroke:
  * a per-keystroke save would write `5` on the way to `5000` and put five
@@ -303,11 +304,19 @@ function RefusalLine({ children }: { children: ReactNode }) {
  * afterwards — so a value the field corrected (a scrollback below its floor)
  * is shown as it was really stored.
  */
-export function TextRow({
+export function TextRow({ label, hint, ...box }: Omit<Parameters<typeof TextBox>[0], "name"> & { label: string; hint: ReactNode }) {
+  return (
+    <Row kind="text" label={label} hint={hint}>
+      <TextBox {...box} />
+    </Row>
+  );
+}
+
+/** {@link TextRow}'s field, for a row that holds two. */
+export function TextBox({
   mac,
   field,
-  label,
-  hint,
+  name,
   placeholder,
   mono = false,
   wide = false,
@@ -316,8 +325,8 @@ export function TextRow({
 }: {
   mac: MacSettings;
   field: MacField;
-  label: string;
-  hint: ReactNode;
+  /** Its own name, where the row's is over two fields. */
+  name?: string;
   placeholder?: string;
   mono?: boolean;
   wide?: boolean;
@@ -346,9 +355,10 @@ export function TextRow({
     }
   }
   return (
-    <Row kind="text" label={label} hint={hint}>
+    <>
       <TextField
         value={draft}
+        label={name}
         placeholder={placeholder}
         mono={mono}
         wide={wide}
@@ -394,9 +404,9 @@ export function TextRow({
               }
         }
       />
-      {refusal && <RefusalLine>{refusal}</RefusalLine>}
+      <RowSays text={refusal} warn alert />
       {after}
-    </Row>
+    </>
   );
 }
 
@@ -491,7 +501,7 @@ export function ChooseField({
       label={label}
       placeholder={placeholder}
     />
-    {refusal && <RefusalLine>{refusal}</RefusalLine>}
+    <RowSays text={refusal} warn alert />
     </>
   );
 }

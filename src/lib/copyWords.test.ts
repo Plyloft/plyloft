@@ -89,10 +89,15 @@ assert.equal(prSheetTitle("inbox-empty-state"), "Open a pull request for inbox-e
 assert.equal(prSheetLede(3, "main"), "Plyloft saves the 3 changed files, sends this copy to GitHub and opens a pull request for main.");
 assert.equal(prSheetLede(1, "staging"), "Plyloft saves the changed file, sends this copy to GitHub and opens a pull request for staging.");
 
-// Throw away asks only for saved changes that exist nowhere else.
-assert.equal(throwAwayAsk(0), null);
-assert.equal(throwAwayAsk(1)?.body.startsWith("1 saved change will be deleted with the copy after 7 days in the Trash."), true);
-assert.equal(throwAwayAsk(3)?.body.startsWith("3 saved changes will be deleted with the copy after 7 days in the Trash."), true);
+// Throw away asks only for work that exists nowhere else.
+assert.equal(throwAwayAsk({ saved: 0, unsaved: 0 }), null);
+assert.equal(throwAwayAsk({ saved: 1, unsaved: 0 })?.body, "It has 1 saved change. You can bring it back for 7 days.");
+assert.equal(throwAwayAsk({ saved: 3, unsaved: 0 })?.body, "It has 3 saved changes. You can bring it back for 7 days.");
+assert.equal(throwAwayAsk({ saved: 0, unsaved: 1 })?.body, "It has 1 changed file. You can bring it back for 7 days.");
+assert.equal(throwAwayAsk({ saved: 1, unsaved: 4 })?.body, "It has 4 changed files and 1 saved change. You can bring it back for 7 days.");
+// Not known is never "nothing to lose".
+assert.match(throwAwayAsk({ saved: 0, unsaved: null })!.body, /^Plyloft can’t read what changed in it\. You can bring it back/);
+assert.match(throwAwayAsk({ saved: 2, unsaved: null })!.body, /^It has 2 saved changes\. Plyloft can’t read what else changed in it\. You can/);
 
 // Make it a card (walk fix b): the words say where the Board puts it.
 // 1.174.0 C4 (P17): the brief is empty, so the toast says to write it.

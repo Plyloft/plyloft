@@ -17,7 +17,7 @@ export function fixRoundSecondary(card: KanbanCard, rule: string): SecondaryActi
     return { label: DONT_CHECK_LABEL, title: DONT_CHECK_TITLE, onAction: () => dontCheckThisRound(card.id) };
   }
   if (rule === "finishing" && facts.checking && useBuilder.getState().selfCheck[card.id]) {
-    return { label: STOP_CHECK_LABEL, title: STOP_CHECK_TITLE, onAction: () => void stopCheckByItself(card.id) };
+    return { label: STOP_CHECK_LABEL, title: STOP_CHECK_TITLE, stops: true, onAction: () => void stopCheckByItself(card.id) };
   }
   return undefined;
 }

@@ -7,12 +7,17 @@
  *
  * In the window, because only the window reads a Builder's terminal. It never
  * answers a question, ships or merges. A start that is refused or would ask
- * something pauses the line. After a restart the line is paused, and what was
+ * something pauses the line; a card whose own account can't be used needs the
+ * person, and the line goes on. After a restart the line is paused, and what was
  * half way waits for the person: the rounds of a card live in memory.
  */
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { KanbanCard } from "../ipc";
+import { cardPick } from "../lib/cardAccounts";
+import { effectiveBuilderVendor } from "../lib/cardPage";
+import { accountTrouble } from "../lib/connectAccounts";
+import { useClaudeAccounts } from "./claudeAccountsStore";
 import { FIRST_FINISH_SETTLE_MS, FIRST_NOTHING_MS, lineOn, nextToStart, standing, type CardNow } from "../lib/cardRun";
 import { connectControl, type CardRun, type CardStep, type ConnectState, type RunAction } from "../lib/connectIpc";
 import { everyBeat } from "../lib/connectTick";
@@ -37,8 +42,10 @@ type CardRunState = {
   lines: Record<string, Line | undefined>;
   /** The card that made the line pause as it started. */
   stoppedAt: Record<string, string | undefined>;
+  /** The project whose Wall opens its notices by itself: pressed elsewhere. */
+  asked: string | null;
 };
-export const useCardRun = create<CardRunState>(() => ({ lines: {}, stoppedAt: {} }));
+export const useCardRun = create<CardRunState>(() => ({ lines: {}, stoppedAt: {}, asked: null }));
 
 const first = new Map<string, First>();
 const still = new Map<string, number>();
@@ -52,11 +59,15 @@ function forgetCard(id: string) {
   still.delete(id);
 }
 
+/** The version at which a project's line was found gone: what was read before
+ *  it doesn't bring it back. */
+const goneAt = new Map<string, number>();
+
 /** What the backend says of a project's line, from whoever read it. */
 export function noteLine(ws: string, state: Pick<ConnectState, "cardRun" | "version"> | null | undefined): void {
   if (!state) return;
   const was = useCardRun.getState().lines[ws];
-  if (was && state.version < was.version) return;
+  if (state.version < (was?.version ?? goneAt.get(ws) ?? 0)) return;
   if (!was && !state.cardRun) return;
   const run = state.cardRun ?? null;
   if (was && run && JSON.stringify(was.run) === JSON.stringify(run)) {
@@ -67,7 +78,10 @@ export function noteLine(ws: string, state: Pick<ConnectState, "cardRun" | "vers
   useCardRun.setState((s) => {
     const lines = { ...s.lines };
     if (run) lines[ws] = { run, version: state.version };
-    else delete lines[ws];
+    else {
+      delete lines[ws];
+      goneAt.set(ws, state.version);
+    }
     return { lines, stoppedAt: run && run.why ? s.stoppedAt : { ...s.stoppedAt, [ws]: undefined } };
   });
   follow();
@@ -133,6 +147,17 @@ const finishing = (id: string) => {
   return Boolean(b.selfCheck[id] || b.doneBusy[id]);
 };
 
+/** The account chosen for this card's Builder was removed or isn't signed in.
+ *  Only this card waits for that: the ones after it may run on others. */
+async function waitsForAccount(card: KanbanCard | undefined): Promise<boolean> {
+  if (!card) return false;
+  const vendor = effectiveBuilderVendor(useBuilder.getState().vendorPref[card.id], card, useSettings.getState().settings.behavior.builderVendor);
+  const pick = cardPick(card, vendor, "builder");
+  if (!pick.account) return false;
+  await useClaudeAccounts.getState().refresh();
+  return accountTrouble(useClaudeAccounts.getState().rows, new Map(), pick, "the Builder", null) !== null;
+}
+
 async function startOne(ws: string, id: string): Promise<void> {
   starting.set(ws, id);
   try {
@@ -141,6 +166,12 @@ async function startOne(ws: string, id: string): Promise<void> {
     const line = useCardRun.getState().lines[ws]?.run;
     if (!line || !lineOn(line, Date.now())) {
       await step(ws, id, "waiting");
+      return;
+    }
+    // Before the start, which would claim its issue; and not the press's one
+    // chance to ask, which goes to the next card.
+    if (!boardCard(ws, id)?.builder?.ptyId && (await waitsForAccount(boardCard(ws, id)))) {
+      await step(ws, id, "needsYou");
       return;
     }
     const asks = mayAsk.delete(ws);
@@ -159,6 +190,11 @@ async function startOne(ws: string, id: string): Promise<void> {
     forgetCard(id);
     if (outcome === "started" || boardCard(ws, id)?.builder?.ptyId) {
       await step(ws, id, "working");
+      return;
+    }
+    // Signed out while it was starting.
+    if (await waitsForAccount(boardCard(ws, id))) {
+      await step(ws, id, "needsYou");
       return;
     }
     // A card that is gone can't be tried again.
@@ -313,10 +349,17 @@ export function useNoteLine(ws: string, state: ConnectState): void {
   useEffect(() => noteLine(ws, state), [ws, state]);
 }
 
+/** The project was put away: back, its versions begin again. */
+export function restartVersions(ws: string): void {
+  goneAt.delete(ws);
+  const line = useCardRun.getState().lines[ws];
+  if (line) line.version = 0;
+}
+
 /** Tests only. */
 export function resetCardRunForTests(): void {
-  for (const m of [first, still, starting]) m.clear();
+  for (const m of [first, still, starting, goneAt]) m.clear();
   for (const s of [reading, mayAsk]) s.clear();
   setFollowed(new Set());
-  useCardRun.setState({ lines: {}, stoppedAt: {} });
+  useCardRun.setState({ lines: {}, stoppedAt: {}, asked: null });
 }

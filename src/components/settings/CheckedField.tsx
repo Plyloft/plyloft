@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Callout, CBtn } from "../ux";
 import { confirmChoice } from "../../store/confirmStore";
+import { useSteady } from "../../hooks/useSteady";
+import { focusIsNowhere } from "../../lib/hiddenFocus";
 import { noteRowInUse } from "../../lib/rowInUse";
 import {
   checkDecision,
   checkLine,
+  checkLineWarns,
   checkNotice,
   savedAsLine,
   settingCheck,
@@ -123,6 +126,16 @@ export function useNoticeFocus(inputId: string, showing: boolean, raised = false
   return noticeId;
 }
 
+/** After a press on a field's notice or on its question: the button pressed
+ *  goes away, and the field has the keyboard again. Who went on to another
+ *  control meanwhile keeps it. */
+export function focusAfterPress(inputId: string, noticeId: string): void {
+  window.setTimeout(() => {
+    const inNotice = document.getElementById(noticeId)?.contains(document.activeElement);
+    if (inNotice || focusIsNowhere()) document.getElementById(inputId)?.focus();
+  }, 0);
+}
+
 const CHECK_FAILED = "Plyloft couldn't check this. Save it again in a moment.";
 
 /**
@@ -136,7 +149,8 @@ const CHECK_FAILED = "Plyloft couldn't check this. Save it again in a moment.";
  *   corrections under the field, when it certainly can't work.
  * - The saved value is read too; when it can't work as written the notice
  *   says so and offers its corrections. Nothing changes without a press.
- * - A press that saves leaves the focus on the field.
+ * - A press on the notice leaves the focus on the field. A save by leaving the
+ *   field doesn't touch it.
  */
 export function useCheckedField({
   kind,
@@ -158,7 +172,7 @@ export function useCheckedField({
     setDraft(committed);
   }
   const inputId = useId();
-  const focusField = () => window.setTimeout(() => document.getElementById(inputId)?.focus(), 0);
+  const focusField = () => focusAfterPress(inputId, noticeId);
   const [saved, setSaved] = useState<Reading | null>(null);
   const [pending, setPending] = useState<Reading | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -192,14 +206,15 @@ export function useCheckedField({
     };
   }, [kind, committed, project, keepsTilde]);
 
-  const store = async (value: string, typed: string = value) => {
+  /** `pressed`: with a button of the notice or of the question. */
+  const store = async (value: string, typed: string = value, pressed = true) => {
     noteRowInUse(inputId);
     turn.current++;
     waiting.current = null;
     setPending(null);
     setSavedAs(null);
     const ok = await commit(value);
-    focusField();
+    if (pressed) focusField();
     if (ok) {
       seen.current = value;
       setDraft(value);
@@ -243,7 +258,7 @@ export function useCheckedField({
       return;
     }
     if (!typed.trim()) {
-      await store("");
+      await store("", "", false);
       return;
     }
     if (typed === waiting.current) return;
@@ -255,7 +270,7 @@ export function useCheckedField({
       if (my !== turn.current) return;
       const decision = checkDecision(r);
       if (decision.kind === "save") {
-        await store(decision.value, typed);
+        await store(decision.value, typed, false);
         return;
       }
       waiting.current = typed;
@@ -294,7 +309,9 @@ export function useCheckedField({
     }
   }
 
-  const notice = pending ? checkNotice(pending, true) : saved ? checkNotice(saved, false) : null;
+  // Leaving the field raises it or takes it away: the row under it stays where
+  // the mouse is pressing.
+  const notice = useSteady(pending ? checkNotice(pending, true) : saved ? checkNotice(saved, false) : null);
   const noticeId = useNoticeFocus(inputId, notice !== null, pending !== null || savedNow);
   const line = failed ?? (pending ? null : savedAs) ?? (saved && !pending && !notice ? checkLine(saved) : null);
   return {
@@ -306,6 +323,9 @@ export function useCheckedField({
     onCancel: draft === committed && !pending ? undefined : keep,
     /** The plain line under the field, or null. */
     line,
+    /** The line says something is wrong. */
+    warns: line !== null && (failed !== null || (savedAs === null && checkLineWarns(saved))),
+    hasNotice: notice !== null,
     /** The notice under the field, or null. */
     notice: notice ? <CheckNotice id={noticeId} notice={notice} onPress={press} /> : null,
   };
@@ -354,6 +374,8 @@ export function useCommandLine(
     /** Read `next`, the value just saved. */
     read: (next: string) => setValue(next),
     line: reading ? checkLine(reading) : null,
+    /** The line says something is wrong. */
+    warns: checkLineWarns(reading),
     reading,
   };
 }

@@ -9,6 +9,7 @@
 //! `git` read, or answers the Builder: the window starts Finish and check
 //! through the same path as the person's press.
 
+use crate::copy_git::GitArgs as _;
 use tauri::State;
 
 use crate::kanban::{KanbanCard, KanbanStore};
@@ -98,8 +99,8 @@ fn changed_since(card: &KanbanCard, last: &str) -> Option<bool> {
 }
 
 fn git(cwd: &std::path::Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::platform::git_command();
-    cmd.current_dir(cwd).args(args);
+    let mut cmd = crate::platform::git_command(cwd);
+    cmd.git_args(args);
     crate::worktrees::run_bounded(&mut cmd, "fix round: git", std::time::Duration::from_secs(10)).ok()
 }
 

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -20,6 +21,7 @@ import {
   isNeverText,
   OPEN_IN_CODE,
   READ_ONLY_NOTE,
+  READING_DEFAULT_SHARE,
   READING_GRID_MIN,
   READING_GRIP_WIDTH,
   READING_KEY_STEP,
@@ -31,8 +33,14 @@ import {
 } from "../lib/readingPanel";
 import { useSettings } from "../store/settingsStore";
 import { saveReadingPanelWidth, useUi, type ReadingTarget } from "../store/uiStore";
+import { keyboardInCodeBeside, keyboardInPanel, useWallPanel } from "../store/chatFiles";
+import { keyboardHeld } from "../store/tileActions";
+import { useWallOpen } from "../store/wallOpen";
+import { isUnder } from "../lib/wallPlace";
 import { openFileAtLine } from "./terminalLinkProvider";
 import { MarkdownText } from "./MarkdownText";
+import { ChatFiles } from "./chatFiles/ChatFiles";
+import { ChatChangesPanel } from "./chatChanges/ChatChangesPanel";
 import { CBtn, CIcon } from "./ui/primitives";
 import { useEscapeFirst } from "./ux/useEscapeFirst";
 
@@ -49,13 +57,20 @@ import { useEscapeFirst } from "./ux/useEscapeFirst";
 export function ReadingSplit({
   workspaceId,
   cwd,
+  chats = null,
+  front = null,
   children,
 }: {
   workspaceId: string;
   cwd: string;
+  /** The chats in front on the Wall; null: Terminals' own grid. */
+  chats?: readonly string[] | null;
+  /** The one the keyboard is in. */
+  front?: string | null;
   children: ReactNode;
 }) {
-  const target = useUi((s) => s.readingPanel[workspaceId] ?? null);
+  const { target, place } = useWallPanel(workspaceId, chats, front);
+  const least = useWallOpen((s) => s.least);
   const saved = useSettings((s) => readingPanelWidthOf(s.settings.windows));
   const rowRef = useRef<HTMLDivElement | null>(null);
   const [area, setArea] = useState(0);
@@ -81,10 +96,31 @@ export function ReadingSplit({
   // While dragging, the width is local; it is remembered on release.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
-  const layout = readingLayout(area, saved);
+  // On the Wall the list beside makes room for it (`sideWithPanel`).
+  const layout = place ?? readingLayout(area, saved);
   const whole = layout.kind === "whole";
+  const beside = layout.kind === "beside";
+  const changesOf = target?.changesOf;
+  // Over the whole area, or over the one the person goes to, it doesn't cover
+  // the next one. What changed since a chat began never stands beside another.
+  const under = whole || isUnder(chats, place, front);
+  const lastFront = useRef(front);
+  useLayoutEffect(() => {
+    if (!front || front === lastFront.current) return;
+    lastFront.current = front;
+    if (under || (changesOf && changesOf !== front)) useUi.getState().closeReadingPanel(workspaceId);
+  }, [front, under, changesOf, workspaceId]);
+  // Over the chat it takes the keyboard: what the person types would go where
+  // they can't see. To the panel, never to a file's text.
+  const covers = place?.kind === "whole";
+  const nonce = target?.nonce;
+  useLayoutEffect(() => {
+    if (covers && !keyboardHeld() && !keyboardInPanel() && !keyboardInCodeBeside()) rowRef.current?.querySelector<HTMLElement>(":scope > aside")?.focus();
+  }, [covers, nonce]);
   const room = area > 0 ? area : READING_UNMEASURED;
-  const width = layout.kind === "beside" ? clampReadingWidth(dragWidth ?? layout.width, room) : 0;
+  const tiles = place ? least : READING_GRID_MIN;
+  const clamp = (w: number) => clampReadingWidth(w, room, tiles);
+  const width = beside ? clamp(dragWidth ?? saved ?? room * (place ? 0.5 : READING_DEFAULT_SHARE)) : 0;
   const widthRef = useRef(width);
   widthRef.current = width;
 
@@ -98,7 +134,7 @@ export function ReadingSplit({
     const d = drag.current;
     if (!d) return;
     // The grip is the panel's left edge: moving it left widens the panel.
-    setDragWidth(clampReadingWidth(d.w - (e.clientX - d.x), room));
+    setDragWidth(clamp(d.w - (e.clientX - d.x)));
   }
   function onGripUp() {
     if (!drag.current) return;
@@ -111,10 +147,11 @@ export function ReadingSplit({
     if (!step) return;
     e.preventDefault();
     e.stopPropagation();
-    saveReadingPanelWidth(clampReadingWidth(width + step, room));
+    saveReadingPanelWidth(clamp(width + step));
   }
 
-  const under = open && whole;
+  const behind = open && whole;
+  const at = { whole, half: layout.kind === "half" ? layout.side : undefined, style: beside ? { width } : undefined };
   return (
     <div
       ref={rowRef}
@@ -122,19 +159,19 @@ export function ReadingSplit({
       data-reading={open ? layout.kind : undefined}
     >
       <div
-        className={under ? "ux-reading-split-main ux-reading-split-main--under" : "ux-reading-split-main"}
-        aria-hidden={under || undefined}
+        className={behind ? "ux-reading-split-main ux-reading-split-main--under" : "ux-reading-split-main"}
+        aria-hidden={behind || undefined}
       >
         {children}
       </div>
-      {open && !whole && (
+      {open && beside && (
         <div
           className="ux-reading-grip"
           role="separator"
           aria-orientation="vertical"
           aria-label="Panel width"
           aria-valuemin={READING_MIN_WIDTH}
-          aria-valuemax={Math.max(READING_MIN_WIDTH, Math.round(room - READING_GRID_MIN - READING_GRIP_WIDTH))}
+          aria-valuemax={Math.max(READING_MIN_WIDTH, Math.round(room - tiles - READING_GRIP_WIDTH))}
           aria-valuenow={width}
           tabIndex={0}
           onPointerDown={onGripDown}
@@ -144,13 +181,16 @@ export function ReadingSplit({
           onKeyDown={onGripKey}
         />
       )}
-      {target && (
+      {changesOf && (
+        <ChatChangesPanel key={changesOf} workspaceId={workspaceId} tileId={changesOf} {...at} />
+      )}
+      {target?.filesOf && <ChatFiles workspaceId={workspaceId} target={target} place={place!} width={width} {...at} />}
+      {target && !changesOf && !target.filesOf && (
         <ReadingPanel
           workspaceId={workspaceId}
           cwd={cwd}
           target={target}
-          whole={whole}
-          style={whole ? undefined : { width }}
+          {...at}
         />
       )}
     </div>
@@ -182,12 +222,14 @@ function ReadingPanel({
   cwd,
   target,
   whole,
+  half,
   style,
 }: {
   workspaceId: string;
   cwd: string;
   target: ReadingTarget;
   whole: boolean;
+  half?: "left" | "right";
   style?: CSSProperties;
 }) {
   const rootRef = useRef<HTMLElement | null>(null);
@@ -276,6 +318,7 @@ function ReadingPanel({
     <aside
       ref={rootRef}
       className={whole ? "ux-reading-panel ux-reading-panel--whole" : "ux-reading-panel"}
+      data-half={half}
       style={style}
       aria-label={name}
       tabIndex={-1}

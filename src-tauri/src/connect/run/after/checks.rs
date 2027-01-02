@@ -27,10 +27,9 @@ impl Means for Project {
 }
 
 fn git(at: &Path, args: &[&str]) -> String {
-    let done = crate::platform::git_command()
+    let done = crate::platform::git_command(at)
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)
-        .current_dir(at)
         .output()
         .unwrap();
     assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
@@ -82,6 +81,8 @@ impl Team {
             slots: vec![slot("Claude", Part::Lead, "a"), slot("Codex", Part::Worker, "d"), slot("Codex", Part::Reviewer, "f")],
             after: vec![],
             checks_ok: vec![],
+            codex_commits: false,
+            finished: None,
             look: vec![],
             given: 0,
             moment: Default::default(),
@@ -719,6 +720,41 @@ fn a_no_to_changed_checks_holds_for_the_next_task_and_a_yes_too() {
     }
 }
 
+/// Card 6.4: `npm test` of a team. Never by itself, never as a failure, and
+/// the OK is for that work alone.
+#[test]
+fn a_command_waits_for_the_person_for_each_task_and_each_change() {
+    let team = Team::new(GOOD);
+    *team.project.pipeline.lock() = vec![VerifyKind::Script { path: "echo x >> ran".into() }];
+    let task = team.give("One");
+    team.commit("a.txt", "one more\n");
+    team.done(&task);
+    let a = team.stage(&task, Stage::AsksChecks);
+    assert_eq!((a.commands, a.checks, team.ran()), (vec!["echo x >> ran".to_owned()], None, 0));
+    team.with(|room| room.set_checks_ok(&task, true)).unwrap();
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    assert_eq!((team.after(&task).checks, team.ran()), (Some(Checks::Passed), 1));
+    team.report("f", &review, "completed", "More", Some("changes"));
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.commit("a.txt", "two\n");
+    team.done(&fix);
+    team.stage(&task, Stage::AsksChecks);
+    assert_eq!(team.ran(), 1);
+    team.with(|room| room.set_checks_ok(&task, true)).unwrap();
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    assert_eq!(team.ran(), 2);
+    team.report("f", &review, "completed", "ok", Some("approve"));
+    team.stage(&task, Stage::Done);
+    // The next task asks for itself. A no is "not run", not "failed".
+    let task = team.give("Two");
+    team.commit("a.txt", "three\n");
+    team.done(&task);
+    team.stage(&task, Stage::AsksChecks);
+    team.with(|room| room.set_checks_ok(&task, false)).unwrap();
+    let a = team.stage(&task, Stage::Reviewing);
+    assert_eq!((a.checks, team.ran()), (Some(Checks::NotRun), 2));
+}
+
 #[test]
 fn a_step_that_wasnt_run_is_among_the_things_to_look_at() {
     let team = Team::new(GOOD);
@@ -731,6 +767,70 @@ fn a_step_that_wasnt_run_is_among_the_things_to_look_at() {
     let a = team.stage(&task, Stage::Done);
     assert_eq!((a.checks, a.not_run), (Some(Checks::Passed), vec!["/ppvp".to_owned()]));
     assert_eq!(team.looks(), ["checksNotRun"]);
+}
+
+#[test]
+fn checks_the_person_left_out_are_nothing_to_look_at() {
+    let team = Team::new(GOOD);
+    team.run(|run| (run.checks, run.limits.wakes) = (false, 40));
+    let mut n = 0;
+    let mut one = |pipeline: Vec<VerifyKind>| {
+        *team.project.pipeline.lock() = pipeline;
+        n += 1;
+        let task = team.give(&format!("Work {n}"));
+        team.commit("a.txt", &format!("{n}\n"));
+        team.done(&task);
+        let (review, _) = team.next(&task, Stage::Reviewing);
+        team.report("f", &review, "completed", "ok", Some("approve"));
+        let a = team.stage(&task, Stage::Done);
+        (a.checks.unwrap(), a.not_run)
+    };
+    let script = VerifyKind::Script { path: SCRIPT.into() };
+    assert_eq!(one(vec![script.clone()]), (Checks::NotRun, vec![]));
+    assert_eq!(team.looks(), Vec::<String>::new());
+    // The sheet had nothing to untick: it is said as it is.
+    assert_eq!(one(vec![]).0, Checks::NoneSet);
+    assert_eq!(team.looks(), Vec::<String>::new());
+    let claude = VerifyKind::SlashCommand { name: "ppvp".into(), args: vec![] };
+    assert_eq!(one(vec![claude]), (Checks::NotRun, vec!["/ppvp".to_owned()]));
+    assert_eq!(team.looks(), ["checksNotRun"]);
+    assert_eq!(team.ran(), 0);
+}
+
+#[test]
+fn work_left_open_is_still_looked_at_where_the_checks_were_left_out() {
+    for (pipeline, checks) in [(vec![VerifyKind::Script { path: SCRIPT.into() }], Checks::NotRun), (vec![], Checks::NoneSet)] {
+        let team = Team::new(GOOD);
+        team.run(|run| run.checks = false);
+        *team.project.pipeline.lock() = pipeline;
+        let task = team.give("Work");
+        team.write("a.txt", "three\n");
+        team.done(&task);
+        for _ in 0..2 {
+            let (fix, _) = team.next(&task, Stage::Fixing);
+            team.done(&fix);
+        }
+        assert_eq!(team.stage(&task, Stage::Done).checks, Some(checks));
+        assert_eq!(team.looks(), ["noChange"]);
+    }
+}
+
+#[test]
+fn a_shared_folder_and_checks_asked_for_are_looked_at_as_before() {
+    for (place, checks) in [(Place::Project, false), (Place::Copies, true)] {
+        let team = Team::new(GOOD);
+        team.run(|run| (run.place, run.checks) = (place, checks));
+        *team.project.free.lock() = Some(DISK - 1);
+        let task = team.give("Work");
+        team.commit("a.txt", "two\n");
+        team.done(&task);
+        if checks {
+            let (review, _) = team.next(&task, Stage::Reviewing);
+            team.report("f", &review, "completed", "ok", Some("approve"));
+        }
+        team.stage(&task, Stage::Done);
+        assert!(team.looks().contains(&"checksNotRun".to_owned()));
+    }
 }
 
 #[test]
@@ -769,4 +869,381 @@ fn failed_checks_dont_vanish_when_the_work_is_taken_back() {
     let a = team.stage(&task, Stage::Done);
     assert_eq!((a.checks, a.round), (Some(Checks::Failed), 2));
     assert_eq!(team.looks(), ["noChange", "checksFailed"]);
+}
+
+// The person's two answers to a task that stopped (`block.rs`).
+use super::super::block::{Block, Way, CHANGED, GONE};
+
+impl Team {
+    fn blocks(&self) -> Vec<Block> {
+        self.with(|room| room.blocks(room.run.as_ref().unwrap()))
+    }
+    fn block(&self) -> Block {
+        let mut all = self.blocks();
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+    /// A task the reviewer still has findings on, with no round left.
+    fn stopped(&self, text: &str) -> String {
+        self.run(|run| run.limits.rounds = 1);
+        let task = self.give(text);
+        self.commit("a.txt", "1\n");
+        self.done(&task);
+        let (review, _) = self.next(&task, Stage::Reviewing);
+        self.report("f", &review, "completed", "Wrong one", Some("changes"));
+        let (fix, _) = self.next(&task, Stage::Fixing);
+        self.commit("a.txt", "2\n");
+        self.done(&fix);
+        let (review, _) = self.next(&task, Stage::Reviewing);
+        self.report("f", &review, "completed", "b.txt is missing", Some("changes"));
+        self.stage(&task, Stage::Done);
+        task
+    }
+    fn settle(&self, task: &str, way: Way) {
+        let block = self.block();
+        assert_eq!((block.task.as_str(), block.can.contains(&way)), (task, true));
+        self.hub.unblock("w", task, &block.mark, way).unwrap();
+    }
+}
+
+#[test]
+fn one_more_try_is_one_more_fix_of_that_task_looked_at_like_any_other() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let block = team.block();
+    assert_eq!((block.what, block.round, block.rounds, block.found.as_deref()), ("findings", 1, 1, Some("b.txt is missing")));
+    assert_eq!(block.can, [Way::Again, Way::Take]);
+    let used = team.run(|run| run.used.wakes);
+    team.settle(&task, Way::Again);
+    assert_eq!(team.run(|run| run.used.wakes), used + 1, "it uses the plan");
+    assert!(team.blocks().is_empty());
+    let (fix, text) = team.next(&task, Stage::Fixing);
+    assert!(text.starts_with(FINDINGS) && text.ends_with("b.txt is missing"), "{text}");
+    // Not good yet: the person is asked again, and nothing goes on by itself.
+    team.commit("b.txt", "half\n");
+    team.done(&fix);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "b.txt is half done", Some("changes"));
+    let a = team.stage(&task, Stage::Done);
+    assert_eq!((a.round, a.review, a.taken), (2, Some(Verdict::Changes), false));
+    let second = team.block();
+    assert_eq!((second.round, second.rounds, second.found.as_deref()), (2, 2, Some("b.txt is half done")));
+    assert_ne!(second.mark, block.mark);
+    team.settle(&task, Way::Again);
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.commit("b.txt", "whole\n");
+    team.done(&fix);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "Good", Some("approve"));
+    let a = team.stage(&task, Stage::Done);
+    assert_eq!((a.checks, a.review), (Some(Checks::Passed), Some(Verdict::Approve)));
+    assert!(team.blocks().is_empty() && team.looks().is_empty());
+    // Only that task got more.
+    let other = team.give("Other");
+    assert_eq!(team.after(&other).more, 0);
+}
+
+#[test]
+fn checks_that_still_fail_go_back_once_more_with_what_they_printed() {
+    let team = Team::new(PICKY);
+    team.run(|run| run.limits.rounds = 1);
+    let task = team.give("Make a.txt good");
+    team.commit("a.txt", "bad\n");
+    team.done(&task);
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.commit("a.txt", "worse\n");
+    team.done(&fix);
+    team.stage(&task, Stage::Done);
+    let block = team.block();
+    assert!(block.what == "checksFailed" && block.found.unwrap().contains("a.txt is not good"));
+    team.settle(&task, Way::Again);
+    let (fix, text) = team.next(&task, Stage::Fixing);
+    assert!(text.starts_with(CHECKS_FAILED) && text.contains("a.txt is not good"), "{text}");
+    team.commit("a.txt", "good\n");
+    team.done(&fix);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "Good", Some("approve"));
+    assert_eq!(team.stage(&task, Stage::Done).checks, Some(Checks::Passed));
+}
+
+#[test]
+fn work_taken_as_it_is_closes_without_an_approval_and_the_orchestrator_hears_that() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let used = team.run(|run| run.used.wakes);
+    team.settle(&task, Way::Take);
+    let a = team.after(&task);
+    assert_eq!((a.stage, a.taken, a.review, a.round), (Stage::Done, true, Some(Verdict::Changes), 1), "never an approval");
+    assert_eq!(team.run(|run| run.used.wakes), used);
+    assert!(team.blocks().is_empty() && team.looks().is_empty());
+    let said = team.with(|room| room.after_for_agent(&task)).unwrap();
+    assert_eq!((&said["takenAsIs"], &said["review"]), (&serde_json::json!(true), &serde_json::json!("changes")));
+    let notes = team.notes();
+    assert!(notes.iter().any(|n| n.text.contains("not approved") && n.text.contains(&task)), "the orchestrator wasn't told");
+    // Nobody works on it again by itself.
+    for _ in 0..3 {
+        team.look();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(team.after(&task).stage, Stage::Done);
+}
+
+#[test]
+fn an_answer_is_about_one_block_and_is_turned_down_once_it_moved() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let block = team.block();
+    let answer = |way| team.hub.unblock("w", &task, &block.mark, way);
+    let refused = |why: &str, what: &str| {
+        for way in [Way::Again, Way::Take] {
+            let before = team.after(&task);
+            assert_eq!(answer(way).unwrap_err(), why, "{what} {way:?}");
+            assert_eq!(team.after(&task), before, "{what}");
+        }
+    };
+    assert_eq!(team.hub.unblock("w", &task, "another", Way::Take).unwrap_err(), CHANGED);
+    // A commit made since.
+    let commit = team.head();
+    let since = team.commit("c.txt", "by hand\n");
+    assert_eq!(answer(Way::Take).unwrap_err(), CHANGED);
+    let after = team.after(&task);
+    assert_eq!((after.commit.as_deref(), after.at.as_deref()), (Some(commit.as_str()), Some(since.as_str())));
+    assert!(team.block().moved && team.block().mark != block.mark);
+    refused(CHANGED, "another commit");
+    // Back where it was: that is shown first too.
+    git(team.copy(), &["reset", "-q", "--hard", &commit]);
+    assert_eq!(team.hub.unblock("w", &task, &team.block().mark, Way::Take).unwrap_err(), CHANGED);
+    assert!(!team.block().moved);
+    let block = team.block();
+    let answer = |way| team.hub.unblock("w", &task, &block.mark, way);
+    let refused = |why: &str, what: &str| {
+        for way in [Way::Again, Way::Take] {
+            let before = team.after(&task);
+            assert_eq!(answer(way).unwrap_err(), why, "{what} {way:?}");
+            assert_eq!(team.after(&task), before, "{what}");
+        }
+    };
+    // Paused, and never turned on by an answer.
+    team.with(|room| room.pause_run("person"));
+    assert!(team.blocks().is_empty());
+    refused(CHANGED, "paused");
+    assert!(team.run(|run| !run.on));
+    team.with(|room| room.resume_run(None, HashMap::new(), HashMap::new())).unwrap();
+    team.run(|run| run.slots.iter_mut().for_each(|s| s.linked = true));
+    assert_eq!(team.block().mark, block.mark, "the same block after Resume");
+    // The same chat has other work now.
+    let next = team.give("Next");
+    refused(CHANGED, "another task");
+    assert_eq!(team.block().can, [Way::Take]);
+    assert_eq!(team.hub.unblock("w", &task, &team.block().mark, Way::Again).unwrap_err(), "This task can’t have another try now.");
+    // That one is still the person's to take, and once.
+    let mark = team.block().mark;
+    team.hub.unblock("w", &task, &mark, Way::Take).unwrap();
+    assert_eq!(team.hub.unblock("w", &task, &mark, Way::Take).unwrap_err(), GONE);
+    refused(GONE, "taken");
+    assert_eq!(team.after(&next).stage, Stage::Working);
+    team.with(Room::end_run);
+    assert_eq!(answer(Way::Take).unwrap_err(), GONE);
+}
+
+/// Turned down once, and taken at the second reading.
+fn taken_at_the_second_reading(team: &Team, task: &str) {
+    let first = team.block();
+    assert!(!first.moved);
+    assert_eq!(team.hub.unblock("w", task, &first.mark, Way::Take).unwrap_err(), CHANGED);
+    let second = team.block();
+    assert!(second.moved && second.mark != first.mark);
+    team.settle(task, Way::Take);
+    assert!(team.after(task).taken && team.blocks().is_empty());
+}
+
+#[test]
+fn a_fix_that_committed_and_then_reported_blocked_can_still_be_taken() {
+    let team = Team::new(GOOD);
+    let task = team.give("Work");
+    team.commit("a.txt", "1\n");
+    team.done(&task);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "b.txt is missing", Some("changes"));
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.commit("a.txt", "2\n");
+    team.report("d", &fix, "blocked", "I can't go on", None);
+    assert_eq!(team.stage(&task, Stage::Done).review, Some(Verdict::Changes));
+    taken_at_the_second_reading(&team, &task);
+}
+
+#[test]
+fn a_task_whose_chat_committed_other_work_can_still_be_taken() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let next = team.give("Next");
+    team.commit("next.txt", "1\n");
+    taken_at_the_second_reading(&team, &task);
+    assert_eq!(team.after(&next).stage, Stage::Working);
+}
+
+#[test]
+fn one_more_try_is_one_fix_also_when_the_usual_ones_were_not_all_used() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    team.run(|run| run.limits.rounds = 3);
+    team.settle(&task, Way::Again);
+    assert_eq!((team.after(&task).more, team.after(&task).round), (0, 2));
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.report("d", &fix, "blocked", "no", None);
+    team.stage(&task, Stage::Done);
+    // At the last of the usual ones the task gets one of its own.
+    team.run(|run| run.limits.rounds = 2);
+    team.settle(&task, Way::Again);
+    assert_eq!((team.after(&task).more, team.after(&task).round), (1, 3));
+}
+
+#[test]
+fn the_longest_report_is_shown_whole_and_goes_back_whole() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    team.settle(&task, Way::Again);
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.commit("b.txt", "half\n");
+    team.done(&fix);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    let long = "x".repeat(SAID);
+    let report = |text: &str| team.with(|room| room.report_task("f", &review, "completed", text, Some("changes")));
+    assert!(report(&format!("{long}x")).is_err(), "no report is longer");
+    report(&long).unwrap();
+    team.stage(&task, Stage::Done);
+    let block = team.block();
+    assert_eq!((block.found.as_deref(), block.too_long), (Some(long.as_str()), false));
+    team.settle(&task, Way::Again);
+    let (_, text) = team.next(&task, Stage::Fixing);
+    assert!(text.ends_with(&format!("\n\n{long}")) && !text.contains(CUT));
+}
+
+#[test]
+fn a_text_longer_than_a_message_is_not_shown_in_part_and_says_it_is_cut() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    team.run(|run| run.after[0].found = Some("b.txt is missing. ".repeat(600)));
+    let block = team.block();
+    assert_eq!((block.found, block.too_long), (None, true));
+    team.settle(&task, Way::Again);
+    let (_, text) = team.next(&task, Stage::Fixing);
+    assert!(text.contains("b.txt is missing. ") && text.ends_with(&format!("…{CUT}")), "{text}");
+    assert!([true, false].iter().all(|by| fix_text(*by, &"è".repeat(9000)).len() <= 4000));
+}
+
+#[test]
+fn the_orchestrators_note_says_when_plyloft_cut_what_was_found() {
+    let team = Team::new(GOOD);
+    team.run(|run| (run.limits.rounds, run.limits.wakes) = (0, 40));
+    let head = "The findings the review still has:\n";
+    let fits = SAID / 2 - head.len();
+    let mut n = 0;
+    let mut note = |said: &str, found: &str| {
+        n += 1;
+        let task = team.give(&format!("Work {n}"));
+        team.commit("a.txt", &format!("{n}\n"));
+        team.report("d", &task, "completed", said, None);
+        let (review, _) = team.next(&task, Stage::Reviewing);
+        team.report("f", &review, "completed", found, Some("changes"));
+        team.stage(&task, Stage::Done);
+        let text = team.notes()[0].text.clone();
+        let (first, rest) = text.split_once('\n').unwrap();
+        assert!(first.contains(&task) && rest.len() <= SAID);
+        rest.to_owned()
+    };
+    for whole in ["x".repeat(fits), "è".repeat(fits / 2)] {
+        assert_eq!(note("All done", &whole), format!("All done\n\n{head}{whole}"));
+    }
+    // The last two start one byte apart: in one of them the cut falls inside an è.
+    for long in ["x".repeat(fits + 1), "è".repeat(fits / 2 + 1), format!("x{}", "è".repeat(fits / 2 + 1))] {
+        let note = note("All done", &long);
+        let kept = note.strip_prefix(&format!("All done\n\n{head}")).and_then(|t| t.strip_suffix(&format!("…{SHORTENED}"))).unwrap();
+        assert!(long.starts_with(kept));
+        assert!((SAID / 2 - 1..=SAID / 2).contains(&(note.len() - "All done\n\n".len())));
+    }
+    // What the chat said itself is cut in the same way.
+    let note = note(&"è".repeat(SAID / 2), "More");
+    assert!(note.ends_with(&format!("…{SHORTENED}\n\n{head}More")));
+}
+
+#[test]
+fn the_orchestrators_note_keeps_the_end_of_a_failed_check() {
+    let head = "The last check that failed:\ncheck.sh\n";
+    let fits = SAID / 2 - head.len();
+    let whole = "x".repeat(fits);
+    assert_eq!(failed_words(&format!("check.sh\n{whole}")), format!("{head}{whole}"));
+    // One byte apart: in one of the two the cut falls inside an è.
+    for last in ["a.txt is wrong", "a.txt is wrong!"] {
+        for long in ["è".repeat(fits / 2), "è".repeat(QUOTED / 2)] {
+            let words = failed_words(&format!("check.sh\n{long}\n{last}"));
+            let kept = words.strip_prefix(&format!("{head}{ONLY_END}\n…")).unwrap();
+            assert!(format!("{long}\n{last}").ends_with(kept) && kept.ends_with(&format!("è\n{last}")));
+            assert!((SAID / 2 - 1..=SAID / 2).contains(&words.len()));
+            assert_eq!(shortened(&words, SAID / 2), words, "it isn't cut again");
+        }
+    }
+    let team = Team::new("echo x >> ran\ncat a.txt\necho 'a.txt is wrong'\nexit 1\n");
+    team.run(|run| run.limits.rounds = 0);
+    let task = team.give("Work");
+    team.commit("a.txt", &"è".repeat(SAID));
+    team.done(&task);
+    assert_eq!(team.stage(&task, Stage::Done).checks, Some(Checks::Failed));
+    let text = team.notes()[0].text.clone();
+    assert!(text.contains(ONLY_END) && text.contains("a.txt is wrong") && !text.contains(SHORTENED), "{text}");
+}
+
+#[test]
+fn findings_stay_open_when_they_cannot_be_looked_for_again() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    team.run(|run| run.after[0].found = None);
+    team.settle(&task, Way::Again);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "blocked", "I can't read that commit", None);
+    assert_eq!(team.stage(&task, Stage::Done).review, Some(Verdict::Changes));
+    assert_eq!(team.block().what, "findings");
+    assert_eq!(team.looks(), ["findings"]);
+}
+
+#[test]
+fn two_presses_together_are_one_more_try() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let mark = team.block().mark;
+    let done = std::thread::scope(|s| {
+        let press = || s.spawn(|| team.hub.unblock("w", &task, &mark, Way::Again).is_ok());
+        [press(), press()].map(|t| t.join().unwrap())
+    });
+    assert_eq!(done.iter().filter(|ok| **ok).count(), 1);
+    assert_eq!((team.after(&task).more, team.after(&task).round), (1, 2));
+}
+
+#[test]
+fn without_turns_or_with_its_chat_gone_there_is_no_other_try() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    let wakes = team.run(|run| std::mem::replace(&mut run.limits.wakes, run.used.wakes));
+    assert_eq!(team.block().can, [Way::Take]);
+    team.run(|run| run.limits.wakes = wakes);
+    assert_eq!(team.block().can.len(), 2);
+    team.run(|run| (run.slots[1].state, run.slots[1].chat) = (SlotState::Gone, None));
+    assert_eq!(team.block().can, [Way::Take]);
+    team.settle(&task, Way::Take);
+    assert!(team.after(&task).taken);
+}
+
+#[test]
+fn what_was_found_is_looked_for_again_once_a_restart_lost_it() {
+    let team = Team::new(GOOD);
+    let task = team.stopped("Work");
+    team.run(|run| run.after[0].found = None);
+    assert_eq!(team.block().found, None);
+    team.settle(&task, Way::Again);
+    // The same commit is read again, then it goes back.
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "b.txt is missing", Some("changes"));
+    let (_, text) = team.next(&task, Stage::Fixing);
+    assert!(text.ends_with("b.txt is missing"), "{text}");
+    assert_eq!(team.after(&task).round, 2);
 }

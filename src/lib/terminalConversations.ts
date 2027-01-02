@@ -19,6 +19,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const RESUME_TITLE = "Resume a conversation";
 export const RESUME_EMPTY = `No Claude or Codex conversation in this project from the last ${SESSIONS_WINDOW_DAYS} days. A conversation shows up here once you've written something in it.`;
 
+/** The title a list shows: the person's, else what its team called it, else
+ *  the conversation's own. */
+export const shownTitle = (c: { title?: string | null; titleSource?: TerminalHistorySession["titleSource"] | null; teamName?: string }): string | null | undefined =>
+  (c.titleSource !== "user" && c.teamName) || c.title;
+
 /** A conversation's name; one with none says which AI it was with. */
 export function conversationTitle(c: { kind: ConversationKind; title?: string | null }): string {
   const t = c.title?.trim();
@@ -82,6 +87,8 @@ export function durationWords(ms: number): string {
 export type SessionAction =
   | { kind: "show" }
   | { kind: "resume" }
+  /** 1.193.0: an orchestrator's that was turned off. */
+  | { kind: "read" }
   | { kind: "none"; reason: string };
 
 export interface SessionHistoryRow {
@@ -115,6 +122,7 @@ export interface SessionHistoryRow {
 
 /** Why a row can't be resumed. */
 export const NO_CONVERSATION_YET = "Codex hadn't saved this conversation yet (it does after the first message).";
+export const ORCHESTRATOR_READ_ONLY = "This was the orchestrator's chat. You can read it in History, but Plyloft doesn't resume it as an ordinary chat.";
 export const FILE_GONE = "Its conversation is no longer on this computer.";
 export const ROW_FOLDER_GONE = "The folder it ran in is no longer there.";
 
@@ -141,13 +149,14 @@ export function sessionHistoryRows(
     // writes the same transcript, and that later use is the other row's.
     const lastUsedAt = running ? now : (s.endedAt ?? s.lastWriteAt ?? s.openAtQuit ?? s.startedAt);
     if (lastUsedAt < since && !running) continue;
-    if (!running && !s.title?.trim()) continue;
+    if (!running && !shownTitle(s)?.trim()) continue;
     const action: SessionAction = running
       ? { kind: "show" }
       : !s.cliSessionId
         ? { kind: "none", reason: NO_CONVERSATION_YET }
         : s.resumable
           ? { kind: "resume" }
+          : s.gone === "orchestrator" ? { kind: "read" }
           : {
               kind: "none",
               reason: s.gone === "account" ? ACCOUNT_REMOVED : s.gone === "folder" ? ROW_FOLDER_GONE : FILE_GONE,
@@ -158,7 +167,7 @@ export function sessionHistoryRows(
       workspaceName: workspaceNames[s.workspaceId] ?? s.workspaceId,
       kind: s.kind,
       kindWord: s.resumedFrom ? `${KIND_WORD[s.kind]} · resumed` : KIND_WORD[s.kind],
-      title: conversationTitle(s),
+      title: conversationTitle({ kind: s.kind, title: shownTitle(s) }),
       startedAt: s.startedAt,
       lastUsedAt,
       // A row with no end that isn't running ended when Plyloft did.

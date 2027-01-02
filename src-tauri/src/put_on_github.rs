@@ -298,6 +298,7 @@ pub fn create_and_send(
         Err(words) => return not_created(words, None, false),
     };
     // The account's own login: never an organisation's. No `--push`.
+    crate::copy_git::apply(&mut create, &dir);
     create
         .current_dir(&dir)
         .args(["repo", "create", &repo, "--private", "--source", ".", "--remote", "origin"]);

@@ -1919,9 +1919,8 @@ pub fn commit_message(area: &str, lines: &[String], device: Option<&str>) -> Str
 }
 
 fn commit_body(git: &Plumbing, sha: &str) -> Option<String> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(&git.cwd)
         .args(["log", "-1", "--format=%B", sha])
-        .current_dir(&git.cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .output()
@@ -2782,9 +2781,8 @@ pub fn view(
 }
 
 fn git_top(git: &Plumbing) -> Option<PathBuf> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(&git.cwd)
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&git.cwd)
         .stdin(std::process::Stdio::null())
         .output()
         .ok()?;
@@ -2798,9 +2796,8 @@ fn git_top(git: &Plumbing) -> Option<PathBuf> {
 /// A blob at `rev`, only when it is at most [`DRAFT_INPUT_MAX`] bytes
 /// (`git cat-file -s` first: a huge file is never read).
 fn read_blob_capped(git: &Plumbing, rev: &str, path: &str) -> Option<Vec<u8>> {
-    let out = crate::platform::git_command()
+    let out = crate::platform::git_command(&git.cwd)
         .args(["cat-file", "-s", &format!("{rev}:{path}")])
-        .current_dir(&git.cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .output()
@@ -2872,9 +2869,8 @@ fn needs_pull_request(cwd: &Path, branch: &str) -> bool {
     use std::time::{Duration, Instant};
     static CACHE: OnceLock<Mutex<HashMap<(String, String), (bool, Instant)>>> = OnceLock::new();
     const FOR: Duration = Duration::from_secs(10 * 60);
-    let Some(url) = crate::platform::git_command()
+    let Some(url) = crate::platform::git_command(cwd)
         .args(["remote", "get-url", "origin"])
-        .current_dir(cwd)
         .stdin(std::process::Stdio::null())
         .output()
         .ok()

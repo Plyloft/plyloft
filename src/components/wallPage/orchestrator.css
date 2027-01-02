@@ -1,0 +1,128 @@
+.wall-orchestrator-set {
+  display: grid;
+  gap: 10px;
+}
+.wall-orchestrator-set label,
+.wall-orchestrator-set > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 320px);
+  align-items: center;
+}
+.wall-orchestrator-set > div {
+  align-items: baseline;
+  grid-template-columns: 104px minmax(0, 1fr);
+}
+.wall-orchestrator-set b {
+  font-weight: inherit;
+  overflow-wrap: anywhere;
+}
+.wall-orchestrator-set ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wall-orchestrator-set li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--wall-gap);
+}
+.wall-orchestrator-set small {
+  color: var(--wall-soft);
+  font-size: inherit;
+}
+.wall-orchestrator-set span,
+.wall-orchestrator-agree {
+  color: var(--wall-soft);
+}
+.wall-orchestrator-stop {
+  margin: 16px 0 0;
+}
+.wall-orchestrator-agree {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--wall-line);
+}
+.wall-orchestrator-agree p {
+  margin: 0;
+}
+.wall-chat > .wall-orchestrator-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: var(--wall-gap);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(76ch + 40px);
+  margin: 0 auto;
+  padding: 0 20px 12px;
+  color: var(--wall-soft);
+  font-size: var(--wall-chat-text);
+}
+.wall-orchestrator-note p {
+  margin: 0;
+}
+.wall-chat > .wall-orchestrator-says {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(76ch + 40px);
+  max-height: 55%;
+  margin: 0 auto;
+  padding: 0 20px 16px;
+  overflow: auto;
+  font-size: var(--wall-chat-text);
+}
+/* As tall as the message: what is sent is never below an edge of the field.
+   The box around it scrolls, and its button comes after the last line. */
+.wall-chat > .wall-orchestrator-says textarea {
+  max-height: none;
+  overflow: auto;
+  field-sizing: fixed;
+}
+.wall-orchestrator-says p {
+  margin: 0;
+}
+.wall-orchestrator-says small {
+  margin-left: 8px;
+  color: var(--wall-soft);
+  font-size: inherit;
+}
+.wall-orchestrator-says > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--wall-gap);
+}
+.wall-orchestrator-used {
+  width: 100%;
+  margin-bottom: var(--wall-gap);
+  border-collapse: collapse;
+}
+.wall-orchestrator-used :is(th, td) {
+  padding: 4px 0;
+  font-weight: inherit;
+  text-align: right;
+}
+.wall-orchestrator-used th:first-child {
+  text-align: left;
+}
+.wall-orchestrator-used [scope="rowgroup"] {
+  padding-top: 12px;
+}
+.wall-orchestrator-used :is([scope="row"], [scope="col"]) {
+  color: var(--wall-soft);
+}
+.wall-orchestrator-used ~ .wall-orchestrator-set label {
+  grid-template-columns: auto minmax(0, max-content);
+  justify-content: space-between;
+}
+.wall-orchestrator-agree .wall-fold {
+  padding-left: 0;
+}
